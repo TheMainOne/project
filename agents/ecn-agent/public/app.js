@@ -7,6 +7,7 @@ let controlBusy = false;
 let selectedId = null;
 let selectedRow = null;
 let selectedTab = "details";
+let commentReadingPosition = null;
 let detailTicket = 0;
 let lastRowsKey = "";
 let lastEventsKey = "";
@@ -60,7 +61,7 @@ function visibleRows() {
     if (filter === "with-attachments" && !row.attachmentCount) return false;
     if (filter === "unread" && !row.unreadCommentCount) return false;
     if (!["active", "without-number", "all", "with-comments", "with-attachments", "unread"].includes(filter) && row.status !== filter) return false;
-    return !search || [row.ecnNumber, row.site, row.itemNumber, row.itemDescription, row.status, row.requestedBy]
+    return !search || [row.ecnNumber, row.site, row.itemNumber, row.itemDescription, row.status, row.requestedBy, ...Object.values(row.gridValues || {})]
       .some(value => String(value || "").toLocaleLowerCase().includes(search));
   });
   const order = $("sort").value;
@@ -80,49 +81,7 @@ function renderRows() {
   if (sheetView === "cards") renderBoard(rows);
   page = Math.min(page, Math.max(0, Math.ceil(rows.length / perPage) - 1));
   const displayed = rows.slice(page * perPage, (page + 1) * perPage);
-  const key = JSON.stringify([displayed, selectedId, page, current?.attachmentsLoaded]);
-  if (key !== lastRowsKey) {
-    lastRowsKey = key;
-    const focus = document.activeElement?.dataset;
-    const focused = focus?.rowId ? { id: focus.rowId, target: focus.target } : null;
-    const fragment = document.createDocumentFragment();
-    for (const row of displayed) {
-      const tr = element("tr", undefined, row.id === selectedId ? "selected" : "");
-      tr.append(element("td", String(row.rowNumber), "sticky-number"));
-      const chatCell = element("td", undefined, "sticky-chat");
-      const chat = element("button", undefined, "comment-button" + (row.commentCount ? " has-comments" : "") + (row.unreadCommentCount ? " unread" : ""));
-      chat.dataset.rowId = row.id; chat.dataset.target = "comments";
-      chat.setAttribute("aria-label", "Комментарии ECN " + (row.ecnNumber || "без номера") + ": " + row.commentCount + ", новых или изменённых: " + row.unreadCommentCount);
-      chat.title = "Комментариев: " + row.commentCount + (row.unreadCommentCount ? " · Новых/изменённых: " + row.unreadCommentCount : "");
-      chat.append($("message-icon").content.cloneNode(true));
-      if (row.commentCount) chat.append(element("span", String(row.commentCount)));
-      chat.addEventListener("click", () => openRow(row.id, "comments"));
-      chatCell.append(chat); tr.append(chatCell);
-      const attachmentCell = element("td", undefined, "sticky-attachments");
-      const attachments = element("button", undefined, "attachment-button" + (row.attachmentCount ? " has-attachments" : ""));
-      attachments.dataset.rowId = row.id; attachments.dataset.target = "attachments";
-      attachments.title = current?.attachmentsLoaded ? "Вложений: " + (row.attachmentCount || 0) : "Вложения ещё не загружены";
-      attachments.setAttribute("aria-label", "Вложения ECN " + (row.ecnNumber || "без номера") + ": " + (current?.attachmentsLoaded ? row.attachmentCount || 0 : "ещё не загружены"));
-      attachments.append($("attachment-icon").content.cloneNode(true));
-      if (row.attachmentCount) attachments.append(element("span", String(row.attachmentCount)));
-      attachments.addEventListener("click", () => openRow(row.id, "attachments"));
-      attachmentCell.append(attachments); tr.append(attachmentCell);
-      const first = element("td", undefined, "sticky-ecn");
-      const link = element("button", row.ecnNumber || "Без номера", "row-link");
-      link.dataset.rowId = row.id; link.dataset.target = "details";
-      link.addEventListener("click", () => openRow(row.id, "details"));
-      first.append(link); tr.append(first);
-      const status = element("td"); status.title = row.status;
-      const statusClass = row.status === "Sent for Approvals" ? "waiting" : row.status === "Initial Review" ? "review" : row.status === "Complete and Closed" ? "closed" : "";
-      status.append(element("span", row.status || "Статус пуст", "status " + statusClass)); tr.append(status);
-      for (const text of [row.site, row.itemNumber, row.itemDescription, date(row.modifiedAt)]) {
-        const td = element("td", text || "—"); td.title = text || ""; tr.append(td);
-      }
-      fragment.append(tr);
-    }
-    $("rows").replaceChildren(fragment);
-    if (focused) Array.from($("rows").querySelectorAll("button")).find(button => button.dataset.rowId === focused.id && button.dataset.target === focused.target)?.focus({ preventScroll: true });
-  }
+  if (sheetView === "table") renderGrid(displayed);
   $("empty").hidden = rows.length > 0;
   $("empty").replaceChildren(element("strong", current?.lastSyncAt ? "Строк не найдено" : "Ожидание ECF"), element("span", current?.lastSyncAt ? "Попробуй другой фильтр или поисковый запрос." : "После подключения здесь появятся строки таблицы."));
   $("result-count").textContent = "Строк: " + rows.length;
@@ -131,6 +90,137 @@ function renderRows() {
   $("next").disabled = (page + 1) * perPage >= rows.length;
   document.querySelectorAll("[data-filter]").forEach(button => button.classList.toggle("active", button.dataset.filter === $("filter").value));
 }
+const gridFields = {
+  "ecn number": ["number","ecnNumber"], "status": ["status","status"], "comment/updates": ["updates"],
+  "ecn type": ["type","ecnType"], "priority": ["priority","priority"], "requested by": ["person","requestedBy"],
+  "site location": ["site","site"], "customer": ["customer"], "customer dependent?": ["flag"],
+  "customer depenant?": ["flag"], "comments / updates": ["updates"],
+  "item number": ["item","itemNumber"], "item description": ["description","itemDescription"],
+  "effective when": ["normal","implementation"], "description of change or new or discontinued item": ["description","description"]
+};
+const legacyColumns = ["ECN Number","Status","ECN Type","Priority","Requested By","Site Location","Item Number","Item Description","Effective When","Description of Change or New or Discontinued Item"]
+  .map(title => ({columnId:title,title}));
+let gridSelection = null;
+let lastGridHeader = "";
+function gridColumnKind(column) {
+  return gridFields[column.title.toLowerCase().trim()]?.[0] || (column.type?.includes("CONTACT") ? "contact" : "normal");
+}
+function gridCellElement(tag, column) {
+  const cell = element(tag, undefined, "grid-col-" + gridColumnKind(column));
+  if (column.width) cell.style.setProperty("--column-width", column.width + "px");
+  return cell;
+}
+function gridHeader(columns) {
+  const signature = JSON.stringify(columns.map(c => [c.columnId, c.title, c.type, c.locked, c.width]));
+  if (signature === lastGridHeader) return;
+  lastGridHeader = signature;
+  const first = columns[0];
+  const pinnedWidth = gridColumnKind(first) === "number" ? (first.width || 132) : 0;
+  $("grid-scroll").style.setProperty("--pinned-number-width", pinnedWidth + "px");
+  const gutter = element("th",undefined,"grid-gutter");
+  gutter.scope = "col"; gutter.setAttribute("aria-label","Строка, вложения и обсуждения");
+  const icons = element("span",undefined,"grid-gutter-icons"); icons.setAttribute("aria-hidden","true");
+  icons.append($("attachment-icon").content.cloneNode(true),$("message-icon").content.cloneNode(true));
+  gutter.append(icons);
+  const fragment = document.createDocumentFragment(); fragment.append(gutter);
+  for (const column of columns) {
+    const th = gridCellElement("th", column);
+    th.scope = "col";
+    const body = element("div",undefined,"grid-cell grid-heading");
+    body.append(element("span",column.title));
+    if (column.locked) {
+      const lock = element("span",undefined,"grid-lock"); lock.title = "Колонка заблокирована в Smartsheet";
+      lock.setAttribute("role","img"); lock.setAttribute("aria-label",lock.title); body.append(lock);
+    }
+    th.append(body); fragment.append(th);
+  }
+  $("grid-head").replaceChildren(fragment);
+}
+const gridStatusColors = new Map([
+  ["initial review","review"],["in preparation","prep"],["sent for approvals","approvals"],["approved","approved"],
+  ["approved - awaiting further action","awaiting"],["complete and closed","closed"],["declined","declined"],
+  ["deleted/canceled","declined"],["on hold","hold"]
+]);
+function drawGridCell(row,column) {
+  const key = column.title.toLowerCase().trim(), kind = gridColumnKind(column);
+  const value = String(row.gridValues?.[column.columnId] ?? row[gridFields[key]?.[1]] ?? "");
+  const td = gridCellElement("td", column);
+  td.dataset.columnId = column.columnId;
+  const content = element("div",undefined,"grid-cell");
+  if (kind === "number") {
+    const link = element("button",value || "Без номера","row-link"); link.type = "button";
+    link.dataset.rowId = row.id; link.dataset.target = "details";
+    link.addEventListener("click",() => openRow(row.id,"details")); content.append(link);
+  } else if (kind === "person" && value) {
+    const avatar = element("span",initials(value),"grid-avatar");
+    const hash = Array.from(value).reduce((n,c) => (n*31+c.charCodeAt(0)) >>> 0,0);
+    avatar.dataset.color = String(hash%6); avatar.setAttribute("aria-hidden","true");
+    content.append(avatar,element("span",value,"grid-contact-text"));
+  } else content.textContent = value;
+  const normalized = value.trim().toLowerCase();
+  if (kind === "status" && gridStatusColors.has(normalized)) td.dataset.fill = gridStatusColors.get(normalized);
+  if (kind === "priority" && ["urgent","standard"].includes(normalized)) td.dataset.fill = normalized;
+  if (value) content.title = value;
+  td.append(content); return td;
+}
+function selectGridCell(td,focus = false) {
+  const tr = td?.closest("tr");
+  const next = tr?.dataset.rowId ? {rowId:tr.dataset.rowId,columnId:td.dataset.columnId} : null;
+  $("rows").querySelector(".grid-selection")?.classList.remove("grid-selection");
+  $("rows").querySelector(".grid-cell-selected")?.classList.remove("grid-cell-selected");
+  if (next) {
+    tr.classList.add("grid-selection"); td.classList.add("grid-cell-selected");
+    if (focus) { $("grid-scroll").focus({preventScroll:true}); td.scrollIntoView({block:"nearest",inline:"nearest"}); }
+  }
+  const previousId = gridSelection?.rowId;
+  gridSelection = next;
+  if (previousId !== next?.rowId) document.dispatchEvent(new CustomEvent("gridselectionchange",{detail:{rowId:next?.rowId || null}}));
+}
+function renderGrid(displayed) {
+  const columns = current?.sheet?.columns?.length ? current.sheet.columns : legacyColumns;
+  gridHeader(columns);
+  const key = JSON.stringify([displayed,selectedId,lastGridHeader,current?.attachmentsLoaded]);
+  if (key === lastRowsKey) return;
+  lastRowsKey = key;
+  const focus = document.activeElement?.closest("#rows button")?.dataset;
+  const fragment = document.createDocumentFragment();
+  for (const row of displayed) {
+    const tr = element("tr",undefined,row.id === selectedId ? "selected" : "");
+    tr.dataset.rowId = row.id;
+    const td = element("td",undefined,"grid-gutter"); td.dataset.columnId = "gutter";
+    const tools = element("div",undefined,"grid-row-tools");
+    tools.append(element("span",String(row.rowNumber),"grid-row-number"),rowAction(row,"attachments"),rowAction(row,"comments"));
+    td.append(tools); tr.append(td);
+    for (const column of columns) tr.append(drawGridCell(row,column));
+    fragment.append(tr);
+  }
+  $("rows").replaceChildren(fragment);
+  if (gridSelection) {
+    const tr = Array.from($("rows").rows).find(row => row.dataset.rowId === gridSelection.rowId);
+    selectGridCell(tr && Array.from(tr.cells).find(cell => cell.dataset.columnId === gridSelection.columnId));
+  }
+  if (focus) [...$("rows").querySelectorAll("button")].find(b => b.dataset.rowId === focus.rowId && b.dataset.target === focus.target)?.focus({preventScroll:true});
+}
+$("rows").addEventListener("click",event => {
+  const td = event.target.closest("td");
+  if (td) selectGridCell(td);
+},true);
+$("rows").addEventListener("dblclick",event => {
+  const row = event.target.closest("tr");
+  if (row?.dataset.rowId && !event.target.closest("button")) void openRow(row.dataset.rowId,"details");
+});
+$("grid-scroll").addEventListener("keydown",event => {
+  if (event.target !== $("grid-scroll")) return;
+  const rows = $("rows").rows, td = $("rows").querySelector(".grid-cell-selected");
+  if (!rows.length) return;
+  if (event.key === "Enter" && gridSelection) { event.preventDefault(); void openRow(gridSelection.rowId,"details"); return; }
+  if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const r = td?.parentNode.sectionRowIndex ?? 0, c = td?.cellIndex ?? 0;
+  const tr = rows[Math.max(0,Math.min(rows.length-1,r + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0)))];
+  selectGridCell(tr.cells[Math.max(0,Math.min(tr.cells.length-1,c + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0)))],true);
+});
+
 function rowAction(row, kind) {
   const isComments = kind === "comments";
   const count = isComments ? row.commentCount : row.attachmentCount;
@@ -138,8 +228,11 @@ function rowAction(row, kind) {
   button.type = "button";
   button.dataset.rowId = row.id; button.dataset.target = kind;
   const name = isComments ? "Комментарии" : "Вложения";
-  button.title = name + ": " + (count || 0);
-  button.setAttribute("aria-label", name + " ECN " + (row.ecnNumber || "без номера") + ": " + (count || 0));
+  const loaded = isComments ? current.commentsLoaded : current.attachmentsLoaded;
+  const unread = isComments && row.unreadCommentCount ? " · Новых или изменённых: " + row.unreadCommentCount : "";
+  const summary = loaded ? String(count || 0) + unread : "ещё не загружены";
+  button.title = name + ": " + summary;
+  button.setAttribute("aria-label", name + " ECN " + (row.ecnNumber || "без номера") + ": " + summary);
   button.append($(isComments ? "message-icon" : "attachment-icon").content.cloneNode(true), element("span", String(count || 0)));
   button.addEventListener("click", () => openRow(row.id, kind));
   return button;
@@ -223,6 +316,9 @@ function render() {
   const labels = { needs_token: "Нужен токен", error: "Ошибка проверки", syncing: "Загрузка ECF", paused: "На паузе", watching: numberingEnabled ? "Агент активен" : "Наблюдение активно" };
   $("connection").lastElementChild.textContent = labels[current.monitor.state] || "Подключение";
   $("connection").dataset.state = current.monitor.state;
+  const permalink = current.sheet?.permalink;
+  $("sheet-original").hidden = !/^https:\/\/app\.smartsheet\.com\//i.test(permalink || "");
+  if (!$("sheet-original").hidden) $("sheet-original").href = permalink;
   $("agent-mode").textContent = numberingEnabled ? "Автонумерация" : "Наблюдение";
   $("numbering-status").hidden = !numberingEnabled;
   $("numbering-status").textContent = numberingEnabled ? "Номера: Initial Review + пустой ECN Number · дата создания" : "";
@@ -253,17 +349,31 @@ function render() {
   $("poll-interval").textContent = "Интервал · " + current.pollSeconds + " с";
   renderRows(); renderEvents(); refreshComposerState();
 }
-function rowFact(label, value) {
+function dialogAvatar(name) {
+  let tone = 0;
+  for (const char of name) tone = (tone + char.codePointAt(0)) % 6;
+  const avatar = element("span", initials(name), "avatar row-avatar tone-" + tone);
+  avatar.setAttribute("aria-hidden", "true");
+  return avatar;
+}
+function rowFact(label, value, type) {
   const part = element("div", undefined, "fact");
-  part.append(element("dt", label), element("dd", value || "—"));
+  const content = element("dd", value || "");
+  if (!value) content.setAttribute("aria-label", "Пусто");
+  if (value && ["CONTACT_LIST","MULTI_CONTACT_LIST"].includes(type)) {
+    const person = element("span", undefined, "field-contact");
+    person.append(dialogAvatar(value), element("span", value));
+    content.replaceChildren(person);
+  }
+  part.append(element("dt", label), content);
   return part;
 }
 function renderDetails(row) {
   const facts = element("dl", undefined, "facts");
   if (row.fields?.length) {
     for (const field of row.fields) {
-      const fact = rowFact(field.title, field.value);
-      if (field.locked) { const lock = element("span", " ▣", "field-lock"); lock.title = "Заблокированное поле в Smartsheet"; fact.firstElementChild.append(lock); }
+      const fact = rowFact(field.title, field.value, field.type);
+      if (field.locked) { const lock = element("span", undefined, "field-lock"); lock.title = "Заблокировано в Smartsheet"; lock.setAttribute("role", "img"); lock.setAttribute("aria-label", lock.title); fact.firstElementChild.append(lock); }
       facts.append(fact);
     }
     $("detail-content").replaceChildren(facts);
@@ -279,27 +389,62 @@ function renderDetails(row) {
   }
   $("detail-content").replaceChildren(facts, element("h3", "Описание изменения"), element("p", row.description || "Описание отсутствует.", "change-description"), element("h3", "Текущие согласующие"), approvals);
 }
+function byCommentCreation(a, b) {
+  const createdA = Date.parse(a.createdAt) || 0;
+  const createdB = Date.parse(b.createdAt) || 0;
+  return createdA - createdB || a.id.localeCompare(b.id);
+}
+function rememberCommentPosition() {
+  const panel = $("comments-content");
+  if (panel.hidden) return;
+  // A reader at the end follows incoming comments. Otherwise keep the same message in view.
+  if (panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 2) {
+    commentReadingPosition = null;
+    return;
+  }
+  const top = panel.getBoundingClientRect().top;
+  const anchor = [...panel.querySelectorAll(".comment")].find(item => item.getBoundingClientRect().bottom > top);
+  commentReadingPosition = {
+    id: anchor?.id,
+    offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
+    scrollTop: panel.scrollTop,
+  };
+}
+function restoreCommentPosition() {
+  const panel = $("comments-content");
+  if (panel.hidden) return;
+  if (!commentReadingPosition) {
+    panel.scrollTop = panel.scrollHeight;
+    return;
+  }
+  const { id, offset, scrollTop } = commentReadingPosition;
+  const anchor = id && $(id);
+  if (anchor) panel.scrollTop += anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - offset;
+  else panel.scrollTop = scrollTop;
+}
 function renderComments(row) {
   const fragment = document.createDocumentFragment();
-  fragment.append(element("p", "Обсуждения этого ECN в Smartsheet", "conversation-note"));
   if (!row.commentsLoaded) {
     fragment.append(element("p", "Комментарии ещё не загружены. Нажми «Проверить сейчас».", "empty"));
   } else if (!row.commentCount) {
     fragment.append(element("p", "В этой строке пока нет комментариев.", "empty"));
   } else {
-    const threads = [...row.discussions].sort((a, b) => String(b.comments.at(-1)?.createdAt || "").localeCompare(String(a.comments.at(-1)?.createdAt || "")) || a.id.localeCompare(b.id));
+    const threads = row.discussions
+      .filter(thread => thread.comments.length)
+      .map(thread => ({ ...thread, comments: [...thread.comments].sort(byCommentCreation) }))
+      .sort((a, b) => byCommentCreation(a.comments.at(-1), b.comments.at(-1)));
     const unread = new Set(row.unreadCommentIds);
     for (const thread of threads) {
       const section = element("section", undefined, "thread"); section.setAttribute("aria-label", "Обсуждение");
       thread.comments.forEach((comment, index) => {
         const item = element("article", undefined, "comment" + (index ? " reply" : "") + (unread.has(comment.id) ? " new" : ""));
+        item.id = "comment-" + comment.id;
         const head = element("div", undefined, "comment-head");
         const name = comment.author.name || comment.author.email || "Автор не указан";
-        const initials = name.split(/\s+/).map(word => word[0]).slice(0, 2).join("").toUpperCase();
-        const author = element("div");
         const label = element("span", name, "comment-author"); label.title = comment.author.email || name;
-        author.append(label, element("span", date(comment.createdAt) + (comment.modifiedAt && comment.modifiedAt !== comment.createdAt ? " · изменён " + date(comment.modifiedAt) : ""), "comment-date"));
-        head.append(element("span", initials, "avatar"), author);
+        const timestamp = element("time", date(comment.createdAt) + (comment.modifiedAt && comment.modifiedAt !== comment.createdAt ? " · изменён " + date(comment.modifiedAt) : ""), "comment-date");
+        if (comment.createdAt) timestamp.dateTime = comment.createdAt;
+        head.append(dialogAvatar(name), label);
         if (unread.has(comment.id)) head.append(element("span", "Новое / изменено", "new-label"));
         item.append(head, element("p", comment.text || "Комментарий без текста.", "comment-text"));
         const attached = (row.attachments || []).filter(attachment => attachment.parentType === "COMMENT" && attachment.parentId === comment.id);
@@ -313,6 +458,7 @@ function renderComments(row) {
           }
           item.append(links);
         }
+        item.append(timestamp);
         section.append(item);
       });
       const reply = element("button", "↳ Ответить", "reply-button");
@@ -389,7 +535,9 @@ const reviewPanel = createReviewPanel({
   },
 });
 function setTab(tab, focus = false) {
+  const wasComments = selectedTab === "comments";
   selectedTab = detailTabs.includes(tab) ? tab : "comments";
+  if (wasComments && selectedTab !== "comments" && selectedRow) rememberCommentPosition();
   $("ai-content").hidden = selectedTab !== "ai";
   if (selectedTab === "ai" && selectedRow) void reviewPanel.refresh();
   $("comments-content").hidden = selectedTab !== "comments";
@@ -400,7 +548,10 @@ function setTab(tab, focus = false) {
     $("tab-" + name).tabIndex = name === selectedTab ? 0 : -1;
   }
   if (focus) $("tab-" + selectedTab).focus();
-  if (selectedTab === "comments") void markVisibleComments();
+  if (selectedTab === "comments") {
+    if (!wasComments) restoreCommentPosition();
+    void markVisibleComments();
+  }
 }
 function draftFor(id) {
   if (!drafts.has(id)) drafts.set(id, { text: "", file: null, fileMeta: null, operationId: null, operationStatus: null, busy: false, message: "", discussionId: null, replyName: "" });
@@ -558,27 +709,34 @@ async function refreshDetail() {
     const row = await request("/api/rows/" + encodeURIComponent(id));
     if (ticket !== detailTicket || selectedId !== id) return;
     const changed = !selectedRow || JSON.stringify(row) !== JSON.stringify(selectedRow);
+    if (changed && selectedRow) rememberCommentPosition();
     selectedRow = row;
     const draft = draftFor(id);
-    if (draft.operationStatus === "sent" && row.discussions?.some(thread => thread.comments.some(comment => comment.id === draft.sentCommentId))) {
+    const ownCommentArrived = draft.operationStatus === "sent" && draft.sentCommentId &&
+      row.discussions?.some(thread => thread.comments.some(comment => comment.id === draft.sentCommentId));
+    if (ownCommentArrived) {
       draft.message = "Отправлено в Smartsheet. Обсуждение обновлено.";
+      draft.sentCommentId = null;
+      commentReadingPosition = null;
     }
     refreshComposerState();
-    $("detail-title").textContent = row.ecnNumber || "ECN без номера";
+    $("detail-ecn-number").textContent = row.ecnNumber || "ECN без номера";
     $("detail-row-number").textContent = row.rowNumber;
+    $("composer-row-label").textContent = $("detail-title").textContent;
     $("detail-comment-count").textContent = row.commentCount;
     $("detail-attachment-count").textContent = row.attachmentsLoaded ? row.attachments?.length || 0 : "—";
+    $("field-file-count").textContent = $("detail-attachment-count").textContent;
     $("detail-source").textContent = "Последний снимок · " + date(current?.lastSyncAt);
     if (changed) {
       const detailScroll = $("detail-content").scrollTop;
-      const commentScroll = $("comments-content").scrollTop;
       const attachmentScroll = $("attachments-content").scrollTop;
       const focusedAttachment = document.activeElement?.dataset.attachmentId;
       renderDetails(row); renderComments(row); renderAttachments(row);
-      $("detail-content").scrollTop = detailScroll; $("comments-content").scrollTop = commentScroll;
+      $("detail-content").scrollTop = detailScroll;
       $("attachments-content").scrollTop = attachmentScroll;
       if (focusedAttachment) Array.from($("attachments-content").querySelectorAll("a")).find(link => link.dataset.attachmentId === focusedAttachment)?.focus({ preventScroll: true });
     }
+    if (changed || ownCommentArrived) restoreCommentPosition();
     if (selectedTab === "ai") void reviewPanel.refresh();
     await markVisibleComments();
   } catch (error) {
@@ -596,7 +754,10 @@ async function openRow(id, tab) {
   selectedId = id;
   if (isNew) {
     selectedRow = null;
-    $("detail-title").textContent = "Загрузка…";
+    commentReadingPosition = null;
+    $("detail-ecn-number").textContent = "Загрузка…";
+    $("composer-row-label").textContent = "Новый комментарий";
+    $("field-file-count").textContent = "—";
     $("detail-row-number").textContent = "—";
     $("detail-comment-count").textContent = "—";
     $("detail-attachment-count").textContent = "—";
@@ -605,7 +766,7 @@ async function openRow(id, tab) {
   }
   $("drawer").hidden = false;
   $("detail-backdrop").hidden = false;
-  document.querySelectorAll(".rail, .sheet-header, .toolbar, .summary-bar, .statusbar, #sheet-view, #activity-view").forEach(node => { node.inert = true; });
+  document.querySelectorAll(".rail, .sheet-header, .toolbar, .summary-bar, .statusbar, .row-tools, #sheet-view, #activity-view").forEach(node => { node.inert = true; });
   setTab(tab);
   restoreComposer();
   $("close-detail").focus({ preventScroll: true });
@@ -631,6 +792,7 @@ function showView(view) {
   $("activity-view").hidden = view !== "activity";
   $("view-name").hidden = view === "sheet";
   $("view-switch").hidden = view !== "sheet";
+  updateRowTools();
   for (const name of ["sheet", "activity"]) {
     $("nav-" + name).classList.toggle("selected", name === view);
     $("nav-" + name).setAttribute("aria-pressed", String(name === view));
@@ -726,6 +888,37 @@ $("next").addEventListener("click", () => { page += 1; renderRows(); });
 $("nav-sheet").addEventListener("click", () => showView("sheet"));
 $("nav-activity").addEventListener("click", () => showView("activity"));
 $("nav-unread").addEventListener("click", () => changeFilter("unread"));
+function updateRowTools() {
+  const show = activeView === "sheet" && sheetView === "table";
+  $("row-tools").hidden = !show;
+  for (const button of $("row-tools").querySelectorAll("[data-row-tab]")) {
+    button.disabled = !show || !$("rows").querySelector(".grid-selection[data-row-id]");
+  }
+}
+document.addEventListener("gridselectionchange", updateRowTools);
+$("row-tools").addEventListener("click", event => {
+  const button = event.target.closest("[data-row-tab]");
+  const rowId = $("rows").querySelector(".grid-selection[data-row-id]")?.dataset.rowId;
+  if (button && rowId) void openRow(rowId, button.dataset.rowTab);
+});
+$("nav-search").addEventListener("click", () => { showView("sheet"); $("search").focus(); $("search").select(); });
+$("sheet-summary").addEventListener("click", e => {
+  if (e.target.closest("[data-filter]")) { $("sheet-summary").open = false; $("sheet-summary").querySelector("summary").focus(); }
+});
+document.addEventListener("click", e => { if (!$("sheet-summary").contains(e.target)) $("sheet-summary").open = false; });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("sheet-summary").open) { $("sheet-summary").open = false; $("sheet-summary").querySelector("summary").focus(); }
+});
+$("expand-sheet").hidden = !document.fullscreenEnabled;
+$("expand-sheet").addEventListener("click", async () => {
+  try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
+  catch { report("Браузер не смог изменить полноэкранный режим."); }
+});
+document.addEventListener("fullscreenchange", () => {
+  const label = document.fullscreenElement ? "Выйти из полного экрана" : "Полный экран";
+  $("expand-sheet").setAttribute("aria-pressed", String(Boolean(document.fullscreenElement)));
+  $("expand-sheet").setAttribute("aria-label", label); $("expand-sheet").title = label;
+});
 document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => changeFilter(button.dataset.filter)));
 for (const name of detailTabs) {
   $("tab-" + name).addEventListener("click", () => setTab(name));
@@ -738,6 +931,8 @@ for (const name of detailTabs) {
   });
 }
 $("close-detail").addEventListener("click", closeDetail);
+$("detail-show-files").addEventListener("click", () => setTab("attachments", true));
+$("detail-done").addEventListener("click", closeDetail);
 $("detail-backdrop").addEventListener("click", closeDetail);
 document.addEventListener("keydown", event => {
   if (!selectedId) return;

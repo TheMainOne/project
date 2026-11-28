@@ -9,7 +9,7 @@ function cardSheet() {
   sheet.columns.find(column => String(column.id) === FIELDS.status).options = ["In Preparation", "Initial Review", "Approved"];
   sheet.columns.push(
     { id: 6001, index: 40, title: " ECN TYPE ", type: "PICKLIST", options: ["New", "Change"] },
-    { id: 6002, index: 41, title: "Priority", type: "PICKLIST", locked: true },
+    { id: 6002, index: 41, title: "Priority", width: 82, type: "PICKLIST", locked: true },
     { id: 6003, index: 42, title: "Effective When", type: "PICKLIST" },
     { id: 6004, index: 43, title: "Customer", type: "TEXT_NUMBER" },
     { id: 6005, index: 44, title: "Checked", type: "CHECKBOX" },
@@ -38,6 +38,8 @@ test("card data keeps every field in column order with safe display values and o
   assert.equal(row.priority, "Urgent");
   assert.equal(row.implementation, "Immediately");
   assert.equal(row.fields.find(field => field.columnId === "6002").locked, true);
+  assert.equal(sheet.columns.find(column => column.columnId === "6002").width, 82);
+  assert.equal(Object.hasOwn(row.fields.find(field => field.columnId === "6002"), "width"), false);
   assert.equal(row.fields.find(field => field.columnId === "6004").value, "");
   assert.equal(row.fields.find(field => field.columnId === "6005").value, "false");
   assert.equal(row.fields.find(field => field.columnId === "6006").value, "Synthetic User");
@@ -59,6 +61,9 @@ test("state includes card summaries and status options while full fields stay in
   assert.equal(state.rows[0].ecnType, "Change");
   assert.equal(state.rows[0].implementation, "Immediately");
   assert.equal(Object.hasOwn(state.rows[0], "fields"), false);
+  assert.equal(Object.hasOwn(state.rows[0].gridValues, "6004"), false);
+  assert.equal(state.rows[0].gridValues["6005"], "false");
+  assert.equal(state.rows[0].gridValues["6006"], "Synthetic User");
   assert.deepEqual(state.sheet.columns, sheet.columns);
   assert.deepEqual(store.row("1000").fields, sheet.rows[0].fields);
 });

@@ -202,7 +202,7 @@ export function openStore(filename, sheetId) {
         }
         const now = new Date().toISOString();
         putMeta("lastSyncAt", now);
-        putMeta("sheet", { name: sheet.name, version: sheet.version, columnCount: sheet.columnCount, columns: sheet.columns || [], unavailableApprovals: sheet.unavailableApprovals, sheetDiscussionCount: sheet.sheetDiscussionCount || 0 });
+        putMeta("sheet", { name: sheet.name, permalink: sheet.permalink || null, version: sheet.version, columnCount: sheet.columnCount, columns: sheet.columns || [], unavailableApprovals: sheet.unavailableApprovals, sheetDiscussionCount: sheet.sheetDiscussionCount || 0 });
         if (sheet.commentsLoaded === true) {
           putMeta("commentsInitialized", true);
           putMeta("commentsSyncAt", now);
@@ -247,7 +247,10 @@ export function openStore(filename, sheetId) {
       const active = rows.filter(isActiveRow);
       const summaries = rows.map(({ fields, approvals, discussions, attachments, ...summary }) => {
         const { unreadCommentIds, ...comments } = summarizeComments({ discussions }, seenComments(summary.id));
-        return { ...summary, ...comments, attachmentCount: (attachments || []).length, active: isActiveRow(summary) };
+        // Column metadata is shared at sheet level. The grid only needs populated display values.
+        const gridValues = Object.fromEntries((fields || []).filter(f => f.value !== "" && f.value != null)
+          .map(f => [f.columnId, f.value]));
+        return { ...summary, ...comments, gridValues, attachmentCount: (attachments || []).length, active: isActiveRow(summary) };
       });
       return {
         followupCount: followups ? followups.list(active).length : 0,

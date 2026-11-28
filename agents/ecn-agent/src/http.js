@@ -17,6 +17,10 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/approvals", ["approvals.html", "text/html; charset=utf-8"]],
     ["/approvals.js", ["approvals.js", "text/javascript; charset=utf-8"]],
     ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
+    ["/sheet-icon.svg", ["sheet-icon.svg", "image/svg+xml"]],
+    ["/sheet-shell.css", ["sheet-shell.css", "text/css; charset=utf-8"]],
+    ["/grid.css", ["grid.css", "text/css; charset=utf-8"]],
+    ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   const assets = new Map([...files].map(([url, [file, type]]) => [
     url, { type, body: readFileSync(join(config.publicDirectory, file)) },

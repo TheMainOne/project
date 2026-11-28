@@ -1,0 +1,164 @@
+/* The native sheet controls the order and titles; column roles set the viewing widths. */
+.grid-scroll {
+  --gutter-width: 112px;
+  --header-height: 94px;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: var(--header-height) 0 0 var(--gutter-width);
+  background: repeating-linear-gradient(to bottom, white 0 27px, #e6e6e6 27px 28px);
+}
+.ecn-grid {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 13px/1.35 Arial, "Segoe UI", sans-serif;
+  color: #212121;
+}
+.ecn-grid th, .ecn-grid td {
+  --column-width: 158px;
+  width: var(--column-width);
+  max-width: var(--column-width);
+  padding: 0;
+  text-align: left;
+  text-overflow: clip;
+  border-right: 1px solid #e0e1e2;
+  border-bottom: 1px solid #e0e1e2;
+}
+.ecn-grid .grid-gutter { --column-width: var(--gutter-width); }
+.ecn-grid .grid-col-number { --column-width: 132px; }
+.ecn-grid .grid-col-status { --column-width: 218px; }
+.ecn-grid .grid-col-updates { --column-width: 460px; }
+.ecn-grid .grid-col-type { --column-width: 64px; }
+.ecn-grid .grid-col-priority { --column-width: 76px; }
+.ecn-grid .grid-col-person, .ecn-grid .grid-col-contact { --column-width: 152px; }
+.ecn-grid .grid-col-site { --column-width: 88px; }
+.ecn-grid .grid-col-customer { --column-width: 284px; }
+.ecn-grid .grid-col-flag { --column-width: 100px; }
+.ecn-grid .grid-col-description { --column-width: 320px; }
+.ecn-grid .grid-cell {
+  width: var(--column-width);
+  padding: 5px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ecn-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: var(--header-height);
+  vertical-align: top;
+  font: 600 13px/1.3 "Segoe UI", Arial, sans-serif;
+  background: #f8f7f6;
+  color: #34363a;
+  border-bottom: 2px solid #5266a0;
+  box-shadow: none;
+}
+.ecn-grid .grid-heading {
+  height: calc(var(--header-height) - 2px);
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: space-between;
+  padding: 11px 8px 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.grid-lock {
+  position: relative;
+  display: inline-block;
+  width: 11px;
+  height: 8px;
+  margin: 3px 0 0 2px;
+  border: 1.4px solid #74767a;
+  border-radius: 1px;
+}
+.grid-lock::before {
+  position: absolute;
+  content: "";
+  width: 5px;
+  height: 5px;
+  left: 1.6px;
+  bottom: 5px;
+  border: 1.4px solid #74767a;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+}
+.ecn-grid .grid-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: var(--gutter-width);
+  background: #fff;
+  vertical-align: top;
+}
+.ecn-grid th.grid-gutter {
+  z-index: 4;
+  vertical-align: bottom;
+  background: #f8f7f6;
+}
+.grid-gutter-icons { display: flex; justify-content: flex-end; gap: 5px; padding: 6px; color: #989ba0; }
+.grid-gutter-icons svg { width: 13px; height: 13px; }
+.ecn-grid td { height: 32px; background: var(--fill,white); font-weight: 400; }
+.ecn-grid td.grid-col-updates, .ecn-grid td.grid-col-description { vertical-align: top; }
+.ecn-grid td.grid-col-updates > .grid-cell, .ecn-grid td.grid-col-description > .grid-cell {
+  max-height: 12.2em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ecn-grid .row-link { font: 700 14px/1.4 Arial,sans-serif; color: #151619; }
+.ecn-grid .row-link:hover { color: #245fa9; }
+.ecn-grid td.grid-col-number, .ecn-grid td.grid-col-site { text-align: right; }
+.ecn-grid td.grid-col-type, .ecn-grid td.grid-col-priority { text-align: center; }
+.ecn-grid td.grid-col-person > .grid-cell { display: flex; align-items: center; gap: 6px; }
+.grid-avatar { display: inline-grid; place-items: center; flex: 0 0 20px; height: 20px; border-radius: 50%; background: #53659d; color: white; font: 700 10px "Segoe UI",sans-serif; }
+.grid-avatar[data-color="1"] { background: #a4447b; }
+.grid-avatar[data-color="2"] { background: #2a706d; }
+.grid-avatar[data-color="3"] { background: #976224; }
+.grid-avatar[data-color="4"] { background: #745694; }
+.grid-avatar[data-color="5"] { background: #427b47; }
+.grid-contact-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ecn-grid td[data-fill="approved"] { --fill: #51af50; }
+.ecn-grid td[data-fill="awaiting"] { --fill: #cfe7ca; }
+.ecn-grid td[data-fill="approvals"] { --fill: #e5cbea; }
+.ecn-grid td[data-fill="review"], .ecn-grid td[data-fill="hold"] { --fill: #f5d08d; }
+.ecn-grid td[data-fill="prep"], .ecn-grid td[data-fill="closed"] { --fill: #dee9f5; }
+.ecn-grid td[data-fill="declined"] { --fill: #f2caca; }
+.ecn-grid td[data-fill="standard"] { --fill: #89cf87; }
+.ecn-grid td[data-fill="urgent"] { --fill: #e44537; }
+.ecn-grid tr:hover td { background: var(--fill,#fbfcff); }
+.ecn-grid tr.grid-selection .grid-gutter { background: #e2eafa; }
+.ecn-grid tr.selected td { background: #dbe6f7; box-shadow: inset 0 1px #779ad2, inset 0 -1px #779ad2; }
+.ecn-grid .grid-cell-selected { outline: 2px solid #467fdd; outline-offset: -2px; }
+.grid-row-tools { display: flex; align-items: center; gap: 3px; padding: 5px 5px 3px; }
+.grid-row-number { flex: 1; color: #72777f; font-size: 11px; text-align: center; }
+.grid-row-tools button { width: 19px; height: 20px; justify-content: center; color: #b1b6bd; }
+.grid-row-tools .has-comments, .grid-row-tools .has-attachments { color: #416da8; }
+.grid-row-tools button svg { width: 14px; height: 14px; }
+.grid-row-tools button span { display: none; }
+.grid-row-tools .unread::after { top: 0; right: 0; background: #d85539; }
+@media (min-width: 801px) {
+  .grid-scroll { scroll-padding-left: calc(var(--gutter-width) + var(--pinned-number-width, 0px)); }
+  .ecn-grid .grid-col-number:nth-child(2) {
+    position: sticky;
+    left: var(--gutter-width);
+    z-index: 1;
+  }
+  .ecn-grid th.grid-col-number:nth-child(2) { z-index: 4; }
+}
+@media (min-width: 1500px) {
+  .grid-scroll { --gutter-width: 152px; --header-height: 112px; }
+}
+@media (max-width: 800px) {
+  .grid-scroll { --gutter-width: 76px; --header-height: 64px; }
+  .ecn-grid .grid-col-updates { --column-width: 320px; }
+  .ecn-grid .grid-col-status { --column-width: 176px; }
+  .ecn-grid .grid-col-number { --column-width: 114px; }
+  .grid-row-tools { padding: 4px 1px; gap: 0; }
+  .grid-row-tools button { width: 21px; height: 24px; }
+}

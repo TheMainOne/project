@@ -77,6 +77,7 @@ export function normalizeSheet(sheet) {
       title: String(column.title || ""),
       type: String(column.type || "TEXT_NUMBER"),
       locked: column.locked === true,
+      ...(Number.isSafeInteger(column.width) && column.width > 0 ? { width: column.width } : {}),
       ...(APPROVALS.some(([, id]) => id === String(column.id)) ? {
         restricted: column.validation === true,
         contactOptions: (column.contactOptions || []).filter(c => c.email).map(c => ({ name: String(c.name || ""), email: String(c.email).toLowerCase() })),
@@ -107,7 +108,7 @@ export function normalizeSheet(sheet) {
       rowNumber: row.rowNumber,
       ...fields,
       ...Object.fromEntries(Object.entries(optionalColumns).map(([name, id]) => [name, cellText(cells.get(id))])),
-      fields: columns.map(({ contactOptions, restricted, ...column }) => ({
+      fields: columns.map(({ contactOptions, restricted, width, ...column }) => ({
         ...column,
         locked: column.locked || row.locked === true,
         value: cellText(cells.get(column.columnId)),
@@ -125,6 +126,7 @@ export function normalizeSheet(sheet) {
   return {
     id: idString(sheet.id),
     name: String(sheet.name || "ENGINEERING CHANGE FORM"),
+    permalink: typeof sheet.permalink === "string" && /^https:\/\/app\.smartsheet\.com\//i.test(sheet.permalink) ? sheet.permalink : null,
     version: sheet.version,
     columnCount: sheet.columns.length,
     columns,
