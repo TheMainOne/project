@@ -90,6 +90,8 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
   function readRows() {
     return db.prepare("SELECT snapshot FROM rows").all().map(record => JSON.parse(record.snapshot));
   }
+  if(jarvisEnabled)db.exec("CREATE INDEX IF NOT EXISTS events_new_comments ON events(row_id,id) WHERE kind='comment_added'");
+  const latestCommentEvents=db.prepare("SELECT row_id AS rowId, MAX(id) AS id FROM events WHERE kind='comment_added' GROUP BY row_id");
   const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
   function taskContext(commentsLoaded, attachmentsLoaded) {
     const context = [jarvisContextVersion(), commentsLoaded === true, attachmentsLoaded === true];
@@ -260,6 +262,7 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
         return summary;
       });
     },
+    latestCommentEvents: () => latestCommentEvents.all(),
     row(id) {
       const record = db.prepare("SELECT snapshot FROM rows WHERE id = ?").get(id);
       if (!record) return null;

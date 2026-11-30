@@ -41,6 +41,20 @@ export function responsesEndpoint(value) {
   return url.href;
 }
 
+export function telegramSettings(env) {
+  const enabled = flag(env.JARVIS_TELEGRAM_ENABLED,"JARVIS_TELEGRAM_ENABLED");
+  if (!enabled) return {enabled:false};
+  if (!flag(env.JARVIS_ENABLED,"JARVIS_ENABLED")) throw new Error("Для Telegram включи JARVIS_ENABLED.");
+  const token = (env.JARVIS_TELEGRAM_BOT_TOKEN || "").trim();
+  if (!/^[1-9]\d{0,15}:[A-Za-z0-9_-]{20,}$/.test(token)) throw new Error("Проверь JARVIS_TELEGRAM_BOT_TOKEN отдельного бота.");
+  const pairs = [...new Set((env.JARVIS_TELEGRAM_RECIPIENTS || "").split(",").map(s=>s.trim()).filter(Boolean))];
+  if (!pairs.length || pairs.some(p=> !/^[1-9]\d{0,15}:-?[1-9]\d{0,15}$/.test(p) ||
+      !p.split(":").every(id=>Number.isSafeInteger(Number(id))))) {
+    throw new Error("Укажи разрешённые пары user_id:chat_id в JARVIS_TELEGRAM_RECIPIENTS.");
+  }
+  return {enabled,token,botId:token.split(":")[0],pairs};
+}
+
 export function loadConfig() {
   let file = {};
   try {
@@ -53,8 +67,11 @@ export function loadConfig() {
   if (!["true", "false"].includes(autoNumberValue)) throw new Error("ECN_AUTO_NUMBER must be true or false");
   const followupAuto = String(env.ECN_FOLLOWUP_AI_AUTO || "false").trim().toLowerCase();
   if (!["true","false"].includes(followupAuto)) throw new Error("ECN_FOLLOWUP_AI_AUTO must be true or false");
+  let telegram;
+  try {telegram=telegramSettings(env);} catch(error){telegram={enabled:false,error:error.message};}
   return {
     ...jarvisSettings(env),
+    telegram,
     openaiResponsesUrl: responsesEndpoint(env.OPENAI_RESPONSES_URL),
     followupAiAuto: followupAuto === "true",
     sheetId: ECF_SHEET_ID,

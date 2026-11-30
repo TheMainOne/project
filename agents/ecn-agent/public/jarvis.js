@@ -14,6 +14,10 @@ let tasks = [], selected = null, current = null, system = {}, editing = false, b
 let listTicket = 0, detailTicket = 0;
 let displayedActions = "";
 let lastFilter = "";
+const route=new URLSearchParams(location.search);
+let linkedTask=route.get("task"), linkedAction=route.get("action"), linkedEdit=route.get("edit");
+let linkedPrepare=route.get("prepare"),linkedSources=route.get("sources")==="1";
+let linkedDepartment=/^\d{1,2}$/.test(route.get("only") || "") ? Number(route.get("only")) : null;
 
 function node(tag, text, className) {
   const item = document.createElement(tag);
@@ -86,6 +90,12 @@ function showSystem(status) {
   if (status.usage) items.push("AI-запросы UTC · день " + status.usage.daily + "/" + status.dailyLimit +
     ", месяц " + status.usage.monthly + "/" + status.monthlyLimit);
   if (status.lastError) items.push(status.lastError);
+  if (status.telegram) {
+    const channel=status.telegram;
+    items.push("Telegram · "+(channel.error || (channel.enabled ? (channel.lastPollAt ? "подключён" : "подключается") : "выключен")));
+    if (channel.deliveries?.unknown) items.push("Telegram · доставка не подтверждена: "+channel.deliveries.unknown);
+    if (channel.deliveries?.failed) items.push("Telegram · отклонено сообщений: "+channel.deliveries.failed);
+  }
   el("system").replaceChildren(...items.map(text => node("span", text)));
 }
 async function refresh(force = false) {
@@ -107,7 +117,10 @@ async function refresh(force = false) {
     queue();
     const summary = list.find(task => task.id === selected);
     const firstVisible = filteredTasks()[0];
-    if (!selected && firstVisible) await openTask(firstVisible.id);
+    if (linkedTask) {
+      const id=linkedTask;linkedTask=null;
+      await openTask(id);
+    } else if (!selected && firstVisible) await openTask(firstVisible.id);
     else if (selected && (force || (!editing && summary && current &&
       (summary.updatedAt !== current.updatedAt || summary.status !== current.status ||
        previousFlags !== [system.actionsEnabled,system.paused].join())))) await openTask(selected);
@@ -141,6 +154,7 @@ async function openTask(id) {
 }
 function showAnalysis(result) {
   const block = section("Результат анализа");
+  block.id="analysis";
   const sources = result.sources || [];
   const names = new Map(sources.map(s=>[s.id,s.label || s.id]));
   const review = result.analysis;
@@ -162,6 +176,7 @@ function showAnalysis(result) {
   }
   if (sources.length) {
     const refs = details("Использованные источники (" + sources.length + ")");
+    refs.id="analysis-sources";
     for (const source of sources) refs.append(node("strong",source.label || source.id),node("p",source.text,"text"));
     block.append(refs);
   }
@@ -188,8 +203,9 @@ async function mutate(operation) {
   finally { busy = false; el("task").inert = false; el("tasks").inert = false; el("refresh").disabled = false; el("filter").disabled = false; }
   await refresh();
 }
-function proposal(action, task) {
+function proposal(action, task, onEdit) {
   const box = node("article",null,"proposal");
+  box.id="action-"+action.id;
   const comment = action.type === "comment.send";
   box.append(node("h4", comment ? "Комментарий в Smartsheet" : "Отправка на согласование"),tag(action.status));
   if (comment) {
@@ -211,38 +227,49 @@ function proposal(action, task) {
     },true);
     confirmBtn.disabled = !system.actionsEnabled || system.paused || task.status !== "COMPLETED" ||
       task.sourceVersion !== action.sourceVersion || new Date(action.expiresAt).getTime() <= Date.now();
-    buttons.append(confirmBtn,btn("Отклонить",()=>apply("reject")));
+    buttons.append(confirmBtn);
+    if (!confirmBtn.disabled) buttons.append(btn("Изменить",onEdit));
+    buttons.append(btn("Отклонить",()=>apply("reject")));
   }
   if (["EXECUTING","VERIFYING"].includes(action.status)) buttons.append(btn("Сверить с Smartsheet",()=>apply("verify")));
   if (buttons.childElementCount) box.append(buttons);
   if (action.history?.length) box.append(audit(action.history,"История действия"));
   return box;
 }
-function composer(task) {
-  const box = section("Подготовить действие");
+function composer(task,existing,prepare,departmentIndex) {
+  const box = section(existing ? "Изменить предложение" : "Подготовить действие");
+  box.id="action-editor";
   const toolbar = node("div",null,"buttons"), editor = node("div");
-  const stage = (type,payload)=>mutate(()=>api(taskPath(task.id)+"/actions",{sourceVersion:task.sourceVersion,type,payload}));
-  const cancel = btn("Закрыть черновик",()=>{ editing=false;editor.replaceChildren();toolbar.hidden=false; });
+  const stage = (type,payload)=>mutate(()=>api(taskPath(task.id)+"/actions",{sourceVersion:task.sourceVersion,type,payload,
+    ...(existing ? {replaces:{id:existing.id,version:existing.version}} : {})}));
+  const cancel = btn("Закрыть черновик",()=>{ editing=false;if(existing)void openTask(task.id);else {editor.replaceChildren();toolbar.hidden=false;} });
   function edit() { editing=true;toolbar.hidden=true;notify();editor.replaceChildren(); }
-  toolbar.append(btn("Комментарий",()=>{
+  function editComment(){
     edit();
     const form=node("form",null,"compose"),label=node("label","Текст комментария","field"),text=node("textarea");
-    text.required=true;text.maxLength=10000;text.value=task.result?.analysis?.draftComment || "";
+    text.required=true;text.maxLength=10000;text.value=existing?.payload?.text ?? (task.result?.analysis?.draftComment || "");
     label.append(text);const save=node("button","Подготовить к подтверждению","primary");
-    form.append(label,save);form.addEventListener("submit",e=>{ e.preventDefault(); if (text.value.trim()) void stage("comment.send",{text:text.value.trim()}); });
+    form.append(label,save);form.addEventListener("submit",e=>{ e.preventDefault(); if (text.value.trim()) void stage("comment.send",{text:text.value.trim(),
+      ...(existing?.payload.discussionId ? {discussionId:existing.payload.discussionId} : {})}); });
     editor.append(form,cancel);text.focus();
-  }));
-  if (task.canPrepareApproval) toolbar.append(btn("Согласование",async()=>{
+  }
+  async function editApproval(){
     edit();
     const ticket=detailTicket;
     try {
       const data=await api("/api/approvals/"+encodeURIComponent(task.rowId));
       if (ticket!==detailTicket || !editing) return;
-      editor.append(approvalForm(data,{submitLabel:"Подготовить к подтверждению",
+      if(existing && data.basis!==existing.payload.basis)throw new Error("Заявка или справочник изменились. Подготовь новое предложение.");
+      editor.append(approvalForm(data,{submitLabel:"Подготовить к подтверждению",initialContacts:existing?.payload.contacts,
+        onlyDepartment:data.groups[departmentIndex]?.department,
         onSubmit:contacts=>stage("approval.dispatch",{basis:data.basis,contacts})}),cancel);
     } catch(error) { if (ticket===detailTicket) {editor.append(cancel);notify(error.message);} }
-  }));
+  }
+  toolbar.append(btn("Комментарий",editComment));
+  if(task.canPrepareApproval)toolbar.append(btn("Согласование",editApproval));
   box.append(toolbar,editor);
+  if(existing?.type==="comment.send")editComment();
+  if(existing?.type==="approval.dispatch" || (prepare==="approval" && task.canPrepareApproval))void editApproval();
   return box;
 }
 function editDeadline(task) {
@@ -285,11 +312,28 @@ function drawTask(task, actions) {
   if (task.result) content.push(showAnalysis(task.result));
   if (actions.length) {
     const staged=section("Действия по задаче");
-    staged.append(...actions.map(action=>proposal(action,task)));content.push(staged);
+    staged.append(...actions.map(action=>proposal(action,task,()=>{linkedEdit=action.id;drawTask(task,actions);})));content.push(staged);
   }
-  if (task.status==="COMPLETED" && system.actionsEnabled && !system.paused) content.push(composer(task));
+  const canEdit=task.status==="COMPLETED" && system.actionsEnabled && !system.paused;
+  const existing=canEdit && linkedEdit && actions.find(a=>a.id===linkedEdit && a.status==="WAITING_FOR_USER" &&
+    a.sourceVersion===task.sourceVersion && Date.parse(a.expiresAt)>Date.now());
+  if(linkedEdit && !existing)notify("Эта версия черновика уже недоступна для изменения.");
+  const prepare=linkedPrepare==="approval" && canEdit && task.canPrepareApproval;
+  if(linkedPrepare==="approval" && !prepare)notify("Редактор согласования доступен для разобранного ECN в Initial Review при включённой записи.");
+  if (canEdit) content.push(composer(task,existing || null,prepare ? "approval" : null,linkedDepartment));
   content.push(audit(task.history,"История задачи"));
   el("task").replaceChildren(...content);
+  if(existing || prepare)el("action-editor")?.scrollIntoView({block:"center"});
+  else if(linkedAction){
+    const proposal=el("action-"+linkedAction);
+    if(proposal)proposal.scrollIntoView({block:"center"});
+    else notify("Указанное предложение отсутствует в этой задаче.");
+  } else if(linkedSources){
+    const sources=el("analysis-sources");
+    if(sources)sources.open=true;
+    (sources || el("analysis"))?.scrollIntoView({block:"center"});
+  }
+  linkedEdit=null;linkedAction=null;linkedPrepare=null;linkedDepartment=null;linkedSources=false;
 }
 
 el("filter").addEventListener("change",()=>{

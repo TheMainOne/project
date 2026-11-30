@@ -71,8 +71,8 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
     return items;
   }
 
-  function overview(rows,includeAudit = true) {
-    const items = [], audit = [], waiting = [];
+  function overview(rows,includeAudit = true,olderThanDays) {
+    const items = [], audit = [], waiting = [], awaitingRowIds=[];
     if (store.getMeta("commentsInitialized")) for (const row of rows) {
       const ctx = history(row);
       if (!ctx) continue;
@@ -83,11 +83,13 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
         continue;
       }
       items.push(...openItems(row,ctx.basis,topics));
+      if(olderThanDays!==undefined && topics.some(t=>t.status==="open" && t.since+olderThanDays*DAY<now()))awaitingRowIds.push(row.id);
       if (includeAudit) for (const t of topics) {
         if (t.status !== "open") audit.push({rowId:row.id,ecn:row.ecnNumber, ...t});
       }
     }
     return {items:items.sort((a,b)=>a.due.localeCompare(b.due)),audit,waiting,running:Boolean(running),
+      ...(olderThanDays===undefined ? {} : {awaitingRowIds}),
       email:config.followupEmail,days:config.followupDays,model:config.openaiModel,auto:Boolean(config.followupAiAuto),
       configured:Boolean(config.openaiKey && config.followupEmail),lastSyncAt:store.getMeta("lastSyncAt"),error:lastError};
   }
@@ -138,7 +140,7 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
     }).finally(()=>{running=null;});
     return {status:"running"};
   }
-  function act(action,input) {
+  function act(action,input,beforeWrite) {
     const row = store.row(input?.rowId);
     const item = row && overview([row],false).items.find(i=>i.discussionId===input.discussionId && i.basis===input.basis && i.operationId===input.operationId);
     if (!item) throw changed();
@@ -149,7 +151,7 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
     if (action !== "confirm") throw changed();
     if (item.blocked) return comments.verify(row.id,item.operationId);
     if (!config.token || !reader) throw new CommentRequestError(409,"Для отправки нужен доступ к обсуждениям Smartsheet.");
-    if (input.text !== item.draft) throw changed();
+    if (!beforeWrite && input.text !== item.draft) throw changed();
     const expected = history(row).basis;
     function invalidate() {
       store.forgetFollowupAnalysis(row.id,config.followupEmail,expected);
@@ -157,7 +159,7 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
       if (refresh) Promise.resolve().then(refresh).catch(()=>{});
       throw changed();
     }
-    return comments.submit({operationId:item.operationId,rowId:row.id,discussionId:item.discussionId,text:item.draft},
+    return comments.submit({operationId:item.operationId,rowId:row.id,discussionId:item.discussionId,text:input.text},
       async (liveRow,liveThread) => {
         if (String(liveRow.id)!==row.id || !row.modifiedAt || liveRow.modifiedAt!==row.modifiedAt) invalidate();
         const threads = await reader.readRowDiscussions(row.id);
@@ -167,7 +169,9 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
         const columns = row.fields.map(f=>({id:f.columnId,title:f.title,type:f.type}));
         const live = normalizeSheet({id:config.sheetId,columns,rows:[liveRow]}).rows[0];
         live.discussions = threads;
-        if (history(live)?.basis!==expected || history(store.row(row.id))?.basis!==expected) invalidate();
+        if (history(live)?.basis!==expected) invalidate();
+        if(beforeWrite)await beforeWrite();
+        if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
       },{followup:true});
   }

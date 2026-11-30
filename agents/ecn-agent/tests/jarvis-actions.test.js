@@ -105,6 +105,18 @@ test("immutable confirmation survives restart, edited draft supersedes old and r
   assert.deepEqual(f.actions.detail(second.id).history.map(h=>h.status),["WAITING_FOR_USER","EXECUTING","COMPLETED"]);
 });
 
+test("replaying a Telegram draft after restart cannot replace a newer web edit",async t=>{
+  const f=await fixture(t);
+  const input={taskId:f.task.id,sourceVersion:f.task.sourceVersion,type:"comment.send",payload:{text:"Original"}};
+  const first=f.actions.propose(input,"12345/123");
+  const replacement=f.actions.propose({...input,replaces:{id:first.id,version:first.version},payload:{text:"User edit"}});
+  await f.restart();
+  const replay=f.actions.propose(input,"12345/123");
+  assert.equal(replay.id,first.id);assert.equal(replay.status,"STALE");
+  assert.deepEqual(f.actions.list(f.task.id).filter(a=>a.status==="WAITING_FOR_USER").map(a=>a.id),[replacement.id]);
+  assert.deepEqual(f.remote.writes,[]);
+});
+
 test("pause, policy, expiry, cancellation and changed source fence even a previously staged action", async t => {
   const f=await fixture(t),action=f.propose(),v={version:action.version};
   f.store.setPaused(true);assert.throws(()=>f.actions.confirm(action.id,v),{status:409});

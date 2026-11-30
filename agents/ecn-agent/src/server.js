@@ -15,6 +15,7 @@ import { createReviewService } from "./ai/reviews.js";
 import { analysisContextVersion } from "./core/agent-registry.js";
 import { createOrchestrator } from "./core/orchestrator.js";
 import { createActionExecutor } from "./core/action-executor.js";
+import { createTelegramService } from "./telegram/service.js";
 
 if (Number(process.versions.node.split(".")[0]) < 24) {
   console.error("Для этого комплекта нужен Node.js 24 LTS или новее.");
@@ -30,6 +31,7 @@ let reviews;
 let followups;
 let approvals;
 let jarvis;
+let telegram;
 try {
   const config = loadConfig();
   store = openStore(config.databasePath, config.sheetId, {
@@ -52,7 +54,7 @@ try {
     store,
     pollSeconds: config.pollSeconds,
     tokenConfigured: Boolean(config.token),
-    onSnapshotSaved: () => { followups?.start(false); approvals?.start(); void jarvis?.wake(); },
+    onSnapshotSaved: () => { telegram?.snapshotSaved?.(); followups?.start(false); approvals?.start(); void jarvis?.wake(); },
     numberer: numberer ? { run: () => runExclusive(() => numberer.run()), stop: () => numberer.stop(), status: () => numberer.status() } : undefined,
   });
   comments = createCommentService({ filename: config.databasePath, sheetId: config.sheetId, store,
@@ -62,14 +64,22 @@ try {
   followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite() });
   approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite()});
   if (config.jarvisEnabled) {
-    const actions = createActionExecutor({ config, store, comments, approvals, reader });
+    const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
     jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
   }
-  server = createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis });
+  server = createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis,
+    telegram:{status:()=>telegram.status()} });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "127.0.0.1", resolve);
   });
+  try {
+    telegram = createTelegramService({config,store,jarvis,approvals,followups});
+    telegram.start();
+  } catch {
+    telegram={status:()=>({enabled:false,error:"Не удалось открыть локальную очередь Telegram."}),async close(){}};
+  }
+  if (telegram.status().error) console.error(telegram.status().error);
   monitor.start();
   jarvis?.start();
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
@@ -77,6 +87,7 @@ try {
   console.log("Состояние и журнал: " + config.databasePath);
   if (!config.token) console.log("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.");
 } catch (error) {
+  await telegram?.close();
   await jarvis?.close();
   await approvals?.close();
   await followups?.close();
@@ -98,6 +109,7 @@ if (server?.listening) {
     closing = true;
     console.log("Завершаю текущую проверку и закрываю журнал…");
     server.close();
+    await telegram.close();
     await Promise.all([jarvis?.close(), monitor.stop(), reviews.close()]);
     await Promise.all([followups.close(), approvals.close()]);
     await comments.close();

@@ -8,7 +8,7 @@ import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 import { AiError } from "./ai/reviews.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis, telegram }) {
   const files = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
@@ -64,7 +64,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       const url = new URL(req.url, origin);
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
-        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled: config.jarvisActionsEnabled });
+        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, actionsEnabled: config.jarvisActionsEnabled });
       }
       if (req.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);

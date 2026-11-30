@@ -115,16 +115,15 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   const removeAttempt = db.prepare("DELETE FROM approval_dispatch WHERE row_id=? AND body=?");
   const jobs = new Map(), stop = new AbortController();
   let worker;
-  function context(id) {
-    const row = store.row(id);
+  function context(id,row=store.row(id),kb,columns) {
     if (!isApprovalEligible(row)) fail(409,"Для согласования нужен ECN с номером и статусом Initial Review.");
-    const kb = loadKnowledge(config.knowledgeDirectory);
-    const groups = directory(row,store.getMeta("sheet")?.columns || []);
+    kb ??= loadKnowledge(config.knowledgeDirectory);
+    const groups = directory(row,columns || store.getMeta("sheet")?.columns || []);
     return {row,kb,groups,version:basis(row,groups,kb,modelIdentity(config))};
   }
-  function detail(id) {
-    const ctx = context(id), saved = read(id);
-    const routed = isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,store.readRows()) : null;
+  function detail(id,ctx=context(id),history) {
+    const saved = read(id);
+    const routed = isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null;
     const plan = routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
     return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:attempt(id),
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? "Для рекомендаций добавь OPENAI_API_KEY в .env." :
@@ -227,6 +226,21 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       store.addEvent("approval_reopened","После ручной сверки заново открыт выбор согласующих для " + record.number + ".",id);
       return {ok:true};
     }),
+    readyPlans(rows,onUnavailable) {
+      const eligible=rows.filter(isApprovalEligible);
+      if(!eligible.length)return [];
+      const kb=loadKnowledge(config.knowledgeDirectory), columns=store.getMeta("sheet")?.columns || [];
+      const ready=[];
+      for(const row of eligible){
+        try {
+          const data=detail(row.id,context(row.id,row,kb,columns),rows);
+          if(data.plan?.choices?.length && !data.attempt)ready.push({rowId:row.id,basis:data.basis});
+        } catch(error){
+          if(error.status!==409)onUnavailable();
+        }
+      }
+      return ready;
+    },
     list() {
       const pending = db.prepare("SELECT row_id FROM approval_dispatch WHERE json_extract(body,'$.state')='unconfirmed'").all().map(r=>r.row_id);
       const rows = store.readRows().filter(r=>isApprovalEligible(r) || pending.includes(r.id));

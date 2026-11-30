@@ -6,6 +6,7 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createFollowups} from "../src/followups.js";
+import {createActionExecutor} from "../src/core/action-executor.js";
 import {buildHistory,classifyHistory,verifyTopics,DAY,prefix,hash} from "../src/ai/followup-analysis.js";
 import {AiError} from "../src/ai/attachments.js";
 import {openStore} from "../src/store.js";
@@ -36,7 +37,7 @@ async function setup(t,opts={}) {
   const dir=mkdtempSync(join(tmpdir(),"ecn-smart-")), filename=join(dir,"test.sqlite");
   const raw=rawSheet(), threads=opts.threads || initial();
   const cfg={...config,...opts.config};
-  const store=openStore(filename,SHEET_ID);
+  const store=openStore(filename,SHEET_ID,{jarvisEnabled:cfg.jarvisEnabled});
   function persist() {
     const sheet=normalizeSheet(raw);
     for (const row of sheet.rows) row.discussions=normalizeDiscussions(threads).filter(d=>d.parentId===row.id);
@@ -135,6 +136,45 @@ test("public queue is read only, confirmation is same-origin, text-bound, exactl
   assert.equal(f.api.at(-1).path,"/discussions/21/comments");assert.deepEqual((await f.view()).items,[]);
   const nextStore=openStore(f.filename,SHEET_ID), next=createFollowups({config:f.cfg,store:nextStore,comments:f.comments,reader:f.reader,classify:()=>assert.fail("cached")});
   try {next.start();await next.idle();assert.deepEqual(next.list(nextStore.readRows()),[]);} finally{await next.close();nextStore.close();}
+});
+test("a Telegram follow-up edited in Command Center shares its receipt and live checks with the follow-up queue",async t=>{
+  const threads=initial();
+  const f=await setup(t,{threads,config:{jarvisEnabled:true,jarvisActionsEnabled:true},replyResponse:()=>{
+    const text=f.sentTexts.at(-1);
+    threads[0].comments.push(message(999,9,text));
+    return Response.json({resultCode:0,message:"SUCCESS",result:{id:999,discussionId:21,text}});
+  }});
+  const [item]=(await f.run()).items;
+  f.store.tasks.materialize();
+  const task=f.store.tasks.claim();
+  f.store.tasks.finish(task.id,task.claimToken,{status:"COMPLETED",result:{}});
+  const actions=createActionExecutor({config:{...f.cfg,databasePath:f.filename},store:f.store,comments:f.comments,
+    followups:f.service,reader:{readActionRow:async id=>f.store.row(id),readRowDiscussions:f.reader.readRowDiscussions}});
+  try {
+    const input={taskId:task.id,sourceVersion:task.sourceVersion,type:"comment.send"};
+    const draft=actions.propose({...input,payload:{text:item.draft,discussionId:item.discussionId,
+      followup:{basis:item.basis,operationId:item.operationId}}},"12345/1");
+    const revised=actions.propose({...input,payload:{text:"Edited follow-up",discussionId:item.discussionId},replaces:{id:draft.id,version:draft.version}});
+    assert.deepEqual(revised.payload.followup,draft.payload.followup);
+    const result=await actions.confirm(revised.id,{version:revised.version});
+    assert.equal(result.status,"COMPLETED",result.message);
+    assert.equal(f.comments.get(item.rowId,item.operationId).commentId,"999");
+    assert.deepEqual([...f.comments.followupIds(f.store.row(item.rowId),email)],["999"]);
+    assert.equal((await f.act(item)).status,409);
+    assert.deepEqual(f.sentTexts,["Edited follow-up"]);
+  } finally {await actions.close();}
+});
+test("older-than-week query includes a still-open question after a reminder and respects the boundary",async t=>{
+  let at=start+7*DAY;
+  const f=await setup(t,{now:()=>at});
+  const [item]=(await f.run()).items;
+  const awaiting=()=>f.service.overview(f.store.readRows(),true,7).awaitingRowIds;
+  assert.deepEqual(awaiting(),[]);
+  at+=1;
+  assert.deepEqual(awaiting(),[item.rowId]);
+  assert.equal((await f.act(item)).status,200);
+  assert.deepEqual((await f.view()).items,[]);
+  assert.deepEqual(awaiting(),[item.rowId]);
 });
 test("new independent reply without a row timestamp change blocks an already confirmed reminder before POST",async t=>{
   const f=await setup(t);const [item]=(await f.run()).items;

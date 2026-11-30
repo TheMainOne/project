@@ -19,7 +19,7 @@ function checkKeys(value, allowed) {
   }
 }
 
-export function createActionExecutor({ config, store, comments, approvals, reader, now = Date.now }) {
+export function createActionExecutor({ config, store, comments, approvals, followups, reader, now = Date.now }) {
   const db = new DatabaseSync(config.databasePath);
   db.exec(`
     PRAGMA busy_timeout=5000;
@@ -35,6 +35,7 @@ export function createActionExecutor({ config, store, comments, approvals, reade
       seq INTEGER PRIMARY KEY, actionId TEXT NOT NULL, at TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS jarvis_action_timeline ON jarvis_action_history(actionId,seq);
+    CREATE TABLE IF NOT EXISTS jarvis_proposal_requests (requestKey TEXT PRIMARY KEY, actionId TEXT NOT NULL);
   `);
   const record = db.prepare("SELECT * FROM jarvis_actions WHERE id=?");
   const history = db.prepare("SELECT at,status,message FROM jarvis_action_history WHERE actionId=? ORDER BY seq");
@@ -113,10 +114,18 @@ export function createActionExecutor({ config, store, comments, approvals, reade
   }
   function normalize(type, payload, task, row, id) {
     if (type === "comment.send") {
-      checkKeys(payload, ["text","discussionId"]);
+      checkKeys(payload, ["text","discussionId","followup"]);
       const input = validateComment({ ...payload, operationId:id, rowId:task.rowId });
       if (input.discussionId && !row.discussions?.some(thread => thread.id === input.discussionId)) fail(409,"Обсуждение отсутствует в этой строке.");
-      return { text:input.text, discussionId:input.discussionId };
+      const result={text:input.text,discussionId:input.discussionId};
+      if(payload.followup){
+        checkKeys(payload.followup,["basis","operationId"]);
+        const item=followups?.list([row]).find(i=>i.discussionId===input.discussionId && i.basis===payload.followup.basis &&
+          i.operationId===payload.followup.operationId && !i.blocked);
+        if(!item)fail(409,"Этот запрос follow-up уже изменился. Проверь текущую очередь.");
+        result.followup={basis:item.basis,operationId:item.operationId};
+      }
+      return result;
     }
     checkKeys(payload, ["basis","contacts"]);
     const details = approvals.detail(task.rowId);
@@ -126,30 +135,49 @@ export function createActionExecutor({ config, store, comments, approvals, reade
     const emails = selectedApprovalEmails(details.groups, payload.contacts);
     return { basis:details.basis, contacts:details.groups.map((g,i) => ({department:g.department,email:emails[i]})) };
   }
-  function propose(input) {
-    checkKeys(input, ["taskId","sourceVersion","type","payload"]);
+  function propose(input,requestKey) {
+    checkKeys(input, ["taskId","sourceVersion","type","payload","replaces"]);
     writable(input.type);
     store.refreshJarvisSources?.();
     return transaction(() => {
       const {taskId,sourceVersion,type} = input;
+      // A channel can recover between staging a draft and acknowledging its incoming message.
+      if(requestKey){
+        const prior=db.prepare("SELECT actionId FROM jarvis_proposal_requests WHERE requestKey=?").get(requestKey);
+        if(prior)return detail(prior.actionId);
+      }
+      function remember(action){
+        if(requestKey)db.prepare("INSERT INTO jarvis_proposal_requests VALUES (?,?)").run(requestKey,action.id);
+        return action;
+      }
       const task = current(taskId, sourceVersion);
+      let content=input.payload;
+      if (Object.hasOwn(input,"replaces")) {
+        checkKeys(input.replaces,["id","version"]);
+        const old=fetchRecord(input.replaces.id);
+        if (old.taskId!==taskId || old.type!==type || old.version!==input.replaces.version || old.status!==pending || !valid(old)) {
+          fail(409,"Черновик уже изменён или обработан. Открой текущую версию.");
+        }
+        const followup=JSON.parse(old.payload).followup;
+        if(followup)content={...content,followup};
+      }
       const row = store.row(task.rowId);
       const id = randomUUID();
-      const payload = JSON.stringify(normalize(type,input.payload,task,row,id));
+      const payload = JSON.stringify(normalize(type,content,task,row,id));
       const previous = db.prepare("SELECT * FROM jarvis_actions WHERE rowId=? AND type=? AND status IN ('WAITING_FOR_USER','VERIFYING','EXECUTING','COMPLETED') ORDER BY rowid DESC").all(task.rowId,type);
       for (const action of previous) {
         const same = taskId === action.taskId && payload === action.payload;
-        if (same && (action.status === "COMPLETED" || unresolved.has(action.status))) return dto(action);
+        if (same && (action.status === "COMPLETED" || unresolved.has(action.status))) return remember(dto(action));
         if (unresolved.has(action.status)) fail(409,"Сначала сверь результат предыдущей отправки по этому ECN.");
         if (action.status !== pending) continue;
-        if (same && valid(action)) return dto(action);
+        if (same && valid(action)) return remember(dto(action));
         transition(action.id,"STALE","Подготовлена другая версия предложения или истёк срок подтверждения.");
       }
       const message = "Предложение ожидает подтверждения.";
       db.prepare("INSERT INTO jarvis_actions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(
         id,randomUUID(),taskId,task.rowId,sourceVersion,rowContentHash(row),type,payload,pending,message,timestamp(),new Date(now()+ttl).toISOString());
       log(id,pending,message);
-      return detail(id);
+      return remember(detail(id));
     });
   }
   function settle(action, status, message) {
@@ -160,8 +188,8 @@ export function createActionExecutor({ config, store, comments, approvals, reade
     });
   }
   async function checkedComment(action, receipt) {
-    if (receipt?.id !== action.id || receipt.status !== "sent" || !receipt.commentId || !receipt.discussionId) return false;
     const payload = JSON.parse(action.payload);
+    if (receipt?.id !== (payload.followup?.operationId || action.id) || receipt.status !== "sent" || !receipt.commentId || !receipt.discussionId) return false;
     if (payload.discussionId && receipt.discussionId !== payload.discussionId) return false;
     const threads = await reader.readRowDiscussions(action.rowId);
     return threads.some(thread => thread.id === receipt.discussionId &&
@@ -170,7 +198,8 @@ export function createActionExecutor({ config, store, comments, approvals, reade
   async function verifyOutcome(action) {
     try {
       if (action.type === "comment.send") {
-        const receipt = await comments.verify(action.rowId,action.id);
+        const operationId=JSON.parse(action.payload).followup?.operationId || action.id;
+        const receipt = await comments.verify(action.rowId,operationId);
         if (receipt?.status === "rejected") return settle(action,"FAILED","Сервис комментариев отклонил отправку.");
         if (await checkedComment(action,receipt)) return settle(action,"COMPLETED","Комментарий подтверждён чтением обсуждения Smartsheet.");
       } else {
@@ -199,7 +228,9 @@ export function createActionExecutor({ config, store, comments, approvals, reade
     };
     try {
       if (action.type === "comment.send") {
-        const receipt = await comments.submit({ ...payload, rowId:action.rowId, operationId:action.id }, preflight);
+        const receipt = payload.followup
+          ? await followups.act("confirm",{...payload.followup,text:payload.text,discussionId:payload.discussionId,rowId:action.rowId},preflight)
+          : await comments.submit({ ...payload, rowId:action.rowId, operationId:action.id }, preflight);
         if (receipt?.status === "rejected") return settle(action,rejectedStatus,receipt.error || "Отправка отклонена.");
       } else {
         await approvals.confirm(action.rowId,payload,{operationId:action.id,beforeWrite:preflight});

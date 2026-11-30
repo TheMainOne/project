@@ -37,7 +37,9 @@ async function readInput(req, origin) {
 }
 
 function validateProposal(input) {
-  if (!fields(input, ["sourceVersion", "type", "payload"]) || !validId(input.sourceVersion)) fail(400);
+  if (!fields(input, ["sourceVersion", "type", "payload"],["replaces"]) || !validId(input.sourceVersion)) fail(400);
+  if (Object.hasOwn(input,"replaces") && (!fields(input.replaces,["id","version"]) ||
+      !validId(input.replaces.id) || !validId(input.replaces.version))) fail(400);
   const p = input.payload;
   if (input.type === "comment.send" && fields(p, ["text"], ["discussionId"]) &&
       typeof p.text === "string" && p.text.trim() && p.text.length <= 10000 &&
@@ -50,14 +52,14 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
     if (extra.length || (id !== undefined && !validId(id))) fail(404);
     if (req.method === "GET") {
       if (area === "status" && !id) {
-        return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled: canPropose });
+        return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled: canPropose,...(telegram ? {telegram:telegram.status()} : {}) });
       }
       if (area === "tasks" && !id) return sendJson(res, 200, await jarvis.listTasks());
       if (area === "tasks" && id && (!command || command === "actions")) {
