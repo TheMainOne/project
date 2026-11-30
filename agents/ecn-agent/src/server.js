@@ -12,6 +12,9 @@ import { createSmartsheetWriter } from "./smartsheet-write.js";
 import { createCommentService, createWriteQueue } from "./comment-service.js";
 
 import { createReviewService } from "./ai/reviews.js";
+import { analysisContextVersion } from "./core/agent-registry.js";
+import { createOrchestrator } from "./core/orchestrator.js";
+import { createActionExecutor } from "./core/action-executor.js";
 
 if (Number(process.versions.node.split(".")[0]) < 24) {
   console.error("Для этого комплекта нужен Node.js 24 LTS или новее.");
@@ -26,9 +29,13 @@ let comments;
 let reviews;
 let followups;
 let approvals;
+let jarvis;
 try {
   const config = loadConfig();
-  store = openStore(config.databasePath, config.sheetId);
+  store = openStore(config.databasePath, config.sheetId, {
+    jarvisEnabled: config.jarvisEnabled,
+    jarvisContextVersion: () => analysisContextVersion(config),
+  });
   const reader = createSmartsheetReader({ sheetId: config.sheetId, token: config.token });
   const runExclusive = createWriteQueue();
   let numberer;
@@ -45,7 +52,7 @@ try {
     store,
     pollSeconds: config.pollSeconds,
     tokenConfigured: Boolean(config.token),
-    onSnapshotSaved: () => { followups?.start(false); approvals?.start(); },
+    onSnapshotSaved: () => { followups?.start(false); approvals?.start(); void jarvis?.wake(); },
     numberer: numberer ? { run: () => runExclusive(() => numberer.run()), stop: () => numberer.stop(), status: () => numberer.status() } : undefined,
   });
   comments = createCommentService({ filename: config.databasePath, sheetId: config.sheetId, store,
@@ -54,17 +61,23 @@ try {
   reviews = createReviewService({ config, store, reader });
   followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite() });
   approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite()});
-  server = createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals });
+  if (config.jarvisEnabled) {
+    const actions = createActionExecutor({ config, store, comments, approvals, reader });
+    jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
+  }
+  server = createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "127.0.0.1", resolve);
   });
   monitor.start();
+  jarvis?.start();
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
   console.log("ECF " + config.sheetId + " · " + (numberer ? "автонумерация Initial Review по дате создания" : "наблюдение") + " · интервал " + config.pollSeconds + " с");
   console.log("Состояние и журнал: " + config.databasePath);
   if (!config.token) console.log("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.");
 } catch (error) {
+  await jarvis?.close();
   await approvals?.close();
   await followups?.close();
   await reviews?.close();
@@ -85,7 +98,9 @@ if (server?.listening) {
     closing = true;
     console.log("Завершаю текущую проверку и закрываю журнал…");
     server.close();
-    await Promise.all([monitor.stop(), comments.close(), reviews.close(), followups.close(), approvals.close()]);
+    await Promise.all([jarvis?.close(), monitor.stop(), reviews.close()]);
+    await Promise.all([followups.close(), approvals.close()]);
+    await comments.close();
     server.closeAllConnections();
     store.close();
     numberingStore?.close();

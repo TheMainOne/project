@@ -335,6 +335,25 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
   }
 
   return {
+    async readActionRow(rowId) {
+      if (!token) throw new SmartsheetError("missing_token", "Для сверки нужен токен Smartsheet.");
+      const id = idString(rowId);
+      const deadline = AbortSignal.timeout(90000);
+      const [discussions, attachments] = await Promise.all([
+        readDiscussions(deadline, id), readAttachments(deadline),
+      ]);
+      const raw = await readJson(new URL(sheetPath + "/rows/" + id + "?include=columns,columnType,objectValue&level=2"), deadline);
+      if (idString(raw.id) !== id || idString(raw.sheetId) !== sheetId || !Array.isArray(raw.columns) || !Array.isArray(raw.cells)) {
+        throw new SmartsheetError("invalid_response", "Не удалось проверить исходную строку ECF.");
+      }
+      const row = normalizeSheet({id:sheetId, columns:raw.columns, rows:[raw]}).rows[0];
+      const commentIds = new Set(discussions.flatMap(thread => thread.comments.map(comment => comment.id)));
+      row.discussions = discussions;
+      row.attachments = attachments.filter(file =>
+        (file.parentType === "ROW" && file.parentId === id) ||
+        (file.parentType === "COMMENT" && commentIds.has(file.parentId)));
+      return row;
+    },
     async readRowDiscussions(rowId) {
       if (!token) throw new SmartsheetError("missing_token", "Для сверки нужен токен Smartsheet.");
       try {

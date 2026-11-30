@@ -1,6 +1,11 @@
 import { AiError, connectionError } from "./attachments.js";
 
 export const REVIEW_VERSION = 1;
+const defaultEndpoint = "https://api.openai.com/v1/responses";
+export function modelIdentity(config) {
+  return config.openaiResponsesUrl && config.openaiResponsesUrl !== defaultEndpoint
+    ? [config.openaiModel, config.openaiResponsesUrl] : config.openaiModel;
+}
 export const groups = ["changes","approvers","questions","nextSteps"];
 const string = { type:"string" };
 const finding = { type:"object", additionalProperties:false, properties:{ text:string, sources:{type:"array",items:string} }, required:["text","sources"] };
@@ -38,31 +43,38 @@ export function validateReview(result, sources) {
   return { ...clean, draftComment:result.draftComment.trim() };
 }
 
-export async function requestReview({ key, model, sources, coverage, files, fetchImpl, signal }) {
+export async function requestReview({ key, model, endpoint, sources, coverage, files, fetchImpl, signal }) {
   const content = [{ type:"input_text", text:JSON.stringify({ coverage, sources }) }];
   for (const f of files) content.push({ type:"input_text", text:"Attachment source ID: " + f.id }, f.input);
-  const result = await requestStructured({ key, model, content, instructions, schema, name:"ecn_review", fetchImpl, signal });
+  const result = await requestStructured({ key, model, endpoint, content, instructions, schema, name:"ecn_review", fetchImpl, signal });
   return validateReview(result, sources);
 }
 
-export async function requestStructured({ key, model, content, instructions, schema, name, fetchImpl = fetch, signal, maxTokens = 6000 }) {
+export async function requestStructured({ key, model, endpoint = defaultEndpoint, content, instructions, schema, name, fetchImpl = fetch, signal, maxTokens = 6000 }) {
   let response;
   try {
-    response = await fetchImpl("https://api.openai.com/v1/responses", {
+    response = await fetchImpl(endpoint, {
       method:"POST", redirect:"error", signal, headers:{ Authorization:"Bearer " + key, "Content-Type":"application/json" },
       body:JSON.stringify({ model, store:false, instructions, input:[{ role:"user", content }],
         max_output_tokens:maxTokens, text:{ format:{ type:"json_schema", name, strict:true, schema } } }),
     });
   } catch (error) {
     signal.throwIfAborted();
-    throw connectionError("Соединение с OpenAI",error);
+    const failure = connectionError("Соединение с OpenAI",error);
+    failure.providerUnavailable = true;
+    const code = error?.cause?.code || error?.code;
+    failure.retryable = !code || ["ENOTFOUND","EAI_AGAIN","ECONNRESET","ECONNREFUSED","ETIMEDOUT","UND_ERR_CONNECT_TIMEOUT"].includes(code);
+    throw failure;
   }
   if (!response.ok) {
     await response.body?.cancel();
     const hints = { 400:"Проверь поддержку файлов и структурированного ответа выбранной моделью.",
       401:"Проверь OPENAI_API_KEY в .env и перезапусти агент.",403:"Проверь доступ проекта к модели.",
       404:"Проверь OPENAI_MODEL и доступ проекта к этой модели.",429:"Проверь лимит запросов и баланс API-проекта." };
-    throw new AiError(502,"OpenAI вернул HTTP " + response.status + ". " + (hints[response.status] || "Попробуй позже."));
+    const failure = new AiError(502,"OpenAI вернул HTTP " + response.status + ". " + (hints[response.status] || "Попробуй позже."));
+    failure.providerStatus = response.status;
+    failure.retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+    throw failure;
   }
   let payload;
   try { payload = await response.json(); } catch { invalid(); }

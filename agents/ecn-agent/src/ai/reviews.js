@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { loadKnowledge, digest } from "./knowledge.js";
 import { snapshot, reviewContext } from "./context.js";
 import { fileLimits, attachmentOption, readSelectedFiles, AiError } from "./attachments.js";
-import { requestReview } from "./openai.js";
+import { modelIdentity, requestReview } from "./openai.js";
 
 export { AiError };
 export function createReviewService({ config, store, reader, fetchImpl = fetch }) {
@@ -22,7 +22,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     let kb;
     try { kb = loadKnowledge(config.knowledgeDirectory); }
     catch { throw new AiError(503,"Опубликованная база знаний повреждена или недоступна. Проверь data/knowledge и выполни npm run kb:publish."); }
-    return { row,kb,snap:snapshot(row,kb,config.openaiModel) };
+    return { row,kb,snap:snapshot(row,kb,modelIdentity(config)) };
   }
   function summarize(rowId, ctx, result) {
     return {
@@ -37,7 +37,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     const hit = latest.get(config.sheetId,rowId);
     return summarize(rowId,ctx,hit && JSON.parse(hit.body));
   }
-  async function work(rowId, ctx, ids) {
+  async function work(rowId, ctx, ids, beforeRequest, analystVersion) {
     const { kb,snap,row } = ctx;
     const items = ids.map(id => snap.files.find(f => f.id === id));
     if (items.some(f => !f)) throw new AiError(400,"Одно из вложений отсутствует в этом ECN.");
@@ -56,20 +56,23 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     try {
       const files = await readSelectedFiles(items,{reader,fetchImpl,signal,ensureCurrent});
       ensureCurrent();
-      const key = digest([snap.basis,files.map(f => [f.id,f.hash])]);
+      const keyParts = [snap.basis,files.map(f => [f.id,f.hash])];
+      if (analystVersion !== undefined) keyParts.push({analystVersion});
+      const key = digest(keyParts);
       stage = "чтение сохранённого разбора";
       const hit = cached.get(config.sheetId,rowId,key);
       let result;
       if (hit) result = JSON.parse(hit.body);
       else {
         stage = "подготовка полей и фрагментов базы знаний";
-        const { sources,coverage } = reviewContext(row,snap,kb,items);
+        const { sources,coverage } = reviewContext(row,snap,kb,items,analystVersion !== undefined);
         if (!sources.some(s => ["field","comment","file"].includes(s.kind))) throw new AiError(422,"В строке нет материалов для анализа.");
         stage = "обработка ответа OpenAI";
-        const analysis = await requestReview({ key:config.openaiKey,model:config.openaiModel,files,sources,coverage,fetchImpl,signal });
+        beforeRequest?.();
+        const analysis = await requestReview({ key:config.openaiKey,model:config.openaiModel,endpoint:config.openaiResponsesUrl,files,sources,coverage,fetchImpl,signal });
         ensureCurrent();
         result = { id:key,basis:snap.basis,model:config.openaiModel,knowledgeVersion:kb.version,attachmentIds:ids,
-          createdAt:new Date().toISOString(),sources,coverage,analysis };
+          ...(analystVersion === undefined ? {} : {analystVersion}), createdAt:new Date().toISOString(),sources,coverage,analysis };
       }
       stage = "сохранение результата в SQLite";
       save.run(config.sheetId,rowId,key,JSON.stringify(result),config.sheetId,rowId);
@@ -80,7 +83,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
       throw new AiError(500,"Внутренняя ошибка агента. Этап — " + stage + ".");
     }
   }
-  function analyze(rowId, input) {
+  function analyze(rowId, input, { beforeRequest, analystVersion } = {}) {
     if (!config.openaiKey) throw new AiError(409,"Добавь OPENAI_API_KEY в .env и перезапусти ECN Agent.");
     if (stopping.signal.aborted) throw new AiError(503,"Агент завершает работу.");
     if (!input || !Object.keys(input).every(k => ["basis","attachmentIds"].includes(k)) ||
@@ -90,13 +93,13 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     const ctx = current(rowId);
     if (input.basis !== ctx.snap.basis) throw new AiError(409,"Снимок ECN или версия справочника изменились. Проверь данные и повтори разбор.");
     const ids = [...input.attachmentIds].sort();
-    const job = digest([input.basis,ids]);
+    const job = digest([input.basis,ids,analystVersion]);
     const running = inFlight.get(rowId);
     if (running) {
       if (running.job === job) return running.promise;
       throw new AiError(409,"Для этого ECN уже выполняется разбор с другим набором данных.");
     }
-    const promise = work(rowId,ctx,ids).finally(() => inFlight.delete(rowId));
+    const promise = work(rowId,ctx,ids,beforeRequest,analystVersion).finally(() => inFlight.delete(rowId));
     inFlight.set(rowId,{job,promise});
     return promise;
   }

@@ -5,12 +5,17 @@ import { join } from "node:path";
 export const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const emptyKnowledge = Object.freeze({ version: "", documents: [], sections: [] });
 
-export function loadKnowledge(directory) {
+export function knowledgeVersion(directory) {
   let active;
   try { active = readFileSync(join(directory, "active.json"), "utf8"); }
-  catch (error) { if (error.code === "ENOENT") return emptyKnowledge; throw error; }
+  catch (error) { if (error.code === "ENOENT") return ""; throw error; }
   const { version } = JSON.parse(active);
   if (!/^[0-9a-f]{64}$/.test(version)) throw new Error("Invalid knowledge version");
+  return version;
+}
+export function loadKnowledge(directory) {
+  const version = knowledgeVersion(directory);
+  if (!version) return emptyKnowledge;
   const data = JSON.parse(readFileSync(join(directory, "versions", version + ".json"), "utf8"));
   if (digest(data) !== version || data.format !== 1 || !Array.isArray(data.sections)) throw new Error("Invalid knowledge snapshot");
   return { ...data, version };

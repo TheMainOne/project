@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Command Center</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <script type="module" src="/jarvis.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы"><a href="/">Лист ECN</a><a href="/approvals">Согласования</a><a href="/followups">Follow-up</a></nav>
+  </header>
+  <main>
+    <div class="page-title"><h1>Command Center</h1><button id="refresh">Обновить</button></div>
+    <div id="system" class="system" aria-label="Состояние системы">Подключение…</div>
+    <p id="feedback" role="status"></p>
+    <div class="workspace">
+      <section class="queue" aria-labelledby="tasks-title">
+        <div class="queue-heading"><h2 id="tasks-title">Задачи</h2><span id="count"></span></div>
+        <label class="field">Состояние<select id="filter"><option value="">Все состояния</option></select></label>
+        <div id="tasks" class="tasks"></div>
+      </section>
+      <section id="task" class="task" aria-label="Подробности задачи"><p>Выбери задачу в очереди.</p></section>
+    </div>
+  </main>
+</body>
+</html>

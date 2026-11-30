@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { commentEntries, commentFingerprints, commentRevision, summarizeComments } from "./comments.js";
+import { createTaskStore } from "./core/task-store.js";
 
 const TERMINAL = new Set(["Complete and Closed", "Deleted/Canceled", "Declined"]);
 
@@ -33,7 +34,7 @@ function attachmentFingerprints(row) {
   return new Map((row.attachments || []).map(attachment => [attachment.id, JSON.stringify(attachment)]));
 }
 
-export function openStore(filename, sheetId) {
+export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisContextVersion = () => "", jarvisNow = Date.now } = {}) {
   mkdirSync(dirname(filename), { recursive: true });
   const db = new DatabaseSync(filename);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;");
@@ -89,7 +90,34 @@ export function openStore(filename, sheetId) {
   function readRows() {
     return db.prepare("SELECT snapshot FROM rows").all().map(record => JSON.parse(record.snapshot));
   }
+  const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
+  function taskContext(commentsLoaded, attachmentsLoaded) {
+    const context = [jarvisContextVersion(), commentsLoaded === true, attachmentsLoaded === true];
+    const epoch = getMeta("jarvisObservationEpoch");
+    if (epoch) context.push(epoch);
+    return context;
+  }
+  function saveTaskInputs(rows, context) {
+    jarvis.recordSnapshot(rows.filter(row => isActiveRow(row) && String(row.ecnNumber || "").trim()), context);
+    putMeta("jarvisAppliedContext", context);
+  }
+  function refreshJarvisSources() {
+    if (!jarvis || !getMeta("lastSyncAt")) return false;
+    const currentContext = () => taskContext(getMeta("commentsInitialized"), getMeta("attachmentsInitialized"));
+    const isCurrent = context => JSON.stringify(context) === JSON.stringify(getMeta("jarvisAppliedContext"));
+    if (isCurrent(currentContext())) return false;
+    return transaction(() => {
+      const context = currentContext();
+      if (isCurrent(context)) return false;
+      saveTaskInputs(readRows(), context);
+      return true;
+    });
+  }
+  try { refreshJarvisSources(); }
+  catch (error) { db.close(); throw error; }
   return {
+    tasks: jarvis?.api || null,
+    refreshJarvisSources,
     readRows,
     followupAnalysis(rowId,email,basis) {
       const match = readAnalysis.get(rowId,email,basis);
@@ -201,6 +229,13 @@ export function openStore(filename, sheetId) {
           db.prepare("DELETE FROM comment_views WHERE row_id = ?").run(id);
         }
         const now = new Date().toISOString();
+        if (jarvis) {
+          saveTaskInputs(sheet.rows, taskContext(sheet.commentsLoaded || getMeta("commentsInitialized"), sheet.attachmentsLoaded || getMeta("attachmentsInitialized")));
+        } else if (getMeta("jarvisAppliedContext")) {
+          // A later enable must fence confirmations across a period with untracked snapshots, including A -> B -> A.
+          putMeta("jarvisObservationEpoch", (getMeta("jarvisObservationEpoch") || 0) + 1);
+          putMeta("jarvisAppliedContext", null);
+        }
         putMeta("lastSyncAt", now);
         putMeta("sheet", { name: sheet.name, permalink: sheet.permalink || null, version: sheet.version, columnCount: sheet.columnCount, columns: sheet.columns || [], unavailableApprovals: sheet.unavailableApprovals, sheetDiscussionCount: sheet.sheetDiscussionCount || 0 });
         if (sheet.commentsLoaded === true) {

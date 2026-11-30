@@ -312,6 +312,7 @@ function renderEvents() {
   $("journal-empty").hidden = current.events.length > 0;
 }
 function render() {
+  $("jarvis-link").hidden = !current?.jarvisEnabled;
   const numberingEnabled = current.numbering?.enabled ?? current.mode === "auto_number";
   const labels = { needs_token: "Нужен токен", error: "Ошибка проверки", syncing: "Загрузка ECF", paused: "На паузе", watching: numberingEnabled ? "Агент активен" : "Наблюдение активно" };
   $("connection").lastElementChild.textContent = labels[current.monitor.state] || "Подключение";

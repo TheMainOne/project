@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { AiError } from "./attachments.js";
-import { requestStructured } from "./openai.js";
+import { modelIdentity, requestStructured } from "./openai.js";
 import { isActiveRow } from "../store.js";
 
 const RULE_VERSION = 2;
@@ -49,7 +49,7 @@ export function buildHistory(row, config, now = Date.now(), followupIds = new Se
     }
   }
   const data = {ecn:row.ecnNumber, owner:config.followupEmail, item:row.itemNumber || "", description:row.description || "", fields, comments};
-  const basis = hash([RULE_VERSION,config.openaiModel,row.id,data]);
+  const basis = hash([RULE_VERSION,modelIdentity(config),row.id,data]);
   const inputSize = Buffer.byteLength(JSON.stringify(data));
   const problem = inputSize > 240_000 ? "История превышает размер одного разбора. Переписка целиком не проверена." :
     comments.some(c => !Number.isFinite(requestTime(c))) ? "В переписке есть комментарий без достоверной даты." : "";
@@ -78,7 +78,7 @@ const instructions = [
 ].join("\n");
 
 export async function classifyHistory({data,config,signal,fetchImpl}) {
-  return requestStructured({key:config.openaiKey,model:config.openaiModel,fetchImpl,signal,instructions,schema,
+  return requestStructured({key:config.openaiKey,model:config.openaiModel,endpoint:config.openaiResponsesUrl,fetchImpl,signal,instructions,schema,
     content:[{type:"input_text",text:JSON.stringify(data)}],name:"ecn_followup_topics",maxTokens:10000});
 }
 

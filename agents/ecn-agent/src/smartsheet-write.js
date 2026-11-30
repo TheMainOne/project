@@ -138,6 +138,8 @@ export function createSmartsheetWriter({ sheetId, token, fetchImpl = fetch }) {
         if (existing.readOnly || existing.accessLevel === "VIEWER") {
           throw new SmartsheetError("http_403", "У этого обсуждения нет доступа для добавления комментариев.");
         }
+      } else if (beforeReply) {
+        await beforeReply();
       }
       const payload = discussionId ? { text } : { comment: { text } };
       const encoded = file ? multipart(discussionId ? "comment" : "discussion", payload, file) : {

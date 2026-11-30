@@ -6,8 +6,9 @@ import { CommentRequestError, OPERATION_ID } from "./comment-service.js";
 import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 
 import { AiError } from "./ai/reviews.js";
+import { serveJarvisApi } from "./core/dashboard-api.js";
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis }) {
   const files = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
@@ -16,12 +17,18 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/review.js", ["review.js", "text/javascript; charset=utf-8"]],
     ["/approvals", ["approvals.html", "text/html; charset=utf-8"]],
     ["/approvals.js", ["approvals.js", "text/javascript; charset=utf-8"]],
+    ["/approval-form.js", ["approval-form.js", "text/javascript; charset=utf-8"]],
     ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
     ["/sheet-icon.svg", ["sheet-icon.svg", "image/svg+xml"]],
     ["/sheet-shell.css", ["sheet-shell.css", "text/css; charset=utf-8"]],
     ["/grid.css", ["grid.css", "text/css; charset=utf-8"]],
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
+  if (jarvis) {
+    files.set("/jarvis", ["jarvis.html", "text/html; charset=utf-8"]);
+    files.set("/jarvis.js", ["jarvis.js", "text/javascript; charset=utf-8"]);
+    files.set("/jarvis.css", ["jarvis.css", "text/css; charset=utf-8"]);
+  }
   const assets = new Map([...files].map(([url, [file, type]]) => [
     url, { type, body: readFileSync(join(config.publicDirectory, file)) },
   ]));
@@ -56,6 +63,9 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res, 403, { error: "Запрос разрешён только из локальной панели." });
       }
       const url = new URL(req.url, origin);
+      if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
+        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled: config.jarvisActionsEnabled });
+      }
       if (req.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);
         res.writeHead(200, { "Content-Type": asset.type });
@@ -71,6 +81,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           mode: status.numbering?.enabled ? "auto_number" : "observe",
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
+          jarvisEnabled: Boolean(jarvis),
           ...store.state(followups),
           monitor: status,
         });

@@ -24,7 +24,7 @@ export function snapshot(row, knowledge, model) {
   const basis = digest([REVIEW_VERSION,row.id,fields,comments,row.commentsLoaded === true,row.attachmentsLoaded === true,files.map(attachmentIdentity),knowledge.version,model]);
   return { fields,comments,files,basis };
 }
-export function reviewContext(row, snap, knowledge, selected) {
+export function reviewContext(row, snap, knowledge, selected, includeAttachmentMetadata = false) {
   const sources = [], notes = [];
   function add(items, budget) {
     let count = 0, shortened = 0;
@@ -46,6 +46,16 @@ export function reviewContext(row, snap, knowledge, selected) {
     notes.push("Передано последних комментариев: " + comments.count + " из " + snap.comments.length + ". Длинные сообщения могли быть сокращены.");
   if (!row.attachmentsLoaded) notes.push("Полный список вложений ещё не загружен.");
   if (selected.length < snap.files.length) notes.push("Выбрано вложений: " + selected.length + " из " + snap.files.length + ".");
+  if (includeAttachmentMetadata && snap.files.length) {
+    const inventory = snap.files.slice(0,40).map(file => {
+      const name = String(file.name || "Вложение").slice(0,255);
+      const format = String(file.mimeType || file.attachmentType || "").slice(0,100);
+      return {id:"attachment:" + file.id, kind:"attachment_metadata", label:name,
+        text:[name,format,Number.isFinite(file.sizeInKb) ? file.sizeInKb + " КБ" : ""].filter(Boolean).join(" · ")};
+    });
+    const included = add(inventory,6000);
+    notes.push("Фоновый разбор получил метаданные вложений (" + included.count + " из " + snap.files.length + "). Содержимое файлов не читалось.");
+  }
   const query = [row.description,row.itemDescription,row.ecnType,row.site,row.itemNumber,...selected.map(s => s.name),
     ...snap.comments.slice(0,4).map(c => c.text.slice(0,700))].filter(Boolean).join(" ");
   const rules = selectKnowledge(knowledge, query);

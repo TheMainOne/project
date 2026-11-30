@@ -15,6 +15,32 @@ function integerSetting(value, fallback, minimum, maximum, name) {
   return number;
 }
 
+function flag(value, name) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (!["", "true", "false"].includes(normalized)) throw new Error(name + " must be true or false");
+  return normalized === "true";
+}
+
+export function jarvisSettings(env) {
+  return {
+    jarvisEnabled: flag(env.JARVIS_ENABLED, "JARVIS_ENABLED"),
+    jarvisAutoAnalyze: flag(env.JARVIS_AUTO_ANALYZE, "JARVIS_AUTO_ANALYZE"),
+    jarvisAutoApprovals: flag(env.JARVIS_AUTO_APPROVALS, "JARVIS_AUTO_APPROVALS"),
+    jarvisActionsEnabled: flag(env.JARVIS_ACTIONS_ENABLED, "JARVIS_ACTIONS_ENABLED"),
+    jarvisDailyLimit: integerSetting(env.JARVIS_AI_DAILY_REQUESTS, 5, 0, 1000, "JARVIS_AI_DAILY_REQUESTS"),
+    jarvisMonthlyLimit: integerSetting(env.JARVIS_AI_MONTHLY_REQUESTS, 50, 0, 10000, "JARVIS_AI_MONTHLY_REQUESTS"),
+  };
+}
+
+export function responsesEndpoint(value) {
+  if (!value?.trim()) return undefined;
+  const url = new URL(value.trim());
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error("OPENAI_RESPONSES_URL requires an HTTPS URL without credentials, query or fragment");
+  }
+  return url.href;
+}
+
 export function loadConfig() {
   let file = {};
   try {
@@ -28,6 +54,8 @@ export function loadConfig() {
   const followupAuto = String(env.ECN_FOLLOWUP_AI_AUTO || "false").trim().toLowerCase();
   if (!["true","false"].includes(followupAuto)) throw new Error("ECN_FOLLOWUP_AI_AUTO must be true or false");
   return {
+    ...jarvisSettings(env),
+    openaiResponsesUrl: responsesEndpoint(env.OPENAI_RESPONSES_URL),
     followupAiAuto: followupAuto === "true",
     sheetId: ECF_SHEET_ID,
     followupEmail: (env.ECN_FOLLOWUP_EMAIL || "").trim().toLowerCase(),
