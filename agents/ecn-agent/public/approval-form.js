@@ -25,6 +25,7 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
   details.append(label,field);
   if (group.current) details.append(node("small","В Smartsheet: "+group.current));
   if (choice) {
+    if (choice.personSource) details.append(node("small","Источник контакта · "+choice.personSource));
     if (choice.email && group.current && group.current!==choice.email) details.append(node("small","Предложенный контакт: "+choice.email));
     const evidence=node("details");
     evidence.append(node("summary","Основание рекомендации"),node("p",choice.reason),node("small",choice.source));

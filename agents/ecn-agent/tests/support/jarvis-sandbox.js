@@ -1,14 +1,17 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { APPROVALS, FIELDS } from "../../src/smartsheet.js";
 import { rawSheet } from "../fixtures.js";
+import { digest } from "../../src/ai/knowledge.js";
+import { costException, extension, generalCost, knowledge as sapKnowledge, rawSapSheet } from "./sap-fixture.js";
+import { originalRequest, owner } from "./communication-fixture.js";
 
-export async function createJarvisSandbox({telegram=false}={}) {
+export async function createJarvisSandbox({telegram=false,approvalRouting=false,sapPlans=false,sapCase="bom",communication=false}={}) {
   const listener=createServer();
   listener.listen(0,"127.0.0.1");
   await once(listener,"listening");
@@ -25,12 +28,24 @@ export async function createJarvisSandbox({telegram=false}={}) {
     for (const name of ["src","public","package.json"]) {
       cpSync(new URL("../../"+name,import.meta.url),join(directory,name),{recursive:true});
     }
-    const raw=rawSheet();
+    const raw=sapPlans ? rawSapSheet(sapCase==="exception" ? {description:extension} : sapCase==="missing-plant" ? {site:""} : {}) : rawSheet();
+    if (approvalRouting || sapPlans) {
+      const knowledge=sapPlans ? sapKnowledge(sapCase==="exception" ? [generalCost,costException] : undefined) : {format:1,documents:[],sections:[]};
+      if (approvalRouting) {
+        knowledge.documents.push({id:"sample",kind:"procedure",title:"Synthetic matrix",revision:"X",file:"test.csv"});
+        knowledge.sections.push({id:"kb:sample:1",document:"sample",heading:"DWKID-7206 · строка 4 · Test-only alteration",
+          text:"Pre-Approval: Engineering\nImplementation Review: Quality\nCompletion Notification: Materials"});
+      }
+      const version=digest(knowledge), path=join(directory,"data","knowledge");
+      mkdirSync(join(path,"versions"),{recursive:true});
+      writeFileSync(join(path,"versions",version+".json"),JSON.stringify(knowledge));
+      writeFileSync(join(path,"active.json"),JSON.stringify({version}));
+    }
     raw.columns.find(c=>String(c.id)===FIELDS.status).options=["Initial Review","Sent for Approvals"];
     for (const [,id] of APPROVALS) Object.assign(raw.columns.find(c=>String(c.id)===id), {
       type:"CONTACT_LIST",validation:true,contactOptions:[{name:"Synthetic Reviewer",email:"reviewer@example.test"}],
     });
-    writeFileSync(filename,JSON.stringify({raw,threads:[],analyses:0,writes:[]}));
+    writeFileSync(filename,JSON.stringify({raw,threads:communication ? [originalRequest()] : [],analyses:0,writes:[]}));
     if(telegram){writeFileSync(inbox,"[]");writeFileSync(sent,"[]");}
   } catch (error) {rmSync(directory,{recursive:true,force:true});throw error;}
   async function stop() {
@@ -51,6 +66,9 @@ export async function createJarvisSandbox({telegram=false}={}) {
         OPENAI_RESPONSES_URL:"https://provider.example.test/v1/responses",JARVIS_TEST_FIXTURE:filename,
         ...(clock ? {JARVIS_TEST_CLOCK:clock} : {}),
         JARVIS_ENABLED:"true",JARVIS_AUTO_ANALYZE:"true",JARVIS_ACTIONS_ENABLED:"true",
+        ...(approvalRouting ? {JARVIS_APPROVAL_REVIEW_ENABLED:"true"} : {}),
+        ...(sapPlans ? {JARVIS_SAP_PLAN_ENABLED:"true",JARVIS_SAP_REVIEW_MODEL:"synthetic-verifier"} : {}),
+        ...(communication ? {JARVIS_COMMUNICATION_ENABLED:"true",JARVIS_COMMUNICATION_MODEL:"synthetic-communication",ECN_FOLLOWUP_EMAIL:owner} : {}),
         ...(telegram ? {JARVIS_TELEGRAM_ENABLED:"true",JARVIS_TELEGRAM_BOT_TOKEN:"12345:synthetic-test-only-token",
           JARVIS_TELEGRAM_RECIPIENTS:"77:77",JARVIS_TEST_TELEGRAM_IN:inbox,JARVIS_TEST_TELEGRAM_OUT:sent,
           JARVIS_TEST_WRITE_HOLD:hold,JARVIS_TEST_WRITE_STARTED:writing} : {})},

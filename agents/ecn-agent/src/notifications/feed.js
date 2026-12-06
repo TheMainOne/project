@@ -5,6 +5,17 @@ export function createNotificationFeed({jarvis,store,approvals,followups,config}
     if(!config.followupEmail || !followups)return {items:[],audit:[],awaitingRowIds:[]};
     return followups.overview(rows,true,minDays);
   }
+  function rowFollowups(rowId){
+    const row=store.row(rowId);
+    return followupState(row ? [row] : []);
+  }
+  function notices(report){
+    const refs=[];
+    for(const i of report.items)refs.push({kind:"followup",key:"followup/"+i.rowId+"/"+i.sourceId,rowId:i.rowId});
+    for(const i of report.audit.filter(t=>t.status==="resolved"))refs.push({
+      kind:"answered",key:"answered/"+i.rowId+"/"+i.sourceId+(i.answer ? "/"+i.answer.key+"/"+i.answer.version : ""),rowId:i.rowId});
+    return refs;
+  }
   function collect(snapshotReady=true, unavailable=()=>{}) {
     const facts=[], current=snapshotReady ? tasks() : [];
     const byRow=new Map(current.map(t=>[t.rowId,t]));
@@ -39,10 +50,7 @@ export function createNotificationFeed({jarvis,store,approvals,followups,config}
     if(snapshotReady && config.followupEmail && followups){
       try {
         const report=followupState(snapshot().filter(r=>byRow.has(r.id)));
-        for(const item of report.items)add("followup","followup/"+item.rowId+"/"+item.sourceId,byRow.get(item.rowId));
-        for(const item of report.audit.filter(i=>i.status==="resolved")){
-          add("answered","answered/"+item.rowId+"/"+item.sourceId,byRow.get(item.rowId));
-        }
+        for(const n of notices(report))add(n.kind,n.key,byRow.get(n.rowId));
       } catch {
         unavailable("followup");unavailable("answered");
       }
@@ -51,5 +59,7 @@ export function createNotificationFeed({jarvis,store,approvals,followups,config}
     if(status.monitorState==="error" || status.lastError)add("monitor","monitor/"+(status.lastSyncAt || "initial"),null);
     return facts;
   }
-  return {tasks,collect,followups:minDays=>followupState(store.readRows(),minDays)};
+  return {tasks,collect,followups:minDays=>followupState(store.readRows(),minDays),rowFollowups,
+    currentNotice:fact=>notices(rowFollowups(fact.rowId)).some(n=>n.key===fact.key),
+    answer:input=>followups.act("answer",input)};
 }

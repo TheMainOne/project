@@ -2,6 +2,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
+import { bom, bomPlan, costException, costPlan, extension, plant, replacement } from "./sap-fixture.js";
+import { openRequests } from "./communication-fixture.js";
 
 const filename = process.env.JARVIS_TEST_FIXTURE;
 if (!filename) throw new Error("Missing synthetic sheet fixture");
@@ -43,6 +45,31 @@ globalThis.fetch = async (address,options={}) => {
   if (url.href === "https://provider.example.test/v1/responses") {
     const body = JSON.parse(options.body);
     assert.equal(body.store,false);
+    if (body.text.format.name==="ecn_followup_topics") {
+      const {comments}=JSON.parse(body.input[0].content[0].text);
+      assert.ok(comments.some(c=>c.id==="C31" && c.own));
+      assert.ok(body.text.format.schema.properties.topics.items.required.includes("requestQuote"));
+      (state.communicationCalls ??=[]).push(body.model);save();
+      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(openRequests())}]}]});
+    }
+    if (body.text.format.name.startsWith("ecn_sap_")) {
+      const input=JSON.parse(body.input[0].content[0].text);
+      const role=body.text.format.name,except=input.rules.some(s=>s.id===costException.id);
+      if (!except) assert.ok(input.rules.some(source=>source.id===bom.id));
+      assert.ok(input.facts.some(source=>source.text===(except ? extension : replacement)));
+      if (["ecn_sap_analyst","ecn_sap_independent"].includes(role)) assert.equal(input.feedback,undefined);
+      const result=except ? costPlan(extension,role!=="ecn_sap_analyst") : bomPlan();
+      if (!input.facts.some(source=>source.text===plant)) result.steps[0].plant=null;
+      (state.sapCalls ??=[]).push({role,model:body.model});save();
+      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(result)}]}]});
+    }
+    if (["ecn_approval_analyst","ecn_approval_independent"].includes(body.text.format.name)) {
+      const {facts,rules}=JSON.parse(body.input[0].content[0].text);
+      const field=facts.find(f=>f.text==="Test-only description.");
+      const result={matrix:[{rule:rules[0].id,fact:field.id,factQuote:field.text,location:"",reason:"Synthetic route"}],assignments:[],questions:[]};
+      (state.routingCalls ??=[]).push(body.text.format.name);save();
+      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(result)}]}]});
+    }
     assert.equal(body.text.format.name,"ecn_review");
     const {sources} = JSON.parse(body.input[0].content[0].text);
     const result = {summary:{text:"Synthetic review result",sources:[sources[0].id]},changes:[],approvers:[],

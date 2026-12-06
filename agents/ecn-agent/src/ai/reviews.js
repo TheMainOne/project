@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadKnowledge, digest } from "./knowledge.js";
 import { snapshot, reviewContext } from "./context.js";
-import { fileLimits, attachmentOption, readSelectedFiles, AiError } from "./attachments.js";
+import { fileLimits, attachmentOption, readSelectedFiles, reviewFiles, reviewFileIds, AiError } from "./attachments.js";
 import { modelIdentity, requestReview } from "./openai.js";
 
 export { AiError };
@@ -39,14 +39,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   }
   async function work(rowId, ctx, ids, beforeRequest, analystVersion) {
     const { kb,snap,row } = ctx;
-    const items = ids.map(id => snap.files.find(f => f.id === id));
-    if (items.some(f => !f)) throw new AiError(400,"Одно из вложений отсутствует в этом ECN.");
-    for (const item of items) {
-      const option = attachmentOption(item);
-      if (option.reason) throw new AiError(422,option.name + " · " + option.reason);
-    }
-    if (items.reduce((sum,f) => sum + (f.sizeInKb || 0)*1024,0) > fileLimits.total) throw new AiError(413,"Суммарный лимит вложений — 20 МиБ.");
-    if (items.length && (!config.token || !reader)) throw new AiError(409,"Для доступа к вложениям нужен SMARTSHEET_API_TOKEN.");
+    const items=reviewFiles(snap.files,ids,config.token && reader);
     const signal = AbortSignal.any([stopping.signal,AbortSignal.timeout(180_000)]);
     function ensureCurrent() {
       signal.throwIfAborted();
@@ -86,13 +79,9 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   function analyze(rowId, input, { beforeRequest, analystVersion } = {}) {
     if (!config.openaiKey) throw new AiError(409,"Добавь OPENAI_API_KEY в .env и перезапусти ECN Agent.");
     if (stopping.signal.aborted) throw new AiError(503,"Агент завершает работу.");
-    if (!input || !Object.keys(input).every(k => ["basis","attachmentIds"].includes(k)) ||
-        typeof input.basis !== "string" || !/^[0-9a-f]{64}$/.test(input.basis) || !Array.isArray(input.attachmentIds) ||
-        input.attachmentIds.length > fileLimits.count || input.attachmentIds.some(i => typeof i !== "string" || !/^[1-9]\d{0,18}$/.test(i)) ||
-        new Set(input.attachmentIds).size !== input.attachmentIds.length) throw new AiError(400,"Некорректная версия данных или список вложений.");
+    const ids=reviewFileIds(input);
     const ctx = current(rowId);
     if (input.basis !== ctx.snap.basis) throw new AiError(409,"Снимок ECN или версия справочника изменились. Проверь данные и повтори разбор.");
-    const ids = [...input.attachmentIds].sort();
     const job = digest([input.basis,ids,analystVersion]);
     const running = inFlight.get(rowId);
     if (running) {

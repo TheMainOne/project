@@ -71,7 +71,29 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     return row;
   }
   function detail(id) { return dto(fetchRecord(id)); }
+  function refreshFollowups(rowId) {
+    if (!config.jarvisCommunicationEnabled || !followups) return;
+    const query="SELECT * FROM jarvis_actions WHERE status='WAITING_FOR_USER' AND type='comment.send' AND json_type(payload,'$.followup')='object'";
+    transaction(()=>{
+      const pending=rowId ? db.prepare(query+" AND rowId=?").all(rowId) : db.prepare(query).all();
+      for (const action of pending) {
+        const ref=JSON.parse(action.payload).followup, row=store.row(action.rowId);
+        if (row && valid(action) && !followups.list([row]).some(i=>i.operationId===ref.operationId && i.basis===ref.basis))
+          transition(action.id,"CANCELLED","Исходное напоминание снято или состав открытых вопросов изменился.");
+      }
+    });
+  }
+  function canAutoFollowup(item) {
+    const records=db.prepare("SELECT status,payload FROM jarvis_actions WHERE rowId=? AND type='comment.send' AND status IN ('WAITING_FOR_USER','EXECUTING','VERIFYING','CANCELLED')")
+      .all(item.rowId);
+    return !records.some(r=>{
+      const p=JSON.parse(r.payload);
+      return unresolved.has(r.status) || (p.followup?.operationId===item.operationId && p.followup.basis===item.basis) ||
+        (p.discussionId===item.discussionId && p.text===item.draft);
+    });
+  }
   function outstanding() {
+    refreshFollowups();
     // A verification can be outstanding even after a newer row revision replaces the old task.
     return db.prepare(`SELECT a.taskId,
       MAX(a.status='WAITING_FOR_USER') AS needsConfirmation, MAX(a.status IN ('EXECUTING','VERIFYING')) AS needsVerification
@@ -82,6 +104,10 @@ export function createActionExecutor({ config, store, comments, approvals, follo
       GROUP BY a.taskId`).all(timestamp());
   }
   function list(taskId) {
+    if (config.jarvisCommunicationEnabled) {
+      const task=store.tasks.get(taskId);
+      if (task) refreshFollowups(task.rowId);
+    }
     return transaction(() => db.prepare("SELECT * FROM jarvis_actions WHERE taskId=? ORDER BY rowid DESC").all(taskId).map(action => {
       if (action.status === pending && !valid(action)) {
         transition(action.id,"STALE",staleMessage);
@@ -119,6 +145,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
       if (input.discussionId && !row.discussions?.some(thread => thread.id === input.discussionId)) fail(409,"Обсуждение отсутствует в этой строке.");
       const result={text:input.text,discussionId:input.discussionId};
       if(payload.followup){
+        if (config.jarvisCommunicationEnabled && policyMode("followup.send",config)==="DISABLED") fail(403,"Отправка напоминаний отключена.");
         checkKeys(payload.followup,["basis","operationId"]);
         const item=followups?.list([row]).find(i=>i.discussionId===input.discussionId && i.basis===payload.followup.basis &&
           i.operationId===payload.followup.operationId && !i.blocked);
@@ -215,9 +242,9 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     const payload = JSON.parse(action.payload);
     let pastPreflight = false;
     let rejectedStatus = "FAILED";
-    const preflight = async () => {
+    const preflight = async (checkedRow) => {
       writable(action.type);
-      const live = await reader.readActionRow(action.rowId);
+      const live = checkedRow || await reader.readActionRow(action.rowId);
       store.refreshJarvisSources?.();
       writable(action.type);
       if (!valid(action) || rowContentHash(live) !== action.rowHash) {
@@ -254,6 +281,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
   }
   function confirm(id, input) {
     store.refreshJarvisSources?.();
+    if (config.jarvisCommunicationEnabled) refreshFollowups(fetchRecord(id).rowId);
     const claimed = transaction(() => {
       const action = fetchRecord(id);
       checkVersion(action,input);
@@ -290,7 +318,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     });
   }
   return {
-    propose, confirm, verify, reject, detail, list, outstanding,
+    propose, confirm, verify, reject, detail, list, outstanding, refreshFollowups,canAutoFollowup,
     async close() {
       stopping = true;
       await Promise.allSettled([...active.values()]);

@@ -2,6 +2,8 @@ import { CommentRequestError } from "./comment-service.js";
 import { normalizeDiscussions, normalizeSheet } from "./smartsheet.js";
 import { AiError } from "./ai/attachments.js";
 import { buildHistory, classifyHistory, DAY, hash, verifyTopics } from "./ai/followup-analysis.js";
+import { applyAnswers, channels, defaultStyle, emailDraft, styledQuestion, trackTopics } from "./communication/topics.js";
+import { policyMode } from "./core/policy-engine.js";
 
 function operationKey(...parts) {
   // Keep the pre-upgrade operation ID so a previously sent reminder is never replayed.
@@ -22,21 +24,24 @@ function questionForThread(question, ecnNumber) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function draftForThread(topics, ecnNumber) {
+function draftForThread(topics, ecnNumber,style) {
   const lines = new Map();
   for (const topic of topics) {
     const audience = topic.recipients.map(email => "@"+email).join(" ");
     if (!lines.has(audience)) lines.set(audience,new Set());
-    lines.get(audience).add(questionForThread(topic.question,ecnNumber));
+    lines.get(audience).add(styledQuestion(questionForThread(topic.question,ecnNumber),style));
   }
   return [...lines].map(([audience,questions]) => [audience,...questions].filter(Boolean).join(" ")).join("\n");
 }
 
-export function createFollowups({store,comments,config,reader,refresh,classify = classifyHistory,now = Date.now}) {
+export function createFollowups({store,comments,config,reader,refresh,canAutoSend=()=>false,onDecision,classify = classifyHistory,now = Date.now}) {
   let running = null, stopped = false, lastError = "", cooldown = 0;
   const failures = new Map();
   const shutdown = new AbortController();
-  const history = row => row && buildHistory(row,config,now(),comments.followupIds(row,config.followupEmail));
+  const settings=()=>config.jarvisCommunicationEnabled && config.jarvisCommunicationModel ? {...config,openaiModel:config.jarvisCommunicationModel} : config;
+  const history = row => row && buildHistory(row,settings(),now(),comments.followupIds(row,config.followupEmail));
+  const style=()=>config.jarvisCommunicationEnabled && config.followupEmail ? store.communication.style(config.followupEmail) : defaultStyle;
+  const sendMode=()=>policyMode("followup.send",config);
 
   function visible(item) {
     if (store.followupHidden(item.sourceId,config.followupEmail)) return null;
@@ -52,7 +57,7 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
     }
   }
 
-  function openItems(row,basis,topics) {
+  function openItems(row,basis,topics,preferences) {
     const groups = new Map();
     for (const topic of topics) {
       if (topic.status !== "open" || topic.since + config.followupDays * DAY > now()) continue;
@@ -62,27 +67,36 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
     const items = [];
     for (const group of groups.values()) {
       const [first] = group;
-      const draft = draftForThread(group,row.ecnNumber);
+      const draft = draftForThread(group,row.ecnNumber,preferences);
+      const decisionVersion=first.decisionVersion || 0;
       const item = visible({rowId:row.id, ecn:row.ecnNumber, discussionId:first.discussionId, sourceId:first.sourceId,
         original:first.original, due:new Date(first.since+config.followupDays*DAY).toISOString(),
-        topics:group, draft, basis:hash([basis,config.followupDays,first.sourceId,draft])});
+        topics:group, draft, basis:hash([basis,config.followupDays,first.sourceId,draft,...(decisionVersion ? [decisionVersion] : [])])});
       if (item) items.push(item);
     }
     return items;
   }
 
   function overview(rows,includeAudit = true,olderThanDays) {
-    const items = [], audit = [], waiting = [], awaitingRowIds=[];
+    const items = [], audit = [], waiting = [], awaitingRowIds=[],requests=[],answers=[],preferences=style();
     if (store.getMeta("commentsInitialized")) for (const row of rows) {
+      const decisions=config.followupEmail && store.communication ? store.communication.decisions(row.id,config.followupEmail) : [];
+      if (includeAudit && config.jarvisCommunicationEnabled) {
+        for (const d of decisions.filter(d=>d.active)) answers.push({...d,rowId:row.id,ecn:row.ecnNumber,channelLabel:channels[d.channel]});
+      }
       const ctx = history(row);
       if (!ctx) continue;
-      const topics = !ctx.problem && store.followupAnalysis(row.id,config.followupEmail,ctx.basis);
-      if (!topics) {
+      const saved = !ctx.problem && store.followupAnalysis(row.id,config.followupEmail,ctx.basis);
+      if (!saved) {
         const failure = failures.get(row.id);
         waiting.push({ecn:row.ecnNumber,rowId:row.id,reason:ctx.problem || (failure?.basis===ctx.basis ? failure.message : "")});
         continue;
       }
-      items.push(...openItems(row,ctx.basis,topics));
+      const topics=config.jarvisCommunicationEnabled || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
+      items.push(...openItems(row,ctx.basis,topics,preferences));
+      if (includeAudit && config.jarvisCommunicationEnabled) for (const topic of topics.filter(t=>t.status!=="resolved")) {
+        requests.push({...topic,rowId:row.id,ecn:row.ecnNumber,due:new Date(topic.since+config.followupDays*DAY).toISOString()});
+      }
       if(olderThanDays!==undefined && topics.some(t=>t.status==="open" && t.since+olderThanDays*DAY<now()))awaitingRowIds.push(row.id);
       if (includeAudit) for (const t of topics) {
         if (t.status !== "open") audit.push({rowId:row.id,ecn:row.ecnNumber, ...t});
@@ -90,7 +104,9 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
     }
     return {items:items.sort((a,b)=>a.due.localeCompare(b.due)),audit,waiting,running:Boolean(running),
       ...(olderThanDays===undefined ? {} : {awaitingRowIds}),
-      email:config.followupEmail,days:config.followupDays,model:config.openaiModel,auto:Boolean(config.followupAiAuto),
+      ...(config.jarvisCommunicationEnabled ? {communication:true,requests:requests.sort((a,b)=>a.since-b.since),
+        answers:answers.sort((a,b)=>b.version-a.version),style:preferences,sendMode:sendMode()} : {}),
+      email:config.followupEmail,days:config.followupDays,model:settings().openaiModel,auto:Boolean(config.followupAiAuto && (!config.jarvisCommunicationEnabled || config.jarvisEnabled)),
       configured:Boolean(config.openaiKey && config.followupEmail),lastSyncAt:store.getMeta("lastSyncAt"),error:lastError};
   }
 
@@ -107,10 +123,14 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
       if (!ctx || ctx.problem || store.followupAnalysis(row.id,config.followupEmail,ctx.basis)) continue;
       const prev = failures.get(row.id);
       if (!manual && prev?.basis===ctx.basis && now()<prev.retryAt) continue;
+      if (!manual && config.jarvisCommunicationEnabled && !store.tasks?.reserveCommunication(row.id,ctx.basis,
+        {dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit})) {
+        failures.set(row.id,{basis:ctx.basis,message:"Ожидает доступной квоты фоновой сверки.",retryAt:0});continue;
+      }
       try {
         const signal = AbortSignal.any([shutdown.signal,AbortSignal.timeout(120_000)]);
-        const raw = await classify({data:ctx.data,config,signal});
-        const topics = verifyTopics(raw,ctx.data);
+        const raw = await classify({data:ctx.data,config:settings(),signal});
+        const topics = verifyTopics(raw,ctx.data,Boolean(config.jarvisCommunicationEnabled));
         if (!stopped && history(store.row(row.id))?.basis === ctx.basis) {
           store.saveFollowupAnalysis(row.id,config.followupEmail,ctx.basis,topics);
           failures.delete(row.id);
@@ -129,18 +149,64 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
   }
   function start(manual = true) {
     if (running) return {status:"running"};
-    if (stopped || !config.openaiKey || !config.followupEmail) {
+    if (stopped || !config.followupEmail || (manual && !config.openaiKey)) {
       if (manual) throw new CommentRequestError(409,"Для сверки укажи ECN_FOLLOWUP_EMAIL и OPENAI_API_KEY в .env.");
       return;
     }
-    if (!manual && (!config.followupAiAuto || now() < cooldown || store.getMeta("paused"))) return;
+    if (!manual && store.getMeta("paused")) return;
+    const shouldAnalyze=config.openaiKey && (manual || (config.followupAiAuto && now()>=cooldown &&
+      (!config.jarvisCommunicationEnabled || policyMode("communication.review",config)==="AUTO")));
+    const shouldSend=!manual && sendMode()==="AUTO" && config.token && reader;
+    if (!shouldAnalyze && !shouldSend) return;
     if (manual) cooldown = 0;
-    running = Promise.resolve().then(()=>analyze(manual)).catch(error=>{
+    running = Promise.resolve().then(async()=>{
+      if (shouldAnalyze) await analyze(manual);
+      if (shouldSend) await sendDue();
+    }).catch(error=>{
       lastError = error instanceof CommentRequestError ? error.message : "Сверка прервана. Проверь доступ к сервисам и локальной базе.";
     }).finally(()=>{running=null;});
     return {status:"running"};
   }
+  async function sendDue() {
+    const report=overview(store.readRows());
+    for (const item of report.items) {
+      if (stopped || store.getMeta("paused") || sendMode()!=="AUTO") break;
+      if (item.blocked || item.previousError || item.topics.some(t=>!t.autoAddressed) ||
+          report.audit.some(t=>t.rowId===item.rowId && t.sourceId===item.sourceId && t.status==="uncertain") || !canAutoSend(item)) continue;
+      try {await act("automatic",{...item,text:item.draft});}
+      catch (error) {if (error.status!==409) throw error;}
+    }
+  }
+  function communicationAction(action,input) {
+    if (!config.jarvisCommunicationEnabled || !config.followupEmail) throw new CommentRequestError(403,"Учёт ответов выключен.");
+    const owner=config.followupEmail,at=new Date(now()).toISOString();
+    if (action==="preferences") return store.communication.saveStyle(owner,input);
+    const row=store.row(input.rowId);
+    if (!row) throw changed();
+    const findTopic=()=>{
+      const current=store.row(row.id);
+      return current && overview([current]).requests.find(t=>t.key===input.key);
+    };
+    if (action==="answer") {
+      const entry=store.communication.answer(owner,input,findTopic,at);
+      onDecision?.(input.rowId);
+      return {status:"answered",version:entry.version};
+    }
+    if (action==="reopen") {
+      const entry=store.communication.reopen(owner,input,at);
+      onDecision?.(input.rowId);
+      return {status:"reopened",version:entry.version};
+    }
+    if (action==="email-draft") {
+      if (!["supplier","colleague"].includes(input.audience)) throw new CommentRequestError(400,"Укажи получателя письма.");
+      const topic=findTopic();
+      if (!topic || topic.status!=="open" || topic.basis!==input.basis) throw changed();
+      return emailDraft(row,topic,input.audience,questionForThread(topic.question,row.ecnNumber),style());
+    }
+    throw changed();
+  }
   function act(action,input,beforeWrite) {
+    if (["answer","reopen","email-draft","preferences"].includes(action)) return communicationAction(action,input);
     const row = store.row(input?.rowId);
     const item = row && overview([row],false).items.find(i=>i.discussionId===input.discussionId && i.basis===input.basis && i.operationId===input.operationId);
     if (!item) throw changed();
@@ -148,8 +214,14 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
       store.hideFollowup(item.sourceId,config.followupEmail);
       return {status:"dismissed"};
     }
-    if (action !== "confirm") throw changed();
+    if (!["confirm","automatic"].includes(action)) throw changed();
     if (item.blocked) return comments.verify(row.id,item.operationId);
+    function checkPolicy() {
+      if (action==="automatic" && (sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
+      if (config.jarvisCommunicationEnabled && (sendMode()==="DISABLED" || stopped || store.getMeta("paused")))
+        throw new CommentRequestError(403,"Отправка напоминаний отключена или приостановлена.");
+    }
+    checkPolicy();
     if (!config.token || !reader) throw new CommentRequestError(409,"Для отправки нужен доступ к обсуждениям Smartsheet.");
     if (!beforeWrite && input.text !== item.draft) throw changed();
     const expected = history(row).basis;
@@ -171,9 +243,11 @@ export function createFollowups({store,comments,config,reader,refresh,classify =
         live.discussions = threads;
         if (history(live)?.basis!==expected) invalidate();
         if(beforeWrite)await beforeWrite();
+        checkPolicy();
         if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
-      },{followup:true});
+        if (!overview([store.row(row.id)],false).items.some(i=>i.operationId===item.operationId && i.basis===item.basis)) throw changed();
+      },{followup:true,automatic:action==="automatic"});
   }
   return {overview,list:rows=>overview(rows,false).items,act,start, idle:()=>running || Promise.resolve(),
     async close() { stopped=true;shutdown.abort();await running; }};

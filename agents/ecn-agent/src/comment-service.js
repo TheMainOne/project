@@ -146,7 +146,7 @@ export function createCommentService({ filename, sheetId, store, writer, refresh
     get,
     verify,
     followupIds,
-    async submit(value, beforeReply, {followup = false} = {}) {
+    async submit(value, beforeReply, {followup = false, automatic = false} = {}) {
       const input = validateComment(value);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         rowId: input.rowId, discussionId: input.discussionId, text: input.text,
@@ -166,7 +166,7 @@ export function createCommentService({ filename, sheetId, store, writer, refresh
         expected: commentVerification(input) };
       if (followup) {
         const thread = row.discussions.find(t=>t.id===input.discussionId);
-        pending.followup = {threadId:thread.id, previousMatches:thread.comments.filter(c=>c.text===input.text).map(c=>c.id)};
+        pending.followup = {threadId:thread.id, automatic, previousMatches:thread.comments.filter(c=>c.text===input.text).map(c=>c.id)};
       }
       // Commit intent before the remote call. File bytes and comment text are not stored here.
       const inserted = db.prepare("INSERT OR IGNORE INTO comment_operations (sheet_id,id,row_id,fingerprint,result) VALUES (?,?,?,?,?)")
@@ -185,13 +185,23 @@ export function createCommentService({ filename, sheetId, store, writer, refresh
             Object.assign(pending, receiptIds(receipt));
             save(pending);
           }, beforePost);
-          operation = save({ ...pending, ...result, status: "sent" });
+          if (automatic) {
+            Object.assign(pending,receiptIds(result));
+            save(pending);
+            try {
+              const receipt=await writer.verifyComment(pending);
+              operation=save({...pending,...receipt,status:"sent"});
+            } catch {
+              operation=save({...pending,status:"uncertain",error:"Smartsheet принял запрос. Для подтверждения автоотправки нужна повторная сверка."});
+            }
+          } else operation = save({ ...pending, ...result, status: "sent" });
         } catch (error) {
           const known = error instanceof SmartsheetError || error instanceof CommentRequestError;
           operation = save({ ...pending, ...receiptIds(error.receipt), status: known && error.code !== "write_uncertain" ? "rejected" : "uncertain",
             error: known ? error.message : "Не удалось подтвердить отправку. Проверь обсуждение в Smartsheet перед повторной отправкой." });
         }
-        recordEvent(operation.status === "sent" ? "comment_sent" : "comment_send_error",
+        if (automatic && operation.status==="sent") recordEvent("followup_auto_sent","Автоматическое напоминание подтверждено чтением Smartsheet.",input.rowId);
+        else recordEvent(operation.status === "sent" ? "comment_sent" : "comment_send_error",
           operation.status === "sent" ? "Комментарий" + (input.file ? " с файлом" : "") + " отправлен в Smartsheet." : operation.error, input.rowId);
         if (operation.status !== "rejected") refreshSnapshot();
         return forPanel(operation);

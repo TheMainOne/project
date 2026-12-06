@@ -1,4 +1,5 @@
 import { approvalForm } from "./approval-form.js";
+import { routingPanel } from "./approval-routing.js";
 
 const el = id => document.getElementById(id);
 const labels = {
@@ -152,7 +153,7 @@ async function openTask(id) {
     notify(error.message);
   }
 }
-function showAnalysis(result) {
+function showAnalysis(result,reviewedRouting) {
   const block = section("Результат анализа");
   block.id="analysis";
   const sources = result.sources || [];
@@ -165,7 +166,7 @@ function showAnalysis(result) {
     return entry;
   }
   if (review?.summary) block.append(finding(review.summary));
-  for (const [key,title] of [["changes","Изменения"],["approvers","Рекомендованные согласующие"],
+  for (const [key,title] of [["changes","Изменения"],["approvers",reviewedRouting ? "Предварительное мнение аналитика о согласующих" : "Рекомендованные согласующие"],
     ["questions","Требуют уточнения"],["nextSteps","Предлагаемые шаги"]]) {
     if (review?.[key]?.length) block.append(node("h4",title),...review[key].map(finding));
   }
@@ -257,12 +258,25 @@ function composer(task,existing,prepare,departmentIndex) {
     edit();
     const ticket=detailTicket;
     try {
-      const data=await api("/api/approvals/"+encodeURIComponent(task.rowId));
+      const path="/api/approvals/"+encodeURIComponent(task.rowId);
+      const data=await api(path);
       if (ticket!==detailTicket || !editing) return;
       if(existing && data.basis!==existing.payload.basis)throw new Error("Заявка или справочник изменились. Подготовь новое предложение.");
-      editor.append(approvalForm(data,{submitLabel:"Подготовить к подтверждению",initialContacts:existing?.payload.contacts,
-        onlyDepartment:data.groups[departmentIndex]?.department,
-        onSubmit:contacts=>stage("approval.dispatch",{basis:data.basis,contacts})}),cancel);
+      function show(version) {
+        let changed=false;
+        editor.replaceChildren();
+        if (version.routing) editor.append(routingPanel(version,{onAnalyze:existing ? undefined : async input=>{
+          if(changed && !confirm("Заменить изменённых получателей новым предложением?"))return;
+          editor.inert=true;
+          try {const next=await api(path+"/analyze",input);if(ticket===detailTicket && editing)show(next);}
+          catch(error){if(ticket===detailTicket)notify(error.message);}
+          finally{editor.inert=false;}
+        }}));
+        editor.append(approvalForm(version,{submitLabel:"Подготовить к подтверждению",initialContacts:existing?.payload.contacts,
+          onlyDepartment:version.groups[departmentIndex]?.department,onEdit:()=>{changed=true;},
+          onSubmit:contacts=>stage("approval.dispatch",{basis:version.basis,contacts})}),cancel);
+      }
+      show(data);
     } catch(error) { if (ticket===detailTicket) {editor.append(cancel);notify(error.message);} }
   }
   toolbar.append(btn("Комментарий",editComment));
@@ -309,12 +323,25 @@ function drawTask(task, actions) {
     if (!system.autoAnalyze) content.push(node("p","Для ручного разбора открой строку ECN, выполни ИИ-разбор и верни задачу в очередь."));
     content.push(btn("Вернуть в очередь",()=>mutate(()=>api(taskPath(task.id)+"/retry",{version:task.sourceVersion}))));
   }
-  if (task.result) content.push(showAnalysis(task.result));
+  const reviewedRouting=task.canPrepareApproval && system.approvalReviewEnabled;
+  if (task.result) content.push(showAnalysis(task.result,reviewedRouting));
+  if (system.sapPlanEnabled && task.status!=="STALE") {
+    const sap=node("a","План действий в SAP");
+    sap.href="/?row="+encodeURIComponent(task.rowId)+"&tab=sap";content.push(sap);
+  }
+  if (system.communicationEnabled && task.status!=="STALE") {
+    const link=node("a","Переписка и ожидаемые ответы");
+    link.href="/followups?row="+encodeURIComponent(task.rowId);content.push(link);
+  }
   if (actions.length) {
     const staged=section("Действия по задаче");
     staged.append(...actions.map(action=>proposal(action,task,()=>{linkedEdit=action.id;drawTask(task,actions);})));content.push(staged);
   }
   const canEdit=task.status==="COMPLETED" && system.actionsEnabled && !system.paused;
+  if (reviewedRouting) {
+    const link=node("a","Открыть маршрут согласования");
+    link.href="/approvals?row="+encodeURIComponent(task.rowId);content.push(link);
+  }
   const existing=canEdit && linkedEdit && actions.find(a=>a.id===linkedEdit && a.status==="WAITING_FOR_USER" &&
     a.sourceVersion===task.sourceVersion && Date.parse(a.expiresAt)>Date.now());
   if(linkedEdit && !existing)notify("Эта версия черновика уже недоступна для изменения.");

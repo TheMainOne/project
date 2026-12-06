@@ -1,0 +1,21 @@
+.approval-routing { padding: 0 0 1rem; margin: 1rem 0; border-bottom: 1px solid #d4dce6; color: #24374d; overflow-wrap: anywhere; }
+.approval-routing h3, .approval-routing h4 { margin: .65rem 0 .4rem; }
+.approval-routing p, .approval-routing ul { margin: .45rem 0; }
+.approval-routing .routing-status { font-weight: 600; }
+.approval-routing details { margin: .3rem 0; }
+.approval-routing summary { cursor: pointer; }
+.approval-routing > details, .approval-routing > button { margin-top: .75rem; }
+.approval-routing details > details { margin-left: .7rem; }
+.approval-routing label { display: flex; align-items: center; gap: .45rem; padding: .2rem; }
+.approval-routing input[type=checkbox] { width: 1rem; height: 1rem; margin: 0; }
+.routing-stages { display: grid; grid-template-columns: minmax(8rem, 36%) minmax(0,1fr); margin: .75rem 0; border-top: 1px solid #d4dce6; }
+.routing-stages dt, .routing-stages dd { margin: 0; padding: .45rem .3rem; border-bottom: 1px solid #d4dce6; }
+.routing-stages dt { font-weight: 600; }
+.routing-stages dd > span, .routing-proof small { color: #51657a; }
+.routing-proof { margin: .35rem 0 .65rem; padding-left: .6rem; border-left: 2px solid #a8c3e5; }
+.routing-proof q, .routing-proof small, .approval-routing details > small { display: block; }
+.routing-proof q { white-space: pre-wrap; }
+@media (max-width: 550px) {
+  .routing-stages { display: block; }
+  .routing-stages dt { border: 0; padding-bottom: 0; }
+}

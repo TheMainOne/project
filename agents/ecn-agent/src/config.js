@@ -22,10 +22,21 @@ function flag(value, name) {
 }
 
 export function jarvisSettings(env) {
+  const followupSendMode=(env.JARVIS_FOLLOWUP_SEND_MODE || "confirm").trim().toLowerCase();
+  if (!["disabled","confirm","auto"].includes(followupSendMode)) throw new Error("JARVIS_FOLLOWUP_SEND_MODE must be disabled, confirm or auto");
   return {
     jarvisEnabled: flag(env.JARVIS_ENABLED, "JARVIS_ENABLED"),
     jarvisAutoAnalyze: flag(env.JARVIS_AUTO_ANALYZE, "JARVIS_AUTO_ANALYZE"),
     jarvisAutoApprovals: flag(env.JARVIS_AUTO_APPROVALS, "JARVIS_AUTO_APPROVALS"),
+    jarvisApprovalReviewEnabled: flag(env.JARVIS_APPROVAL_REVIEW_ENABLED, "JARVIS_APPROVAL_REVIEW_ENABLED"),
+    jarvisApprovalReviewModel: (env.JARVIS_APPROVAL_REVIEW_MODEL || "").trim(),
+    jarvisSapPlanEnabled: flag(env.JARVIS_SAP_PLAN_ENABLED,"JARVIS_SAP_PLAN_ENABLED"),
+    jarvisAutoSapPlans: flag(env.JARVIS_AUTO_SAP_PLANS,"JARVIS_AUTO_SAP_PLANS"),
+    jarvisSapModel: (env.JARVIS_SAP_MODEL || "").trim(),
+    jarvisSapReviewModel: (env.JARVIS_SAP_REVIEW_MODEL || "").trim(),
+    jarvisCommunicationEnabled: flag(env.JARVIS_COMMUNICATION_ENABLED,"JARVIS_COMMUNICATION_ENABLED"),
+    jarvisCommunicationModel: (env.JARVIS_COMMUNICATION_MODEL || "").trim(),
+    jarvisFollowupSendMode: followupSendMode,
     jarvisActionsEnabled: flag(env.JARVIS_ACTIONS_ENABLED, "JARVIS_ACTIONS_ENABLED"),
     jarvisDailyLimit: integerSetting(env.JARVIS_AI_DAILY_REQUESTS, 5, 0, 1000, "JARVIS_AI_DAILY_REQUESTS"),
     jarvisMonthlyLimit: integerSetting(env.JARVIS_AI_MONTHLY_REQUESTS, 50, 0, 10000, "JARVIS_AI_MONTHLY_REQUESTS"),

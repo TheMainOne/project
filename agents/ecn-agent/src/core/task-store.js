@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createAiBudget } from "./ai-budget.js";
 import { FIELDS } from "../smartsheet.js";
 import { commentRevision } from "../comments.js";
 import { attachmentIdentity } from "../ai/attachments.js";
@@ -49,15 +50,6 @@ export function createTaskStore(db, transaction, now = Date.now) {
       task_id TEXT NOT NULL REFERENCES jarvis_tasks(id), prerequisite TEXT NOT NULL REFERENCES jarvis_tasks(id),
       PRIMARY KEY(task_id, prerequisite), CHECK(task_id <> prerequisite)
     );
-    CREATE TABLE IF NOT EXISTS jarvis_analysis_reservations (
-      token TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES jarvis_tasks(id), at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS jarvis_analysis_at ON jarvis_analysis_reservations(at);
-    CREATE TABLE IF NOT EXISTS jarvis_approval_reservations (
-      id INTEGER PRIMARY KEY, row_id TEXT NOT NULL, basis TEXT NOT NULL, at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS jarvis_approval_at ON jarvis_approval_reservations(at);
-    CREATE INDEX IF NOT EXISTS jarvis_approval_basis ON jarvis_approval_reservations(row_id,basis,at);
   `);
   transaction(() => {
     if (!db.prepare("PRAGMA table_info(jarvis_tasks)").all().some(column=>column.name==="due_date")) {
@@ -260,38 +252,21 @@ export function createTaskStore(db, transaction, now = Date.now) {
     });
   }
 
-  function budgetUsage() {
-    const time = new Date(now());
-    const day = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), time.getUTCDate());
-    const month = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), 1);
-    return { ...db.prepare(`SELECT COUNT(*) AS monthly, COUNT(CASE WHEN at>=? THEN 1 END) AS daily FROM (
-      SELECT at FROM jarvis_analysis_reservations WHERE at>=? UNION ALL
-      SELECT at FROM jarvis_approval_reservations WHERE at>=?)`).get(day, month, month) };
-  }
-  function hasBudget({ dailyLimit, monthlyLimit }) {
-    if (![dailyLimit, monthlyLimit].every(limit => Number.isSafeInteger(limit) && limit >= 0)) throw new Error("Invalid analysis budget.");
-    const usage = budgetUsage();
-    return usage.daily < dailyLimit && usage.monthly < monthlyLimit;
-  }
+  const budget=createAiBudget(db,transaction,now);
   function reserveApproval(rowId, basis, limits) {
-    // A crashed read-only recommendation can be recomputed after its request deadline.
-    return transaction(() => {
-      if (!currentVersion(rowId) || !hasBudget(limits)) return false;
-      const at = now();
-      if (db.prepare("SELECT 1 FROM jarvis_approval_reservations WHERE row_id=? AND basis=? AND at>?").get(rowId,basis,at-leaseMs)) return false;
-      db.prepare("INSERT INTO jarvis_approval_reservations(row_id,basis,at) VALUES (?,?,?)").run(rowId,basis,at);
-      return true;
-    });
+    return budget.reserveApproval(rowId,basis,limits,()=>Boolean(currentVersion(rowId)));
   }
   function reserveAnalysis(id, token, limits) {
     return transaction(() => {
-      if (!owned.get(id, token, now()) || !hasBudget(limits)) return false;
+      if (!owned.get(id, token, now()) || !budget.hasBudget(limits)) return false;
       return !!db.prepare("INSERT OR IGNORE INTO jarvis_analysis_reservations(token,task_id,at) VALUES (?,?,?)").run(token, id, now()).changes;
     });
   }
 
   return { recordSnapshot, api: {
-    materialize, claim, finish, retry, resumeWaiting, currentVersion, get, setDeadline, addDependency, reserveAnalysis, reserveApproval, budgetUsage,
+    materialize, claim, finish, retry, resumeWaiting, currentVersion, get, setDeadline, addDependency, reserveAnalysis, reserveApproval,
+    reserveSap:(row,basis,limits)=>budget.reserveSap(row,basis,limits,()=>Boolean(currentVersion(row))),
+    reserveCommunication:(row,basis,limits)=>budget.reserveCommunication(row,basis,limits,()=>Boolean(currentVersion(row))),budgetUsage:budget.budgetUsage,
     list: () => db.prepare(base + " ORDER BY t.status='STALE', e.priority DESC,t.due_date IS NULL,t.due_date,t.updated_at DESC,e.id DESC").all(),
   } };
 }

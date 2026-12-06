@@ -1,4 +1,5 @@
 import { createReviewPanel } from "./review.js";
+import { sapPanel } from "./sap-plan.js";
 const $ = id => document.getElementById(id);
 let current = null;
 let page = 0;
@@ -19,8 +20,8 @@ let returnFocus = null;
 const drafts = new Map();
 let seenPending = new Set();
 const perPage = 100;
-const detailTabs = ["comments", "attachments", "ai"];
-const detailPanels = ["detail-content", "comments-content", "attachments-content", "ai-content"];
+const detailTabs = ["comments", "attachments", "ai","sap"];
+const detailPanels = ["detail-content", "comments-content", "attachments-content", "ai-content","sap-content"];
 try {
   const saved = JSON.parse(sessionStorage.getItem("ecn-comment-drafts") || "[]");
   if (Array.isArray(saved)) for (const [id, draft] of saved) {
@@ -313,6 +314,8 @@ function renderEvents() {
 }
 function render() {
   $("jarvis-link").hidden = !current?.jarvisEnabled;
+  $("tab-sap").hidden=!current?.sapPlanEnabled;
+  if (selectedTab==="sap" && !current?.sapPlanEnabled) setTab("comments");
   const numberingEnabled = current.numbering?.enabled ?? current.mode === "auto_number";
   const labels = { needs_token: "Нужен токен", error: "Ошибка проверки", syncing: "Загрузка ECF", paused: "На паузе", watching: numberingEnabled ? "Агент активен" : "Наблюдение активно" };
   $("connection").lastElementChild.textContent = labels[current.monitor.state] || "Подключение";
@@ -535,11 +538,15 @@ const reviewPanel = createReviewPanel({
     return true;
   },
 });
+const sapReviewPanel=createReviewPanel({root:$("sap-content"),element,date,specialist:sapPanel,
+  activeId:()=>selectedTab==="sap" && selectedRow ? selectedId : null});
 function setTab(tab, focus = false) {
   const wasComments = selectedTab === "comments";
-  selectedTab = detailTabs.includes(tab) ? tab : "comments";
+  selectedTab = detailTabs.includes(tab) && !$("tab-"+tab).hidden ? tab : "comments";
   if (wasComments && selectedTab !== "comments" && selectedRow) rememberCommentPosition();
   $("ai-content").hidden = selectedTab !== "ai";
+  $("sap-content").hidden=selectedTab!=="sap";
+  if (selectedTab==="sap" && selectedRow) void sapReviewPanel.refresh();
   if (selectedTab === "ai" && selectedRow) void reviewPanel.refresh();
   $("comments-content").hidden = selectedTab !== "comments";
   $("attachments-content").hidden = selectedTab !== "attachments";
@@ -739,6 +746,7 @@ async function refreshDetail() {
     }
     if (changed || ownCommentArrived) restoreCommentPosition();
     if (selectedTab === "ai") void reviewPanel.refresh();
+    if (selectedTab === "sap") void sapReviewPanel.refresh();
     await markVisibleComments();
   } catch (error) {
     if (ticket !== detailTicket) return;
@@ -817,6 +825,7 @@ async function update() {
     current = await request("/api/state"); render();
     if (selectedId && (previousSync !== current.lastSyncAt || previousAttachmentsSync !== current.attachmentsSyncAt || !selectedRow)) await refreshDetail();
     else if (selectedRow && selectedTab === "ai") void reviewPanel.refresh();
+    else if (selectedRow && selectedTab === "sap") void sapReviewPanel.refresh();
   } catch {
     report("Нет связи с локальным агентом. Проверь окно терминала и запусти npm start.");
     $("connection").dataset.state = "error";
@@ -926,9 +935,9 @@ for (const name of detailTabs) {
   $("tab-" + name).addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const index = detailTabs.indexOf(name);
-    const next = event.key === "Home" ? 0 : event.key === "End" ? detailTabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + detailTabs.length) % detailTabs.length;
-    setTab(detailTabs[next], true);
+    const visible=detailTabs.filter(tab=>!$("tab-"+tab).hidden),index=visible.indexOf(name);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + visible.length) % visible.length;
+    setTab(visible[next], true);
   });
 }
 $("close-detail").addEventListener("click", closeDetail);
@@ -949,6 +958,6 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { vo
 setInterval(() => { if (!document.hidden) void update(); }, 4000);
 changeSheetView(sheetView);
 void update().then(() => {
-  const id = new URLSearchParams(location.search).get("row");
-  if (id && current?.rows?.some(row => row.id === id)) void openRow(id,"comments");
+  const query=new URLSearchParams(location.search),id=query.get("row");
+  if (id && current?.rows?.some(row => row.id === id)) void openRow(id,query.get("tab")==="sap" && current.sapPlanEnabled ? "sap" : "comments");
 });

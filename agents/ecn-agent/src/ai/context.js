@@ -68,3 +68,22 @@ export function reviewContext(row, snap, knowledge, selected, includeAttachmentM
   for (const item of selected) sources.push({ id:"file:" + item.id,kind:"file",label:item.name,text:"Файл приложен к запросу." });
   return { sources,coverage:notes };
 }
+
+// A specialist selects its own authoritative rules; row files only supply ECN facts.
+export function specialistFacts(row,snap,files) {
+  const context = reviewContext(row,snap,{version:"",sections:[],documents:[]},[],false);
+  const facts = context.sources.filter(s => s.kind==="field" || s.kind==="comment");
+  const coverage=context.coverage.filter(note=>!note.startsWith("По тексту заявки") && !note.startsWith("База знаний") && !note.startsWith("Выбрано вложений"));
+  for (const file of files) {
+    const meta = snap.files.find(f => "file:"+f.id===file.id);
+    const raw = file.input.file_data;
+    const textFile = raw && /^data:text\/(?:plain|csv);base64,/.test(raw);
+    const complete = textFile ? Buffer.from(raw.slice(raw.indexOf(",")+1),"base64").toString("utf8") : "";
+    const text=complete.slice(0,12000);
+    if (complete.length>text.length) coverage.push("Файл «"+meta.name+"» передан с начала до символа "+text.length+".");
+    facts.push({id:file.id,kind:textFile ? "file_text" : "file",label:meta.name,text,hash:file.hash});
+  }
+  const unselected=snap.files.filter(meta=>!files.some(file=>file.id==="file:"+meta.id));
+  if (unselected.length) coverage.push("Доступны по выбору пользователя, содержимое не прочитано: "+unselected.map(f=>f.name).join(", "));
+  return {facts,coverage};
+}

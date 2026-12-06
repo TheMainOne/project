@@ -15,6 +15,9 @@ import {createSmartsheetWriter} from "../src/smartsheet-write.js";
 import {createPanelServer} from "../src/http.js";
 import {createSmartsheetReader,normalizeDiscussions,normalizeSheet} from "../src/smartsheet.js";
 import {SHEET_ID,rawSheet} from "./fixtures.js";
+import {openRequests,originalRequest} from "./support/communication-fixture.js";
+import {jarvisSettings} from "../src/config.js";
+import {policyMode} from "../src/core/policy-engine.js";
 
 const email="author@example.test", qa="qa@example.test", purchasing="purchasing@example.test";
 const config={token:"fixture",sheetId:SHEET_ID,followupEmail:email,followupDays:3,openaiKey:"fixture",openaiModel:"test-model",
@@ -60,13 +63,15 @@ async function setup(t,opts={}) {
       if (opts.replyResponse) return opts.replyResponse();
       return Response.json({resultCode:0,message:"SUCCESS",result:{id:999,discussionId:Number(path.split("/")[2]),text}});
     }
+    if (path==="/comments/999" && opts.readback) return opts.readback(sentTexts.at(-1));
     const target=threads.find(th=>path==="/discussions/"+th.id);
     assert.ok(target,path);return Response.json(target);
   };
   const comments=createCommentService({filename,sheetId:SHEET_ID,store,refresh(){},writer:createSmartsheetWriter({...cfg,fetchImpl})});
   const reader=createSmartsheetReader({...cfg,fetchImpl});
   const service=createFollowups({config:cfg,store,comments,reader,now:opts.now,
-    refresh:opts.refresh, classify:async args=>{provider.push(args.data);return (opts.classify || basic)(args);}});
+    refresh:opts.refresh,onDecision:opts.onDecision,canAutoSend:opts.canAutoSend,
+    classify:async args=>{provider.push(args.data);return (opts.classify || basic)(args);}});
   const server=createPanelServer({config:cfg,store,comments,followups:service,monitor:{status:()=>({})}});
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const base="http://127.0.0.1:"+server.address().port;
@@ -404,4 +409,192 @@ test("lost POST receipt only marks a matching new comment by the owner in the sa
     f.threads.push(thread(30,at(44,2000)));f.persist();
     assert.deepEqual([...f.comments.followupIds(f.store.row("1000"),email)],["42"]);
   }finally{await later.close();}
+});
+
+const commConfig={jarvisEnabled:true,jarvisActionsEnabled:true,jarvisCommunicationEnabled:true,jarvisDailyLimit:5,jarvisMonthlyLimit:10};
+function communicationSetup(t,options={}) {
+  return setup(t,{threads:[originalRequest()],classify:openRequests,canAutoSend:()=>true,...options,config:{...commConfig,...options.config}});
+}
+const externalAnswer=(topic,channel="teams")=>({rowId:topic.rowId,key:topic.key,basis:topic.basis,channel,note:"Local-only note"});
+const background=async f=>{f.service.start(false);await f.service.idle();return f.view();};
+
+test("communication tracks fresh individual questions, closes one across channels and invalidates earlier confirmations",async t=>{
+  let clock=start+DAY;
+  const f=await communicationSetup(t,{now:()=>clock});
+  const fresh=await f.run();
+  assert.equal(fresh.requests.length,2);assert.deepEqual(fresh.items,[]);
+  clock+=7*DAY;
+  const before=await f.view(),[drawing,leadTime]=before.requests,[old]=before.items;
+  assert.deepEqual(old.topics.map(x=>x.key),[drawing.key,leadTime.key]);
+  assert.equal((await f.post("answer",externalAnswer(drawing),"https://elsewhere.test")).status,403);
+  const decision=externalAnswer(drawing);
+  const receipt=await (await f.post("answer",decision)).json();
+  assert.equal(receipt.status,"answered");assert.deepEqual(await (await f.post("answer",decision)).json(),receipt);
+  const after=await f.view();
+  assert.deepEqual(after.requests.map(q=>q.key),[leadTime.key]);assert.equal(after.answers.length,1);
+  assert.equal(after.answers[0].channelLabel,"Teams");
+  assert.match(after.items[0].draft,/purchasing@example.test/);assert.doesNotMatch(after.items[0].draft,/drawing|qa@example/i);
+  assert.equal((await f.act(old)).status,409);
+  assert.equal((await f.post("answer",externalAnswer(leadTime))).status,409);
+  const last=await (await f.post("answer",externalAnswer(after.requests[0],"email"))).json();assert.equal(last.status,"answered");
+  assert.deepEqual(f.service.overview(f.store.readRows(),true,7).awaitingRowIds,[]);
+  assert.deepEqual((await f.view()).items,[]);assert.deepEqual(f.sentTexts,[]);
+  const second=openStore(f.filename,SHEET_ID),restored=createFollowups({config:f.cfg,store:second,comments:f.comments,now:()=>clock});
+  try {
+    const persisted=restored.overview(second.readRows());
+    assert.equal(persisted.answers.length,2);assert.deepEqual(persisted.requests,[]);
+    const cmd={rowId:drawing.rowId,key:drawing.key,version:receipt.version};
+    const undo=restored.act("reopen",cmd);assert.deepEqual(restored.act("reopen",cmd),undo);
+    const reopened=restored.overview(second.readRows());
+    assert.equal(reopened.requests.length,1);assert.equal(reopened.requests[0].key,drawing.key);
+    assert.notEqual(reopened.requests[0].basis,drawing.basis);
+    assert.equal((await f.post("answer",decision)).status,409);
+  } finally {await restored.close();second.close();}
+});
+test("communication anchors survive a changed title, unrelated thread and shorter quote, but an edited request is fresh",async t=>{
+  let changed=false;
+  const f=await communicationSetup(t,{classify:()=>{
+    const result=openRequests();
+    if(changed){result.topics[0].subject="Новая формулировка";result.topics[0].requestQuote="drawing revision";result.unrelated=["C60"];}
+    return result;
+  }});
+  const [drawing]=(await f.run()).requests;
+  await f.post("answer",externalAnswer(drawing));
+  f.threads.push(thread(22,message(60,10,"Independent note.",qa)));changed=true;f.persist();
+  const next=await f.run();assert.equal(next.requests.length,1);assert.equal(next.audit[0].answer.key,drawing.key);
+  assert.doesNotMatch(JSON.stringify(f.provider),/Local-only/);
+  f.threads[0].comments[0].text+=" This is a new request.";
+  f.threads[0].comments[0].modifiedAt=when(11);f.persist();
+  const edited=await f.run();assert.equal(edited.requests.length,2);assert.equal(edited.answers.length,1);
+});
+test("email drafts use verified addresses for colleagues, leave supplier address blank and retain private style after restart",async t=>{
+  const f=await communicationSetup(t);
+  const issue=(await f.run()).requests[1];
+  const style={tone:"courteous",greeting:"Hello,",closing:"Regards,\nCoordinator"};
+  assert.equal((await f.post("preferences",{...style,tone:"unknown"})).status,400);
+  assert.deepEqual(await (await f.post("preferences",style)).json(),style);
+  const request={...externalAnswer(issue),audience:"colleague"};
+  const draft=await (await f.post("email-draft",request)).json();
+  assert.equal(draft.to,purchasing);assert.match(draft.subject,/ECN /);
+  assert.match(draft.body,/Hello,\n\nCould you please confirm the vendor lead time\?\n\nRegards,\nCoordinator/);
+  const supplier=await (await f.post("email-draft",{...request,audience:"supplier"})).json();
+  assert.equal(supplier.to,"");assert.doesNotMatch(JSON.stringify(supplier),/@example.test/);assert.doesNotMatch(supplier.subject,/ECN/);
+  const second=openStore(f.filename,SHEET_ID);
+  try {assert.deepEqual(second.communication.style(email),style);assert.notDeepEqual(second.communication.style(qa),style);}
+  finally {second.close();}
+  await f.post("answer",externalAnswer(issue));
+  assert.equal((await f.post("email-draft",request)).status,409);assert.deepEqual(f.api,[]);assert.equal(f.provider.length,1);
+});
+test("a confirmed external answer retires a pending Command Center follow-up before Smartsheet is contacted",async t=>{
+  let actions;
+  const f=await communicationSetup(t,{onDecision:rowId=>actions.refreshFollowups(rowId)});
+  const initial=await f.run(),[item]=initial.items;
+  f.store.tasks.materialize();
+  const task=f.store.tasks.claim();f.store.tasks.finish(task.id,task.claimToken,{status:"COMPLETED",result:{}});
+  actions=createActionExecutor({config:{...f.cfg,databasePath:f.filename},store:f.store,comments:f.comments,followups:f.service,reader:f.reader});
+  try {
+    const draft=actions.propose({taskId:task.id,sourceVersion:task.sourceVersion,type:"comment.send",payload:{
+      text:item.draft,discussionId:item.discussionId,followup:{basis:item.basis,operationId:item.operationId}}});
+    assert.equal(actions.canAutoFollowup(item),false);
+    assert.equal((await f.post("answer",externalAnswer(initial.requests[0]))).status,200);
+    assert.equal(actions.detail(draft.id).status,"CANCELLED");assert.deepEqual(actions.outstanding(),[]);
+    const next=(await f.view()).items[0];assert.equal(actions.canAutoFollowup(next),true);
+    assert.throws(()=>actions.confirm(draft.id,{version:draft.version}),error=>error.status===409);
+    assert.deepEqual(f.api,[]);
+  } finally {await actions.close();}
+});
+test("automatic follow-up and AI review have separate policies; successful sends have a verified receipt and never repeat",async t=>{
+  const f=await communicationSetup(t,{config:{jarvisFollowupSendMode:"auto",followupAiAuto:false},
+    readback:text=>Response.json({id:999,discussionId:21,text})});
+  await background(f);assert.equal(f.provider.length,0);assert.equal(f.sentTexts.length,0);
+  const [item]=(await f.run()).items;assert.equal(f.sentTexts.length,0);
+  const sent=await background(f);
+  assert.deepEqual(f.sentTexts,[item.draft]);assert.deepEqual(sent.items,[]);assert.equal(sent.requests.length,2);
+  assert.equal(f.api.at(-1).path,"/comments/999");
+  assert.equal(f.comments.get("1000",item.operationId).status,"sent");
+  await background(f);assert.equal(f.sentTexts.length,1);assert.equal(f.provider.length,1);
+  assert.equal((await f.post("automatic",item)).status,404);
+});
+test("an ambiguous automatic receipt is verified by GET on retry, with no second POST",async t=>{
+  let available=false;
+  const f=await communicationSetup(t,{config:{jarvisFollowupSendMode:"auto"},
+    readback:text=>Response.json({id:999,discussionId:21,text:available ? text : "A different message"})});
+  await f.run();const uncertain=await background(f);
+  assert.equal(uncertain.items[0].blocked,"uncertain");await background(f);assert.equal(f.sentTexts.length,1);
+  available=true;const receipt=await (await f.act(uncertain.items[0])).json();assert.equal(receipt.status,"sent");assert.equal(f.sentTexts.length,1);
+});
+test("uncertain, unaddressed, paused, and unapproved automatic follow-ups stay local",async t=>{
+  for (const kind of ["uncertain","unaddressed","paused","disabled","coordinator"]) {
+    const f=await communicationSetup(t,{config:{jarvisFollowupSendMode:kind==="disabled"?"disabled":"auto"},canAutoSend:()=>kind!=="coordinator",classify:()=>{
+      const res=openRequests(),q=res.topics[1];
+      if(kind==="uncertain"){q.status="uncertain";q.question="";}
+      if(["uncertain","unaddressed"].includes(kind))q.recipients=[];
+      return res;
+    }});
+    const [item]=(await f.run()).items;assert.ok(item,kind);
+    if(kind==="paused")f.store.setPaused(true);
+    await background(f);assert.deepEqual(f.sentTexts,[],kind);
+    if(["disabled","paused"].includes(kind))assert.equal((await f.act(item)).status,403);
+  }
+});
+test("a reply recorded while a confirmed reminder awaits live preflight stops the POST",async t=>{
+  let resume,entered;
+  const started=new Promise(r=>entered=r),gate=new Promise(r=>resume=r);
+  const f=await communicationSetup(t);
+  const current=await f.run(),[item]=current.items;
+  const writing=f.service.act("confirm",{...item,text:item.draft},async()=>{entered();await gate;});
+  await started;
+  try {assert.equal((await f.post("answer",externalAnswer(current.requests[0]))).status,200);}
+  finally {resume();}
+  assert.equal((await writing).status,"rejected");assert.deepEqual(f.sentTexts,[]);
+  assert.doesNotMatch((await f.view()).items[0].draft,/drawing/);
+});
+test("automatic communication analysis shares the daily quota and the module defaults to opt-in",async t=>{
+  const defaults=jarvisSettings({});
+  assert.equal(defaults.jarvisCommunicationEnabled,false);assert.equal(defaults.jarvisFollowupSendMode,"confirm");
+  assert.throws(()=>jarvisSettings({JARVIS_FOLLOWUP_SEND_MODE:"sometimes"}));
+  assert.equal(policyMode("followup.send",{...commConfig,jarvisActionsEnabled:false,jarvisFollowupSendMode:"auto"}),"DISABLED");
+  const f=await communicationSetup(t,{config:{followupAiAuto:true,jarvisDailyLimit:0}});
+  assert.match((await background(f)).waiting[0].reason,/квоты/);assert.equal(f.provider.length,0);
+  f.cfg.jarvisDailyLimit=1;const reviewed=await background(f);
+  assert.equal(reviewed.requests.length,2);assert.equal(f.store.tasks.budgetUsage().daily,1);assert.deepEqual(f.sentTexts,[]);
+  const old=await setup(t);
+  assert.equal((await old.run()).communication,undefined);assert.equal((await old.post("preferences",{})).status,403);
+});
+
+test("a person mentioned in a different question cannot be automatically addressed for this one",async t=>{
+  const f=await communicationSetup(t,{config:{jarvisFollowupSendMode:"auto"},classify:()=>{
+    const result=openRequests();result.topics[0].recipients=[purchasing];return result;
+  }});
+  const report=await f.run(),wrong=report.requests.find(q=>q.status==="uncertain");
+  assert.match(wrong.reason,/Адресат/);
+  assert.equal((await f.post("email-draft",{...externalAnswer(wrong),audience:"colleague"})).status,409);
+  await background(f);assert.deepEqual(f.sentTexts,[]);
+});
+test("a disjoint quotation in the same sentence cannot inherit a local answer on reclassification",async t=>{
+  let quote="price";
+  const threads=[thread(21,message(31,0,"@qa@example.test Please confirm the price and lead time."))];
+  const f=await communicationSetup(t,{threads,classify:()=>{
+    const q=topic([31],[[31,quote]],"open",quote);
+    q.requestQuote=quote;q.recipients=[qa];q.question="Can you confirm the "+quote+"?";
+    return {topics:[q],nonRequests:[],unrelated:quote==="price" ? [] : ["C51"]};
+  }});
+  const [price]=(await f.run()).requests;await f.post("answer",externalAnswer(price));
+  quote="lead time";threads.push(thread(28,message(51,2,"Independent update",qa)));f.persist();
+  const state=await f.run();assert.equal(state.answers.length,1);assert.equal(state.requests.length,1);
+  assert.equal(state.requests[0].status,"uncertain");assert.match(state.requests[0].anchor.quote,/lead time/);
+  assert.equal(state.items.length,0);
+});
+test("a delivered reminder alone is never evidence of an answer; a later reply in another thread settles only its question",async t=>{
+  const f=await communicationSetup(t);
+  const source=f.threads[0];source.comments.push(message(55,3,"Could you confirm the drawing revision?"));
+  f.threads.push(thread(22,message(56,4,"Use revision B.",qa)));f.persist();
+  const {data}=buildHistory(f.store.row("1000"),f.cfg,Date.now(),new Set(["55"]));
+  const initial=openRequests();
+  const drawing=initial.topics[0];Object.assign(drawing,{status:"resolved",question:"",recipients:[],evidence:[{id:"C55",quote:"confirm the drawing revision"}]});
+  initial.unrelated=["C56"];
+  assert.equal(verifyTopics(initial,data,true).find(t=>t.subject===drawing.subject).status,"uncertain");
+  drawing.evidence=[{id:"C56",quote:"Use revision B."}];initial.unrelated=["C55"];
+  const topics=verifyTopics(initial,data,true);assert.equal(topics.find(t=>t.subject===drawing.subject).status,"resolved");
+  assert.deepEqual(topics.filter(t=>t.status==="open").map(t=>t.recipients),[[purchasing]]);
 });

@@ -6,6 +6,13 @@ const weekdays=[
 ];
 const dayWords=new Map(Object.entries({один:1,одного:1,два:2,две:2,три:3,четыре:4,пять:5,семь:7,one:1,two:2,three:3,four:4,five:5,seven:7}));
 
+function receivedReply(text) {
+  const stated=/(?:^|[,.;—]\s*)(?:(?:я\s+)?(?:уже\s+)?получил[аи]?\s+ответ|ответ\s+(?:уже\s+)?(?:получен|приш[её]л)|(?:i\s+)?(?:already\s+)?(?:got|received)\s+(?:a|the)\s+(?:reply|response|answer)|(?:reply|response|answer)\s+received)(?:\s|$|[,.!])/iu;
+  if (!stated.test(text)) return null;
+  const channel=[["teams",/teams|тимс/],["email",/почт|e-?mail/],["phone",/телефон|звонк|phone|call/],["meeting",/встреч|meeting/]].find(([,rx])=>rx.test(text))?.[0];
+  return channel ? {channel} : {};
+}
+
 export function parseCommand(raw) {
   const input=String(raw || "").trim().slice(0,4096);
   const draft=/^(?:подготовь комментарий|черновик комментария|draft (?:a )?comment)(?:\s|:|$)/i.test(input);
@@ -20,9 +27,11 @@ export function parseCommand(raw) {
   if(draft)return {op:"draft",...(colon<0 ? {} : {text:input.slice(colon+1).trim()}),...ref};
   if(/^\/(?:start|help)(?:\s|$)|^помощь$|^help$/i.test(body))return {op:"help"};
   if(/отмени\S* напомин|не напоминай|скрыть|dismiss|stop remind/.test(body))return {op:"dismiss",...ref};
+  const received=receivedReply(body);
   if(/(?:не отправляй|отклон|reject|don.t send|do not send)/.test(body)){
-    return {op:"cancelPrompt",...(/комментар|comment/.test(body) ? {type:"comment.send"} : {}),...ref};
+    return {op:"cancelPrompt",...(/комментар|comment/.test(body) ? {type:"comment.send"} : {}),...(received ? {received:true,...received} : {}),...ref};
   }
+  if(received)return {op:"answerReceived",...received,...ref};
   if(/(?:подготов|состав|prepare|draft).*(?:follow.?up|фоллоу|напоминание для)/.test(body))return {op:"followupDraft",...ref};
   if(/напомн|отлож|remind|snooze/.test(body)) {
     const weekday=weekdays.findIndex(rx=>rx.test(body));

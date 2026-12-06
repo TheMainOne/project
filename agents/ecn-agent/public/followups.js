@@ -1,7 +1,10 @@
+import { renderCommunication } from "./communication.js";
+
 const el = id => document.getElementById(id);
 const node = (tag,text) => Object.assign(document.createElement(tag),{textContent:text});
 const date = value => new Date(value).toLocaleString("ru-RU");
 let state, busy = false, loading = false, revision = 0;
+const scopedRow = new URLSearchParams(location.search).get("row");
 function rowLink(item) {
   const link = node("a","ECN "+item.ecn);
   link.href = "/?row="+encodeURIComponent(item.rowId);
@@ -38,9 +41,12 @@ async function act(item,action) {
 }
 function render() {
   const mode = state.auto ? "Сверка после обновления данных" : "Сверка по кнопке";
-  el("settings").textContent = state.email ? [state.email,"Интервал "+state.days+" дн.",mode,state.model].join(" · ") :
+  const sendLabel={AUTO:"Автоотправка в Smartsheet",CONFIRM:"Отправка после подтверждения",DISABLED:"Отправка выключена"};
+  el("settings").textContent = state.email ? [state.email,"Интервал "+state.days+" дн.",mode,state.model,sendLabel[state.sendMode]].filter(Boolean).join(" · ") :
     "Для подбора укажи ECN_FOLLOWUP_EMAIL в .env и перезапусти агент.";
   el("analyze").disabled = busy || state.running || !state.configured;
+  el("reminder-heading").hidden=!state.communication;
+  renderCommunication(el("communication"),state,{post,refresh,showEvidence,rowLink,scopedRow});
   el("sync").textContent = [state.running ? "ИИ проверяет переписку…" : "",state.error,
     !state.configured && state.email ? "Для сверки укажи OPENAI_API_KEY в .env." : "",
     state.lastSyncAt ? "Снимок Smartsheet от "+date(state.lastSyncAt)+"." : "Ожидается первый полный снимок."].filter(Boolean).join(" ");
@@ -56,14 +62,16 @@ function render() {
     card.append(node("h3","Последняя просьба"),node("blockquote",item.original),node("h3","Текст для отправки"),node("p",item.draft));
     if (item.previousError || item.blocked) card.append(node("p",item.previousError || "Ожидается проверка предыдущей отправки."));
     for (const [action,label] of [["confirm",item.blocked?"Проверить отправку":"Подтвердить и отправить"],["dismiss","Снять напоминание"]]) {
-      const button=node("button",label);button.className=action==="confirm"?"button primary":"button";button.disabled=busy;
+      const button=node("button",label);button.className=action==="confirm"?"button primary":"button";
+      button.disabled=busy || (action==="confirm" && !item.blocked && state.sendMode==="DISABLED");
       button.addEventListener("click",()=>act(item,action));card.append(button);
     }
     queue.append(card);
   }
   const results=el("results");results.replaceChildren();
-  el("audit-title").textContent="Закрытые и неоднозначные вопросы ("+state.audit.length+")";
-  for (const item of state.audit) {
+  const audit=state.audit.filter(item=>!state.communication || !item.answer);
+  el("audit-title").textContent="Закрытые и неоднозначные вопросы ("+audit.length+")";
+  for (const item of audit) {
     const card=document.createElement("article"), title=node("h3",item.subject);
     card.append(rowLink(item),title,node("small",item.status==="resolved"?"Закрыт":"Неоднозначно"),node("p",item.reason));
     showEvidence(card,[item]);results.append(card);
@@ -79,7 +87,7 @@ async function refresh() {
   loading=true;
   const atStart=revision;
   try {
-    const response=await fetch("/api/followups",{cache:"no-store"});
+    const response=await fetch("/api/followups"+(scopedRow ? "?row="+encodeURIComponent(scopedRow) : ""),{cache:"no-store"});
     if (!response.ok) throw Error("Очередь недоступна.");
     const next=await response.json();
     if (!busy && revision===atStart && JSON.stringify(next)!==JSON.stringify(state)) {state=next;render();}

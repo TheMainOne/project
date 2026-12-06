@@ -1,7 +1,9 @@
 import { approvalForm } from "./approval-form.js";
+import { routingPanel } from "./approval-routing.js";
 const queue = document.querySelector("#queue");
 const editor = document.querySelector("#editor");
 const feedback = document.querySelector("#feedback");
+let linkedRow=new URLSearchParams(location.search).get("row");
 let active = null, busy = false, dirty = false, revision = 0;
 function node(tag,text) { const el = document.createElement(tag); el.textContent = text || ""; return el; }
 function button(label,fn) {
@@ -22,6 +24,10 @@ async function list() {
     const el = button(r.number + (r.unconfirmed ? " · Сверить отправку" : ""),()=>open(r)); el.title=r.description; return el;
   }));
   if (!rows.length) queue.append(node("p","Заявок для согласования пока нет."));
+  if (linkedRow) {
+    const target=rows.find(row=>row.id===linkedRow);linkedRow=null;
+    if(target) await open(target);else feedback.textContent="Эта заявка уже вышла из очереди согласования.";
+  }
 }
 async function action(fn) {
   if (busy) return;
@@ -57,20 +63,28 @@ async function done() {
 
 function render(data) {
   const id=data.id, ticket=revision;
+  let recipientEdits=false;
   editor.replaceChildren(node("h2","ECN "+data.number),node("p",data.description));
   const choices=new Map((data.plan?.choices || []).map(choice=>[choice.department,choice]));
   if (choices.size) {
     const recommendation=node("div"); recommendation.className="approval-recommendation";
-    recommendation.append(node("small","Рекомендовано для согласования"),node("strong",[...choices.keys()].join(", ")));
+    recommendation.append(node("small",data.routing ? "Рекомендовано для Pre-Approval" : "Рекомендовано для согласования"),node("strong",[...choices.keys()].join(", ")));
     editor.append(recommendation);
   }
   if (data.notice) editor.append(node("p",data.notice));
-  if (data.plan?.note) editor.append(node("p",data.plan.note));
-  const analyze=button(data.busy ? "ИИ готовит предложение…" : "Подобрать по базе знаний",()=>action(async()=>{
-    if (dirty && !confirm("Заменить правки результатом анализа?")) return;
-    const next=await api("/"+id+"/analyze",{}); dirty=false; render(next);
-  }));
-  analyze.disabled=Boolean(data.busy || data.notice); editor.append(analyze);
+  if (data.routing) {
+    editor.append(routingPanel(data,{onEdit:()=>{dirty=true;},onAnalyze:input=>action(async()=>{
+      if (recipientEdits && !confirm("Заменить изменённых получателей новым предложением?")) return;
+      const next=await api("/"+id+"/analyze",input);dirty=false;render(next);
+    })}));
+  } else {
+    if (data.plan?.note) editor.append(node("p",data.plan.note));
+    const analyze=button(data.busy ? "ИИ готовит предложение…" : "Подобрать по базе знаний",()=>action(async()=>{
+      if (dirty && !confirm("Заменить правки результатом анализа?")) return;
+      const next=await api("/"+id+"/analyze",{}); dirty=false; render(next);
+    }));
+    analyze.disabled=Boolean(data.busy || data.notice); editor.append(analyze);
+  }
   if (data.busy) setTimeout(async()=>{
     if (revision!==ticket || busy || dirty) return;
     try {const next=await api("/"+id); if (revision===ticket && !dirty && !busy) render(next);}
@@ -78,7 +92,7 @@ function render(data) {
   },3000);
   editor.append(approvalForm(data, {
     submitLabel: "Подтвердить и отправить",
-    onEdit: () => { dirty = true; },
+    onEdit: () => { dirty = true; recipientEdits=true; },
     onSubmit(contacts) {
       const chosen = contacts.filter(contact => contact.email);
       if (!confirm(["ECN "+data.number+" → Sent for Approvals",...chosen.map(c=>c.department+" · "+c.email)].join("\n"))) return;

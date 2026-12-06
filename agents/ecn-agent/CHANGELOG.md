@@ -1,5 +1,49 @@
 # История изменений ECN Agent
 
+## v0.8.2 · Communication Agent
+
+В **Follow-up** открытые вопросы видны с первой сверки. Если ответ на один вопрос поступил по почте, в Teams, по телефону или на встрече, координатор отмечает его в панели или через Telegram. Агент пересчитывает напоминание, отзывает прежнее предложение и продолжает ждать ответы по остальным вопросам. Отметку можно отменить после перезапуска. Черновики писем учитывают получателя, выбранный тон, приветствие и подпись. [Включение и работа с перепиской](README_RU.md#communication-agent)
+
+| Назначение | Созданы в этом этапе | Изменены в этом этапе |
+| --- | --- | --- |
+| Вопросы, подтверждения и настройки пользователя | `src/communication/topics.js`, `src/communication/store.js` | `src/ai/followup-analysis.js`, `src/followups.js`, `src/store.js` |
+| Политика, квота и проверка отправки | | `src/core/policy-engine.js`, `src/core/ai-budget.js`, `src/core/task-store.js`, `src/core/action-executor.js`, `src/core/orchestrator.js`, `src/comment-service.js`, `src/server.js`, `src/config.js`, `.env.example` |
+| Панель и локальный API | `public/communication.js` | `public/followups.html`, `public/followups.js`, `public/styles.css`, `public/jarvis.js`, `src/http.js` |
+| Уведомления и ответы через Telegram | | `src/notifications/feed.js`, `src/telegram/commands.js`, `src/telegram/conversation.js` |
+| Проверки на синтетической переписке | `tests/communication-server.test.js`, `tests/support/communication-fixture.js` | `tests/followups.test.js`, `tests/telegram.test.js`, `tests/support/jarvis-sandbox.js`, `tests/support/jarvis-mock-api.js` |
+| Версия и инструкции | | `package.json`, `README_RU.md`, `TELEGRAM_RU.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `CHANGELOG.md` |
+
+**Проверка.** До изменений в проекте проходили 366 тестов, после реализации — 380, включая 292 теста ECN Agent. Проверены частичный ответ из другой ветки и другого канала, конкурирующее подтверждение, неоднозначный адресат, отмена отметки, перезапуск, отключение функций, квота, автоотправка и восстановление по квитанции через mock API. В Edge проверены переход из Command Center, закрытие и возврат отдельного вопроса, редактирование и копирование письма, настройки и форма на узком экране.
+
+**Границы этапа.** Автоматический анализ зависит от качества классификации настроенной модели. Точность на рабочей переписке требует отдельной проверки на размеченных обезличенных примерах. Внешний ответ учитывается после регистрации координатором. Уже принятый Smartsheet запрос может успеть опередить отметку. Неопределённая отправка требует сверки. Следующий этап — приватные поправки координатора к решениям по отдельным ECN. [Архитектура](ARCHITECTURE.md#вопросы-и-ответы-по-ecn) · [План развития](ROADMAP.md)
+
+## v0.8.1 · План действий в SAP
+
+В карточке ECN появилась вкладка **План SAP**. Она показывает операции по материалам и заводам, проверяемые поля, выдержки из процедур и факты заявки. При расхождении общей процедуры и заводского исключения доступны исходные заключения, замечания и исправления. При недостатке сведений агент задаёт вопрос координатору. Вкладку включает `JARVIS_SAP_PLAN_ENABLED`, фоновую подготовку — `JARVIS_AUTO_SAP_PLANS` при включённом JARVIS. [Порядок работы](README_RU.md#план-действий-в-sap)
+
+| Назначение | Созданы в v0.8.1 | Изменены в v0.8.1 |
+| --- | --- | --- |
+| Источники, план и сохранение по версиям | `src/sap/sources.js`, `src/sap/planner.js`, `src/sap/service.js` | `src/ai/context.js`, `src/ai/attachments.js`, `src/ai/reviews.js`, `src/routing/evidence.js` |
+| Общий процесс независимой проверки | `src/core/independent-review.js` | `src/routing/workflow.js` |
+| Лимиты, регистрация специалиста, API и настройки | — | `src/core/ai-budget.js`, `src/core/task-store.js`, `src/core/policy-engine.js`, `src/core/orchestrator.js`, `src/http.js`, `src/server.js`, `src/config.js`, `.env.example` |
+| Вкладка карточки и переход из Command Center | `public/sap-plan.js` | `public/review.js`, `public/app.js`, `public/index.html`, `public/jarvis.js`, `public/row-dialog.css` |
+| Проверки источников, исключений, восстановления и серверного маршрута | `tests/sap-plan.test.js`, `tests/sap-state.test.js`, `tests/sap-server.test.js`, `tests/support/sap-fixture.js` | `tests/support/jarvis-sandbox.js`, `tests/support/jarvis-mock-api.js` |
+| Версия, запуск и документация | — | `package.json`, `README_RU.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `CHANGELOG.md` |
+
+Проверены 20 сценариев SAP на синтетических заявках и имитации ответов модели. В браузере проверены переход из Command Center, таблица, доска карточек, вопрос о заводе и исправление плана по локальному исключению. Точность рекомендаций на рабочей истории требует отдельной оценки по заранее размеченным обезличенным ECN. Фактические мастер-данные и применимость процедуры координатор сверяет в SAP. При обрыве после отправки запроса и до сохранения ответа повтор этой стадии может потребовать ещё одного оплачиваемого запроса.
+
+## v0.8.0 · Проверка маршрута согласований
+
+Для номерных заявок в Initial Review доступны три этапа согласования с фактами и правилами по каждому отделу, выбор вложений и независимая проверка сложных случаев. Для простого CSD автоматически отмечается Engineering. Координатор редактирует получателей Pre-Approval и подтверждает запись в Smartsheet. Функция включается через `JARVIS_APPROVAL_REVIEW_ENABLED`. [Порядок работы](README_RU.md#маршрут-по-трём-этапам)
+
+| Назначение | Файлы |
+| --- | --- |
+| Правила, источники, проверяющий и сохранение разбора | `src/routing/evidence.js`, `reviewer.js`, `workflow.js`, `service.js` |
+| Общая квота фонового анализа и маршрута после автонумерации | `src/core/ai-budget.js`, `src/core/task-store.js`, `src/store.js` |
+| Подбор, проверка версии и подтверждение | `src/approvals.js`, `smartsheet.js`, `http.js`, `config.js`, `src/core/action-executor.js`, `orchestrator.js` |
+| Общая форма маршрута в панели и Command Center | `public/approval-routing.js`, `approval-routing.css`, `approvals.js`, `approvals.html`, `jarvis.js`, `jarvis.html` |
+| Размеченные примеры, восстановление и сквозной сценарий | `tests/fixtures/approval-routing.labels.json`, `tests/approval-routing.test.js`, `tests/approval-routing-state.test.js`, `tests/approval-routing-server.test.js`, `tests/support/jarvis-sandbox.js`, `jarvis-mock-api.js` |
+
 ## v0.7.0 · Telegram для JARVIS
 
 Добавлены уведомления о новых активных ECN, разборах, готовых согласованиях, сообщениях и follow-up. Бот принимает запросы на русском и английском, умеет уточнять задачу, возвращать источники и сохранять напоминания. Комментарий или список согласующих можно исправить в Command Center и подтвердить в любом из двух интерфейсов. Telegram по умолчанию выключен. [Настройка и примеры](TELEGRAM_RU.md)

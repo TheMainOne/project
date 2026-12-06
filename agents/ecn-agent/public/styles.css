@@ -26,6 +26,15 @@ body.followups-page{display:block;height:auto;overflow:auto;background:#f5f7fa}
 .followups-page a{color:var(--blue)}.followups-page h2{font-size:18px;margin:0 0 6px}
 .followups-page blockquote,.followups-page article p{white-space:pre-wrap;overflow-wrap:anywhere}.followups-page blockquote{margin:0;padding:8px 12px;border-left:3px solid #adc8dc}
 .followups-page button{margin:4px 8px 0 0}
+.followups-page #communication header{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:24px}
+.followups-page #communication header h2{margin:0 auto 0 0}
+.followups-page #communication article>blockquote{margin:8px 0}
+.communication-dialog{width:min(32rem,calc(100% - 32px));max-height:85vh;padding:22px;border:1px solid var(--border);border-radius:7px;color:inherit;overflow-y:auto}
+.communication-dialog::backdrop{background:rgba(23,37,57,.38)}
+.communication-dialog label{display:grid;gap:4px;margin:12px 0;font-weight:600}
+.communication-dialog input,.communication-dialog textarea,.communication-dialog select{font:inherit;color:inherit;width:100%;padding:7px;border:1px solid var(--border);border-radius:3px;box-sizing:border-box}
+.communication-dialog textarea{resize:vertical}.communication-dialog fieldset{border:0;padding:0;margin:0;min-width:0}
+.communication-dialog footer{display:flex;justify-content:flex-end}.communication-dialog [role=status]:empty{display:none}
 .followups-page details{margin:12px 0}.followups-page summary{cursor:pointer;color:var(--blue)}.followups-page details small{display:block;margin:10px 0 4px}.followups-page #sync,.followups-page #settings{color:#455b6b}.followups-page #message:empty{display:none}
 .approval-layout { display:grid; grid-template-columns:minmax(10rem, 1fr) minmax(0, 3fr); gap:24px; align-items:start }
 .approval-layout section { background:white; border:1px solid #d5dbe3; border-radius:8px; padding:18px }

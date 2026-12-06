@@ -2,8 +2,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { createAiBudget } from "./core/ai-budget.js";
 import { commentEntries, commentFingerprints, commentRevision, summarizeComments } from "./comments.js";
 import { createTaskStore } from "./core/task-store.js";
+import { communicationStore } from "./communication/store.js";
 
 const TERMINAL = new Set(["Complete and Closed", "Deleted/Canceled", "Declined"]);
 
@@ -93,6 +95,7 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
   if(jarvisEnabled)db.exec("CREATE INDEX IF NOT EXISTS events_new_comments ON events(row_id,id) WHERE kind='comment_added'");
   const latestCommentEvents=db.prepare("SELECT row_id AS rowId, MAX(id) AS id FROM events WHERE kind='comment_added' GROUP BY row_id");
   const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
+  let numberingBudget;
   function taskContext(commentsLoaded, attachmentsLoaded) {
     const context = [jarvisContextVersion(), commentsLoaded === true, attachmentsLoaded === true];
     const epoch = getMeta("jarvisObservationEpoch");
@@ -118,7 +121,12 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
   try { refreshJarvisSources(); }
   catch (error) { db.close(); throw error; }
   return {
+    communication:communicationStore(db,transaction),
     tasks: jarvis?.api || null,
+    reserveNumberedApproval(id,basis,limits) {
+      numberingBudget ??= createAiBudget(db,transaction,jarvisNow);
+      return numberingBudget.reserveApproval(id,basis,limits);
+    },
     refreshJarvisSources,
     readRows,
     followupAnalysis(rowId,email,basis) {

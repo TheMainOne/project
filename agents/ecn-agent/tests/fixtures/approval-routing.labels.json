@@ -1,0 +1,9 @@
+[
+  {"change":"Using the attached print please create a CSD of this item.","expected":[["Engineering"],[],[]]},
+  {"change":"Print request 17. Prepare a customer drawing for this item.","expected":[["Engineering"],[],[]]},
+  {"change":"Test fixture alignment","expected":[["Engineering"],["Quality"],["Materials"]]},
+  {"change":"Test fixture alignment.","expected":[["Engineering"],["Quality"],["Materials"]]},
+  {"change":"Retire training sample","expected":[["Materials","Quality"],["Materials"],["Engineering"]]},
+  {"change":"Refresh display label","expected":[[],["Quality"],["Materials"]]},
+  {"change":"Archive sample record","expected":[[],[],[]]}
+]

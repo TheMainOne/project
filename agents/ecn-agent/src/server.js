@@ -12,6 +12,7 @@ import { createSmartsheetWriter } from "./smartsheet-write.js";
 import { createCommentService, createWriteQueue } from "./comment-service.js";
 
 import { createReviewService } from "./ai/reviews.js";
+import { createSapService } from "./sap/service.js";
 import { analysisContextVersion } from "./core/agent-registry.js";
 import { createOrchestrator } from "./core/orchestrator.js";
 import { createActionExecutor } from "./core/action-executor.js";
@@ -28,6 +29,7 @@ let monitor;
 let numberingStore;
 let comments;
 let reviews;
+let sap;
 let followups;
 let approvals;
 let jarvis;
@@ -54,20 +56,23 @@ try {
     store,
     pollSeconds: config.pollSeconds,
     tokenConfigured: Boolean(config.token),
-    onSnapshotSaved: () => { telegram?.snapshotSaved?.(); followups?.start(false); approvals?.start(); void jarvis?.wake(); },
+    onSnapshotSaved: () => { telegram?.snapshotSaved?.(); followups?.start(false); approvals?.start(); void jarvis?.wake(); void sap?.start(); },
     numberer: numberer ? { run: () => runExclusive(() => numberer.run()), stop: () => numberer.stop(), status: () => numberer.status() } : undefined,
   });
   comments = createCommentService({ filename: config.databasePath, sheetId: config.sheetId, store,
     writer: createSmartsheetWriter({ sheetId: config.sheetId, token: config.token }),
     refresh: () => monitor.refreshAfterWrite(), runExclusive });
   reviews = createReviewService({ config, store, reader });
-  followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite() });
+  if (config.jarvisSapPlanEnabled) sap=createSapService({config,store,reader});
+  followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite(),
+    canAutoSend:item=>Boolean(jarvis?.actions?.canAutoFollowup(item)),
+    onDecision:rowId=>{jarvis?.actions?.refreshFollowups(rowId);telegram?.snapshotSaved?.();} });
   approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite()});
   if (config.jarvisEnabled) {
     const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
     jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
   }
-  server = createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis,
+  server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis,
     telegram:{status:()=>telegram.status()} });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -92,6 +97,7 @@ try {
   await approvals?.close();
   await followups?.close();
   await reviews?.close();
+  await sap?.close();
   await comments?.close();
   numberingStore?.close();
   store?.close();
@@ -110,7 +116,7 @@ if (server?.listening) {
     console.log("Завершаю текущую проверку и закрываю журнал…");
     server.close();
     await telegram.close();
-    await Promise.all([jarvis?.close(), monitor.stop(), reviews.close()]);
+    await Promise.all([jarvis?.close(), monitor.stop(), reviews.close(),sap?.close()]);
     await Promise.all([followups.close(), approvals.close()]);
     await comments.close();
     server.closeAllConnections();

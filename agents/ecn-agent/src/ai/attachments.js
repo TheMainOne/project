@@ -36,6 +36,24 @@ export function attachmentOption(item) {
 export function attachmentIdentity(item) {
   return [item.id, item.parentType, item.parentId, item.name, item.attachmentType, item.mimeType || "", item.sizeInKb ?? null, item.createdAt || ""];
 }
+export function reviewFileIds(input) {
+  if (!input || !Object.keys(input).every(k=>["basis","attachmentIds"].includes(k)) ||
+      typeof input.basis!=="string" || !/^[0-9a-f]{64}$/.test(input.basis) || !Array.isArray(input.attachmentIds) ||
+      input.attachmentIds.length>fileLimits.count || input.attachmentIds.some(id=>typeof id!=="string" || !/^[1-9]\d{0,18}$/.test(id)) ||
+      new Set(input.attachmentIds).size!==input.attachmentIds.length) throw new AiError(400,"Некорректная версия данных или список вложений.");
+  return [...input.attachmentIds].sort();
+}
+export function reviewFiles(files,ids,configured) {
+  const items=ids.map(id=>files.find(f=>f.id===id));
+  if (items.some(f=>!f)) throw new AiError(400,"Одно из вложений отсутствует в этом ECN.");
+  for (const item of items) {
+    const option=attachmentOption(item);
+    if (option.reason) throw new AiError(422,option.name+" · "+option.reason);
+  }
+  if (items.reduce((sum,f)=>sum+(f.sizeInKb || 0)*1024,0)>fileLimits.total) throw new AiError(413,"Суммарный лимит вложений — 20 МиБ.");
+  if (items.length && !configured) throw new AiError(409,"Для доступа к вложениям нужен SMARTSHEET_API_TOKEN.");
+  return items;
+}
 function trustedUrl(value) {
   let url;
   try { url = new URL(value); } catch {}

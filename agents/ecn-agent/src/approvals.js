@@ -7,6 +7,7 @@ import { modelIdentity, requestStructured } from "./ai/openai.js";
 import { commentRevision } from "./comments.js";
 import { isSimpleCsd, csdProposal } from "./csd-approvals.js";
 import { policyMode } from "./core/policy-engine.js";
+import { createRoutingService, routingVersion } from "./routing/service.js";
 
 export const destination = "Sent for Approvals";
 export const isApprovalEligible = row => Boolean(String(row?.ecnNumber ?? "").trim() && String(row?.status ?? "").trim().toLowerCase() === "initial review");
@@ -106,7 +107,7 @@ export function approvalApi(config, fetchImpl = fetch) {
   };
 }
 
-export function createApprovals({config,store,reader,ledger,runExclusive,refresh,api=approvalApi(config),analyze=recommend}) {
+export function createApprovals({config,store,reader,ledger,runExclusive,refresh,api=approvalApi(config),analyze=recommend,fetchImpl=fetch,requestRouting}) {
   const db = new DatabaseSync(config.databasePath);
   db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS approval_plans (row_id TEXT PRIMARY KEY, basis TEXT NOT NULL, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS approval_dispatch(row_id TEXT PRIMARY KEY, body TEXT NOT NULL)");
   const read = id => db.prepare("SELECT basis,body FROM approval_plans WHERE row_id=?").get(id);
@@ -114,14 +115,22 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   const claimAttempt = db.prepare("INSERT OR IGNORE INTO approval_dispatch VALUES (?,?)");
   const removeAttempt = db.prepare("DELETE FROM approval_dispatch WHERE row_id=? AND body=?");
   const jobs = new Map(), stop = new AbortController();
+  const routing=config.jarvisApprovalReviewEnabled ? createRoutingService({db,config,reader,fetchImpl,
+    request:requestRouting,context,stop:stop.signal}) : null;
   let worker;
   function context(id,row=store.row(id),kb,columns) {
     if (!isApprovalEligible(row)) fail(409,"Для согласования нужен ECN с номером и статусом Initial Review.");
     kb ??= loadKnowledge(config.knowledgeDirectory);
     const groups = directory(row,columns || store.getMeta("sheet")?.columns || []);
-    return {row,kb,groups,version:basis(row,groups,kb,modelIdentity(config))};
+    const base=basis(row,groups,kb,modelIdentity(config));
+    if (!routing) return {row,kb,groups,version:base};
+    row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
+      attachmentsLoaded:row.attachmentsLoaded ?? store.getMeta("attachmentsInitialized")===true};
+    return {row,kb,groups,version:routingVersion(base,row,config)};
   }
   function detail(id,ctx=context(id),history) {
+    if (routing) return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,attempt:attempt(id),
+      ...routing.detail({...ctx,history:history || store.readRows()})};
     const saved = read(id);
     const routed = isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null;
     const plan = routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
@@ -129,10 +138,18 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? "Для рекомендаций добавь OPENAI_API_KEY в .env." :
       !ctx.kb.version ? "Опубликуй базу знаний для рекомендаций." : ""};
   }
-  function generate(id,manual,{budgeted = false, history} = {}) {
+  function generate(id,manual,{budgeted = false, afterNumbering=false, history, input} = {}) {
     if (jobs.has(id)) return jobs.get(id);
     const ctx = context(id);
     if (attempt(id)) return;
+    const version = budgeted ? store.tasks?.currentVersion(id) : null;
+    const limits={dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit};
+    const beforeRequest = budgeted ? (step=ctx.version) => {
+      if (stop.signal.aborted || store.getMeta("paused") || (!afterNumbering && policyMode("approval.prepare",config)!=="AUTO")) return false;
+      if (!store.tasks) return afterNumbering && store.reserveNumberedApproval(id,step,limits);
+      return store.tasks.currentVersion(id)===version && store.tasks.reserveApproval(id,step,limits);
+    } : undefined;
+    if (routing) return routing.generate({...ctx,history:history || store.readRows()},manual,{input,beforeRequest});
     const saved = read(id);
     if (isSimpleCsd(ctx.row)) {
       const routed = csdProposal(ctx.row,ctx.groups,history || store.readRows());
@@ -144,10 +161,6 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     }
     if (!config.openaiKey || !ctx.kb.version) return;
     if (saved?.basis === ctx.version && (!manual || !JSON.parse(saved.body).error)) return;
-    const version = budgeted ? store.tasks.currentVersion(id) : null;
-    const beforeRequest = budgeted ? () => !stop.signal.aborted && !store.getMeta("paused") &&
-      policyMode("approval.prepare",config) === "AUTO" && store.tasks.currentVersion(id) === version &&
-      store.tasks.reserveApproval(id, ctx.version, {dailyLimit:config.jarvisDailyLimit, monthlyLimit:config.jarvisMonthlyLimit}) : undefined;
     const job = (async () => {
       let result;
       try { result = await analyze({...ctx,config,history:history || store.readRows(),beforeRequest,signal:AbortSignal.any([stop.signal,AbortSignal.timeout(120000)])}); }
@@ -164,15 +177,22 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   async function dispatch(id,input,{operationId,beforeWrite} = {}) {
     if (!config.token || stop.signal.aborted) fail(503,"Отправка сейчас недоступна.");
     const ctx = context(id);
-    if (typeof input?.basis !== "string" || input.basis !== ctx.version) fail(409,"Заявка или справочник изменились. Открой актуальный список.");
+    const currentBasis=()=>routing ? detail(id).basis : ctx.version;
+    if (typeof input?.basis !== "string" || input.basis !== currentBasis()) fail(409,"Заявка или справочник изменились. Открой актуальный список.");
     const existing = attempt(id);
     if (existing) fail(409,"Эта отправка уже зарегистрирована. Проверь результат.");
     const emails = selectedApprovalEmails(ctx.groups,input.contacts);
-    const discussions = await reader.readRowDiscussions(id);
-    const live = await api.read(id);
-    live.row.discussions = discussions;
-    const groups = directory(live.row,live.columns);
-    if (!isApprovalEligible(live.row) || basis(live.row,groups,loadKnowledge(config.knowledgeDirectory),modelIdentity(config)) !== ctx.version) fail(409,"Строка изменилась в Smartsheet. Обнови снимок и проверь список.");
+    let live;
+    if (routing) {
+      await routing.verifyFiles(ctx);
+      live=await reader.readActionContext(id);
+    } else {
+      const discussions=await reader.readRowDiscussions(id);
+      live=await api.read(id);
+      live.row.discussions=discussions;
+    }
+    const checked=context(id,live.row,undefined,live.columns), groups=checked.groups;
+    if (checked.version!==ctx.version) fail(409,"Строка изменилась в Smartsheet. Обнови снимок и проверь список.");
     const status = live.raw.columns.find(c => String(c.id) === FIELDS.status);
     if (!status?.options?.includes(destination)) fail(409,"В Status отсутствует Sent for Approvals.");
     const cells = [{columnId:Number(FIELDS.status),value:destination,strict:true}];
@@ -184,7 +204,8 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       const old = live.raw.cells.find(x => x.columnId === c.columnId);
       if (!col || col.formula || col.systemColumnType || col.lockedForUser || live.raw.lockedForUser || old?.formula || old?.linkInFromCell) fail(409,"Одно из полей согласования защищено.");
     }
-    if (beforeWrite) await beforeWrite();
+    if (routing && currentBasis()!==input.basis) fail(409,"Предложение изменилось. Проверь актуальный маршрут.");
+    if (beforeWrite) await beforeWrite(routing ? live.row : undefined);
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
       ...(operationId ? {operationId} : {})};
     if (!claimAttempt.run(id,JSON.stringify(record)).changes) fail(409,"Отправку уже зарегистрировал другой экземпляр агента.");
@@ -249,21 +270,23 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     start() {
       if (worker || stop.signal.aborted) return worker;
       const allEligible = policyMode("approval.prepare",config) === "AUTO";
-      if (allEligible ? !store.tasks || store.getMeta("paused") : !ledger) return;
+      if (allEligible ? !store.tasks : !ledger) return;
+      if ((allEligible || routing) && store.getMeta("paused")) return;
       worker = (async () => {
         const history = allEligible ? store.readRows() : undefined;
         const candidates = allEligible ? history.filter(isApprovalEligible).map(row => ({rowId:row.id,number:row.ecnNumber})) :
           ledger.assignments().filter(a => a.state === "assigned");
         for (const {rowId,number} of candidates) {
-          if (stop.signal.aborted || (allEligible && store.getMeta("paused"))) break;
+          if (stop.signal.aborted || ((allEligible || routing) && store.getMeta("paused"))) break;
           const row = store.row(rowId);
           if (isApprovalEligible(row) && row.ecnNumber === number) {
-            try { await generate(rowId,false,{budgeted:allEligible,history}); } catch (e) { store.addEvent("approval_error",e instanceof AiError ? e.message : "Не удалось подготовить предложение.",rowId); }
+            try { await generate(rowId,false,{budgeted:allEligible || Boolean(routing),afterNumbering:!allEligible,history}); }
+            catch (e) { store.addEvent("approval_error",e instanceof AiError ? e.message : "Не удалось подготовить предложение.",rowId); }
           }
         }
       })().catch(()=>{}).finally(()=>{ worker=null; });
       return worker;
     },
-    async close() { stop.abort(); await worker; await Promise.allSettled([...jobs.values()]); await runExclusive(async()=>{}); db.close(); }
+    async close() { stop.abort(); await worker; await routing?.close(); await Promise.allSettled([...jobs.values()]); await runExclusive(async()=>{}); db.close(); }
   };
 }

@@ -8,12 +8,44 @@ import { createNotificationFeed } from "../src/notifications/feed.js";
 import { decodeUpdate, parseCommand, reminderTime } from "../src/telegram/commands.js";
 import { openTelegramLedger } from "../src/telegram/ledger.js";
 import { createTelegramService } from "../src/telegram/service.js";
+import { telegramConversation } from "../src/telegram/conversation.js";
 
 const botId=12345, userId=77;
 const settings={enabled:true,botId:String(botId),token:"12345:synthetic-test-only-token",pairs:["77:77"]};
 const task=(n=1)=>({id:"synthetic-task-"+n,rowId:String(100+n),sourceVersion:"revision-"+n,eventId:n,
   ecnNumber:"20261130-"+String(n).padStart(2,"0"),status:"QUEUED",attempts:0,customer:"SECRET CUSTOMER",
   result:{sources:[{id:"private-source"}],analysis:{draftComment:"Internal comment"}}});
+
+test("an answer from another channel requires a particular question and a fresh explicit Telegram confirmation",async()=>{
+  const row=task(),config={jarvisCommunicationEnabled:true,port:4310,followupEmail:"operator@example.test"};
+  const selection=[{key:"first",basis:"v1",subject:"Private drawing",note:"Sensitive note"},{key:"second",basis:"v2",subject:"Private deadline"}];
+  let open=selection, pending,marked=[];
+  const jarvis={listTasks:()=>[row],getTask:()=>row,getStatus:()=>({}),actions:{list:()=>[]}};
+  const store={row:()=>({id:row.rowId}),readRows:()=>[{id:row.rowId}],latestCommentEvents:()=>[]};
+  const feed=createNotificationFeed({jarvis,store,config,followups:{
+    overview:()=>({requests:open,items:open.length ? [{rowId:row.rowId,sourceId:"s"}] : [],audit:[]}),
+    act:(op,ref)=>{assert.equal(op,"answer");assert.deepEqual(ref,{rowId:row.rowId,key:"second",basis:"v2",channel:"teams",note:""});
+      marked.push(ref.key);open=open.filter(q=>q.key!==ref.key);},
+  }});
+  const chat=telegramConversation({jarvis,feed,config,ledger:{button:()=>pending}});
+  const intent=parseCommand("я уже получил ответ по Teams #1");assert.deepEqual(intent,{op:"answerReceived",channel:"teams",alias:"1"});
+  const handle=request=>chat.handle({peer:"77:77",request});
+  const choose=await handle({intent});assert.deepEqual(choose.view.buttons.flat().map(b=>b.text),["Вопрос 1","Вопрос 2"]);
+  const cancel=parseCommand("Не отправляй этот комментарий, я уже получил ответ по Teams #1");
+  assert.deepEqual((await handle({intent:cancel})).view.buttons,choose.view.buttons);
+  pending=choose.view.buttons[1][0].binding;
+  const prompt=await handle({button:"opaque"});assert.equal(prompt.view.buttons[0][0].text,"Отметить ответ");
+  assert.doesNotMatch(JSON.stringify([choose.view,prompt.view]),/Private|Sensitive/);
+  assert.deepEqual(marked,[]);
+  const chosen=pending;open=open.map(q=>({...q,basis:"expired"}));
+  assert.match((await handle({button:"opaque"})).view.text,/актуальна/);assert.deepEqual(marked,[]);
+  open=selection;pending=chosen;
+  pending=(await handle({button:"opaque"})).view.buttons[0][0].binding;
+  assert.equal((await handle({button:"opaque"})).consume,"opaque");
+  assert.deepEqual(marked,["second"]);assert.equal(open[0].key,"first");
+  const notice={kind:"followup",key:"followup/"+row.rowId+"/s",taskId:row.id,rowId:row.rowId,sourceVersion:row.sourceVersion};
+  assert.ok(chat.notification(notice));open=[];assert.equal(chat.notification(notice),null);
+});
 
 function fixture(t,{followups,approvals}={}) {
   const dir=mkdtempSync(join(tmpdir(),"jarvis-telegram-test-"));

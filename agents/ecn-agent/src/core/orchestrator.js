@@ -2,6 +2,9 @@ import { AiError } from "../ai/reviews.js";
 import { createAgentRegistry } from "./agent-registry.js";
 import { policyMode } from "./policy-engine.js";
 import { isApprovalEligible } from "../approvals.js";
+import { routingAgents } from "../routing/reviewer.js";
+import { sapAgent } from "../sap/planner.js";
+import { communicationAgent } from "../communication/topics.js";
 
 const manual = "Автоанализ выключен. Можно выполнить ИИ-разбор в карточке ECN и повторить задачу.";
 const noKey = "Для анализа требуется настроить доступ к AI.";
@@ -114,7 +117,12 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
       return {
         enabled: true, autoAnalyze: config.jarvisAutoAnalyze, autoApprovals: config.jarvisAutoApprovals, aiConfigured: Boolean(config.openaiKey),
         running: Boolean(running), paused: Boolean(store.getMeta("paused")), activeTaskId, lastError,
-        agents: registry.list(), ...limits, usage: tasks.budgetUsage(),
+        approvalReviewEnabled:Boolean(config.jarvisApprovalReviewEnabled),
+        sapPlanEnabled:Boolean(config.jarvisSapPlanEnabled),
+        communicationEnabled:Boolean(config.jarvisCommunicationEnabled),
+        agents:[...registry.list(),...(config.jarvisApprovalReviewEnabled ? routingAgents.map(({id,taskType})=>({id,taskType})) : []),
+          ...(config.jarvisSapPlanEnabled ? [sapAgent] : []),...(config.jarvisCommunicationEnabled ? [communicationAgent] : [])],
+        ...limits, usage: tasks.budgetUsage(),
         lastSyncAt: store.getMeta("lastSyncAt"), monitorState: monitor.status().state,
       };
     },

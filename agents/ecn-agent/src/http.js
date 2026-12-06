@@ -8,16 +8,20 @@ import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 import { AiError } from "./ai/reviews.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, followups, approvals, jarvis, telegram }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram }) {
   const files = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
     ["/followups", ["followups.html", "text/html; charset=utf-8"]],
     ["/followups.js", ["followups.js", "text/javascript; charset=utf-8"]],
+    ["/communication.js", ["communication.js", "text/javascript; charset=utf-8"]],
     ["/review.js", ["review.js", "text/javascript; charset=utf-8"]],
+    ["/sap-plan.js", ["sap-plan.js", "text/javascript; charset=utf-8"]],
     ["/approvals", ["approvals.html", "text/html; charset=utf-8"]],
     ["/approvals.js", ["approvals.js", "text/javascript; charset=utf-8"]],
     ["/approval-form.js", ["approval-form.js", "text/javascript; charset=utf-8"]],
+    ["/approval-routing.js", ["approval-routing.js", "text/javascript; charset=utf-8"]],
+    ["/approval-routing.css", ["approval-routing.css", "text/css; charset=utf-8"]],
     ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
     ["/sheet-icon.svg", ["sheet-icon.svg", "image/svg+xml"]],
     ["/sheet-shell.css", ["sheet-shell.css", "text/css; charset=utf-8"]],
@@ -82,6 +86,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
           jarvisEnabled: Boolean(jarvis),
+          sapPlanEnabled: Boolean(sap),
           ...store.state(followups),
           monitor: status,
         });
@@ -91,9 +96,13 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res, row ? 200 : 404, row || { error: "Строка отсутствует в последнем снимке ECF." });
       }
       if (followups && req.method === "GET" && url.pathname === "/api/followups") {
-        return sendJson(res,200,followups.overview(store.readRows()));
+        const rowId=url.searchParams.get("row");
+        if (rowId!==null && !/^[1-9]\d{0,18}$/.test(rowId)) return sendJson(res,400,{error:"Некорректная строка."});
+        const row=rowId && store.row(rowId);
+        return sendJson(res,200,followups.overview(rowId ? (row ? [row] : []) : store.readRows()));
       }
-      if (followups && req.method === "POST" && ["/api/followups/confirm","/api/followups/dismiss","/api/followups/analyze"].includes(url.pathname)) {
+      const followupRoute=/^\/api\/followups\/(confirm|dismiss|analyze|answer|reopen|email-draft|preferences)$/.exec(url.pathname);
+      if (followups && req.method === "POST" && followupRoute) {
         if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res,403,{error:"Используй локальную панель."});
         if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
         const chunks = [];
@@ -106,10 +115,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         let input;
         try { input = JSON.parse(Buffer.concat(chunks).toString()); } catch { return sendJson(res,400,{error:"Некорректный JSON."}); }
         if (url.pathname === "/api/followups/analyze") return sendJson(res,202,followups.start());
+        if (followupRoute[1]==="preferences") return sendJson(res,200,followups.act("preferences",input));
         if (!input || typeof input.rowId !== "string" || !/^[1-9]\d*$/.test(input.rowId)) return sendJson(res,400,{error:"Некорректная строка."});
-        return sendJson(res,200,await followups.act(url.pathname.split("/").pop(),input));
+        return sendJson(res,200,await followups.act(followupRoute[1],input));
       }
-      const reviewMatch = /^\/api\/rows\/([1-9]\d*)\/ai-review$/.exec(url.pathname);
+      const reviewMatch = /^\/api\/rows\/([1-9]\d*)\/(ai-review|sap-plan)$/.exec(url.pathname);
       if (approvals && req.method === "GET" && url.pathname === "/api/approvals") return sendJson(res,200,approvals.list());
       const approvalMatch = /^\/api\/approvals\/([1-9]\d{0,15})(?:\/(analyze|confirm|verify|reopen))?$/.exec(url.pathname);
       if (approvals && approvalMatch) {
@@ -129,13 +139,14 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           if (action === "confirm") return sendJson(res,200,await approvals.confirm(id,input));
           if (action === "verify") return sendJson(res,200,await approvals.verify(id));
           if (action === "reopen") return sendJson(res,200,await approvals.reopen(id));
-          await approvals.generate(id,true);
+          await approvals.generate(id,true,{input});
           return sendJson(res,200,approvals.detail(id));
         }
       }
-      if (reviewMatch && reviews) {
+      const analysisService=reviewMatch?.[2]==="sap-plan" ? sap : reviews;
+      if (reviewMatch && analysisService) {
         const rowId = reviewMatch[1];
-        if (req.method === "GET") return sendJson(res, 200, reviews.status(rowId));
+        if (req.method === "GET") return sendJson(res, 200, analysisService.status(rowId));
         if (req.method === "POST") {
           if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res, 403, { error: "Используй локальную панель." });
           if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res, 415, { error: "Ожидается JSON." });
@@ -149,7 +160,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           let input;
           try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
           catch { return sendJson(res, 400, { error: "Некорректный JSON." }); }
-          return sendJson(res, 200, await reviews.analyze(rowId, input));
+          return sendJson(res, 200, await analysisService.analyze(rowId, input));
         }
       }
       const operationMatch = /^\/api\/rows\/([1-9]\d*)\/comment-operations\/([^/]+)(\/verify)?$/.exec(url.pathname);

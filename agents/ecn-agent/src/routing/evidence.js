@@ -1,0 +1,159 @@
+import { snapshot, specialistFacts } from "../ai/context.js";
+import { selectKnowledge } from "../ai/knowledge.js";
+import { FIELDS } from "../smartsheet.js";
+import { csdProposal, isSimpleCsd } from "../csd-approvals.js";
+
+export const stages = ["Pre-Approval", "Implementation Review", "Completion Notification"];
+const clean = value => String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+const titleKey = value => clean(value).replace(/[.!]+$/, "").trim();
+const csdRule = {id:"local:csd", label:"Правило координатора · создание CSD",
+  text:"Создание только клиентского чертежа CSD для существующего изделия требует Pre-Approval в Engineering."};
+
+function matrix(section) {
+  const match = /^DWKID-7206 · строка \d+ · (.+)$/u.exec(section.heading);
+  if (!match) return null;
+  const lines = section.text.trim().split(/\r?\n/);
+  if (lines.length !== stages.length || !stages.every((stage,i) => lines[i].startsWith(stage + ": "))) return null;
+  const departments = lines.map((line,i) => {
+    const value = line.slice(stages[i].length+2).trim();
+    return value === "нет отметок YES" ? [] : value.split(/\s*,\s*/).filter(Boolean);
+  });
+  return {type:match[1], lines, departments};
+}
+
+// The published CSV keeps the three marks in a single versioned knowledge section.
+// Procedures and training examples never acquire authority from an uploaded file.
+export function routingCatalog(row,kb,files=[]) {
+  const snap = snapshot(row,kb,"approval-routing");
+  const {facts,coverage}=specialistFacts(row,snap,files);
+  const docs = new Map(kb.documents.map(d => [d.id,d]));
+  const sections = kb.sections.filter(s => ["handbook","procedure"].includes(docs.get(s.document)?.kind) &&
+    !/(?:^| › )(?:пример(?:\s|$)|учебный\s)/iu.test(s.heading));
+  const query = [row.description,row.itemDescription,row.ecnType,row.site,
+    ...facts.filter(s=>s.kind!=="field").map(s=>s.text.slice(0,1000))].join(" ");
+  const prose = sections.filter(s => !matrix(s));
+  const relevant = selectKnowledge({sections:prose},query,12);
+  const selected = [...sections.filter(s => matrix(s)),...relevant];
+  const rules = [];
+  let remaining = 60000;
+  const questions = [];
+  for (const s of selected) {
+    if (remaining<s.text.length+s.heading.length) {
+      if (matrix(s)) questions.push("Какая строка матрицы действует здесь? Матрица превысила лимит одного разбора.");
+      else coverage.push("Раздел не вошёл в лимит одного разбора: "+s.heading);
+      continue;
+    }
+    const doc = docs.get(s.document);
+    rules.push({id:s.id,label:[doc.title,doc.revision,s.heading].join(" · "),text:s.heading+"\n"+s.text,matrix:matrix(s)});
+    remaining-=s.text.length+s.heading.length;
+  }
+  if (isSimpleCsd(row)) rules.push(csdRule);
+  if (relevant.length<prose.length) coverage.push("Для процедур и руководств переданы подходящие к заявке разделы.");
+  return {facts,rules,questions,coverage,hasProse:prose.length>0};
+}
+
+export function evidence(rule,ruleQuote,fact,factQuote,reason,location="") {
+  return {rule:{id:rule.id,label:rule.label,quote:ruleQuote},
+    fact:{id:fact.id,label:fact.label,quote:factQuote,location},reason};
+}
+
+export function emptyRoute() {
+  return {stages:stages.map(stage=>({stage,assessed:false,departments:[]})),rules:[],questions:[]};
+}
+
+export function addDepartment(route,stage,department,proof) {
+  const group=route.stages.find(s=>s.stage===stage);
+  group.assessed=true;
+  let entry=group.departments.find(d=>d.department===department);
+  if(!entry){entry={department,evidence:[]};group.departments.push(entry);}
+  entry.evidence.push(proof);
+}
+
+export function applyMatrix(route,rule,fact,factQuote,reason,location) {
+  route.rules.push(evidence(rule,rule.matrix.type,fact,factQuote,reason,location));
+  for (const [i,stage] of stages.entries()) {
+    route.stages[i].assessed=true;
+    const proof=evidence(rule,rule.matrix.lines[i],fact,factQuote,reason,location);
+    for(const department of rule.matrix.departments[i])addDepartment(route,stage,department,proof);
+  }
+}
+
+function descriptionFact(row) {
+  const field=row.fields?.find(f=>f.columnId===FIELDS.description);
+  return {id:"field:"+(field?.columnId || "description"),label:field?.title || "Description of Change",text:row.description};
+}
+
+export function csdRoute(row,groups,history) {
+  const plan=csdProposal(row,groups,history);
+  if(!plan)return null;
+  const route=emptyRoute(), fact=descriptionFact(row);
+  const proof=evidence(csdRule,csdRule.text,fact,fact.text,"Запрошен клиентский чертёж для существующего изделия "+row.itemNumber+".");
+  addDepartment(route,stages[0],"Engineering",proof);
+  route.rules.push(proof);
+  return {...plan,...route,choices:plan.choices.map(c=>({...c,evidence:[proof]})),
+    questions:plan.choices[0].email || groups.find(g=>g.department==="Engineering")?.current ? [] : ["Кто из Engineering согласует создание CSD для этого изделия?"],
+    review:{status:"RULE_APPLIED",method:"csd"}};
+}
+
+export function exactMatrixRoute(row,catalog) {
+  // A literal standalone type can be routed locally only in the absence of
+  // competing procedures, qualifications or other change instructions.
+  if(catalog.hasProse || catalog.questions.length || row.discussions?.some(t=>t.comments?.length) ||
+     row.fields?.some(f=>/^comments?\s*\/\s*updates$/i.test(f.title.trim()) && String(f.value).trim()) ||
+     row.attachments?.length || row.approvals?.some(a=>a.contacts?.length))return null;
+  const matches=catalog.rules.filter(r=>r.matrix && titleKey(r.matrix.type)===titleKey(row.description));
+  if(matches.length!==1)return null;
+  const exact=matches[0], key=titleKey(exact.matrix.type);
+  // A more specific row may depend on a site/customer/technical condition.
+  if(catalog.rules.some(r=>r!==exact && r.matrix && titleKey(r.matrix.type).includes(key)))return null;
+  const route=emptyRoute(),fact=descriptionFact(row);
+  applyMatrix(route,exact,fact,fact.text,"Описание изменения совпадает с типом в опубликованной матрице.");
+  return route;
+}
+
+const deptKey = name => clean(name).replace(/&/g,"and").replace(/[^\p{L}\p{N}]/gu,"");
+export function departmentName(name,groups) {
+  return groups.find(g=>deptKey(g.department)===deptKey(name))?.department || name.trim();
+}
+
+// History supports a person's identity, never the inclusion of a department.
+export function contactFor(row,group,history) {
+  if(group.current)return {email:group.current,personSource:"Текущий контакт в Smartsheet"};
+  const customer=r=>clean(r.fields?.find(f=>clean(f.title)==="customer")?.value);
+  if(!row.itemNumber || !row.site || !customer(row))return {email:""};
+  const matches=history.filter(r=>r.id!==row.id && r.ecnNumber && clean(r.itemNumber)===clean(row.itemNumber) &&
+    clean(r.site)===clean(row.site) && customer(r)===customer(row) && clean(r.ecnType)===clean(row.ecnType) &&
+    titleKey(r.description)===titleKey(row.description));
+  const approvals=matches.map(r=>({number:r.ecnNumber,entry:r.approvals?.find(a=>a.department===group.department)}))
+    .filter(p=>clean(p.entry?.status)==="approved");
+  const emails=new Set(approvals.map(p=>p.entry.contacts?.length===1 ? clean(p.entry.contacts[0].email) : ""));
+  if(emails.size!==1)return {email:""};
+  const [email]=emails;
+  if(!email || !group.options.some(p=>p.email===email))return {email:""};
+  return {email,personSource:"Подтверждённое назначение · ECN "+approvals.at(-1).number};
+}
+
+export function publishedPlan(route,review,{row,groups,history}) {
+  const questions=[...route.questions], choices=[];
+  for(const phase of route.stages){
+    for(const entry of phase.departments){
+      entry.department=departmentName(entry.department,groups);
+    }
+  }
+  const pre=route.stages[0].departments;
+  for(const {department} of pre){
+    if(!groups.some(g=>g.department===department)){
+      questions.push("Какой контактной колонке в Smartsheet соответствует подразделение «"+department+"»?");
+      review={...review,status:"NEEDS_HUMAN_REVIEW"};
+    }
+  }
+  if(["RULE_APPLIED","PASS"].includes(review.status)){
+    for(const entry of pre){
+      const group=groups.find(g=>g.department===entry.department);
+      const person=contactFor(row,group,history), proof=entry.evidence[0];
+      choices.push({...entry,...person,reason:proof.reason,source:proof.rule.label+" · "+proof.fact.label});
+      if(!person.email)questions.push("Кто из "+entry.department+" согласует этот ECN?");
+    }
+  }
+  return {...route,choices,questions:[...new Set(questions)],review,note:""};
+}

@@ -1,4 +1,5 @@
 import { localDate, reminderTime } from "./commands.js";
+import { channels } from "../communication/topics.js";
 
 const statuses={QUEUED:"в очереди",ANALYZING:"идёт анализ",WAITING_FOR_USER:"ожидает решения",
   COMPLETED:"разбор готов",BLOCKED:"заблокирована",FAILED:"ошибка",STALE:"устарела"};
@@ -7,7 +8,7 @@ const button=(text,op,data={},expires)=>({text,binding:{...data,op},expires});
 const say=(text,buttons=[])=>({text,buttons});
 const outdated="Эта версия больше не актуальна. Открой текущую задачу через /tasks.";
 const help="Я могу показать очередь и источники, найти задачи на сегодня и отложить напоминание. Примеры: «Какие задачи на сегодня?», «Напомни #12 в пятницу», «Подготовь комментарий #12». Можно писать и по-английски.";
-const mutating=new Set(["confirm","reject","retry","dismiss","snooze","draft","followupDraft"]);
+const mutating=new Set(["confirm","reject","retry","dismiss","snooze","draft","followupDraft","confirmAnswer"]);
 const actionLabel=a=>a.type==="comment.send" ? "комментарий" : "список согласующих";
 const outcomes={COMPLETED:"Запись подтверждена чтением Smartsheet.",CANCELLED:"Предложение отклонено.",
   VERIFYING:"Нужна сверка результата в Command Center.",EXECUTING:"Отправка уже зарегистрирована.",
@@ -67,7 +68,7 @@ export function telegramConversation({jarvis,feed,ledger,config,now=Date.now}) {
     }
     if(filter==="followups" || filter==="followups-week"){
       const report=feed.followups(filter==="followups-week" ? 7 : undefined);
-      const ids=new Set(filter==="followups-week" ? report.awaitingRowIds : report.items.map(i=>i.rowId));
+      const ids=new Set(filter==="followups-week" ? report.awaitingRowIds : (report.requests || report.items).map(i=>i.rowId));
       return list.filter(t=>ids.has(t.rowId));
     }
     return list;
@@ -83,6 +84,7 @@ export function telegramConversation({jarvis,feed,ledger,config,now=Date.now}) {
     if(fact.kind==="monitor")return say("У JARVIS возникла ошибка синхронизации или очереди. Проверь Command Center.",[[button("Очередь","list")]]);
     const t=current(fact);
     if(!t)return null;
+    if(config.jarvisCommunicationEnabled && ["followup","answered"].includes(fact.kind) && !feed.currentNotice(fact))return null;
     if(fact.kind==="action"){
       const a=pending(t).find(a=>a.id===fact.actionId && a.version===fact.actionVersion);
       return a && actionView(t,a);
@@ -96,6 +98,7 @@ export function telegramConversation({jarvis,feed,ledger,config,now=Date.now}) {
     const buttons=views(t);
     if(fact.kind==="approvers")buttons.unshift([button("Согласование","editApproval",targetOf(t))]);
     if(fact.kind==="followup")buttons.unshift([button("Подготовить follow-up","followupDraft",targetOf(t))]);
+    if(fact.kind==="followup" && config.jarvisCommunicationEnabled)buttons.unshift([button("Ответ получен","answerReceived",targetOf(t))]);
     if(fact.kind==="problem")buttons.unshift([button("Повторить разбор","retry",{...targetOf(t),attempt:t.attempts})]);
     return say(names[fact.kind]+" · #"+t.eventId+"\n"+local(t),buttons);
   }
@@ -138,10 +141,43 @@ export function telegramConversation({jarvis,feed,ledger,config,now=Date.now}) {
     if(t && !intent.taskId)t=current(targetOf(t));
     if(!t)return {view:say(outdated),target:null};
     const target=targetOf(t), reply=view=>({view,target,consume:request.button && mutating.has(intent.op) ? request.button : null});
+    const correspondence="http://127.0.0.1:"+config.port+"/followups?row="+encodeURIComponent(t.rowId);
+    if (intent.op==="cancelPrompt" && intent.received && config.jarvisCommunicationEnabled) {
+      const proposed=pending(t).filter(a=>!intent.type || a.type===intent.type);
+      if (proposed.every(a=>a.payload?.followup) && feed.rowFollowups(t.rowId).requests?.some(q=>!q.ambiguous))
+        intent={...intent,op:"answerReceived"};
+    }
+    if(["answerReceived","confirmAnswer"].includes(intent.op)){
+      if(!config.jarvisCommunicationEnabled)return reply(say("Учёт ответов вне Smartsheet выключен."));
+      if(intent.op==="confirmAnswer"){
+        if(!request.button)return reply(say(outdated));
+        try {await feed.answer({rowId:t.rowId,key:intent.key,basis:intent.basis,channel:intent.channel,note:""});}
+        catch(e){if(e.status===409)return reply(say(outdated));throw e;}
+        return reply(say("Ответ по вопросу задачи #"+t.eventId+" отмечен. Очередь напоминаний обновлена."));
+      }
+      const topics=feed.rowFollowups(t.rowId).requests || [];
+      const entry=intent.key ? topics.find(q=>q.key===intent.key && q.basis===intent.basis && !q.ambiguous) :
+        topics.length===1 && !topics[0].ambiguous ? topics[0] : null;
+      if(!entry){
+        if(intent.key)return reply(say(outdated));
+        if(!topics.some(q=>!q.ambiguous))return reply(say("Нет вопросов, по которым можно отметить ответ.\n"+correspondence));
+        const start=Math.min(intent.start || 0,Math.floor((topics.length-1)/6)*6);
+        const choices=topics.slice(start,start+6).flatMap((q,i)=>q.ambiguous ? [] : [[button("Вопрос "+(start+i+1),"answerReceived",
+          {...target,key:q.key,basis:q.basis,channel:intent.channel})]]);
+        if(start)choices.push([button("Назад","answerReceived",{...target,channel:intent.channel,start:start-6})]);
+        if(start+6<topics.length)choices.push([button("Ещё","answerReceived",{...target,channel:intent.channel,start:start+6})]);
+        return reply(say("Выбери вопрос задачи #"+t.eventId+". Номера вопросов и текст видны на компьютере.\n"+correspondence,choices));
+      }
+      const ref={...target,key:entry.key,basis:entry.basis};
+      if(!Object.hasOwn(channels,intent.channel))return reply(say("Где получен ответ?",Object.entries(channels).map(([id,label])=>[button(label,"answerReceived",{...ref,channel:id})])));
+      const number=topics.indexOf(entry)+1;
+      return reply(say("Отметить ответ на вопрос "+number+" задачи #"+t.eventId+"? Канал — "+channels[intent.channel]+".\n"+correspondence,
+        [[button("Отметить ответ","confirmAnswer",{...ref,channel:intent.channel})]]));
+    }
     if(intent.op==="details")return reply(details(t));
     if(intent.op==="sources")return reply(say("Задача #"+t.eventId+". Источников в сохранённом разборе: "+(t.result?.sources?.length || 0)+
       ". Основания по отделам и материалы доступны в Command Center.\n"+local(t)+"&sources=1"));
-    if(intent.op==="followups")return reply(say("Очередь follow-up на компьютере с агентом\nhttp://127.0.0.1:"+config.port+"/followups"));
+    if(intent.op==="followups")return reply(say("Очередь follow-up на компьютере с агентом\n"+correspondence));
     if(intent.op==="when")return reply(say("Когда напомнить? Можно написать «через три дня» вместе с «напомни».",
       [[button("Завтра в 09:00","snooze",{...target,days:1}),button("Через три дня","snooze",{...target,days:3})]]));
     if(intent.op==="snooze" || intent.op==="dismiss"){

@@ -1,10 +1,10 @@
-export function createReviewPanel({ root, element, date, activeId, addDraft }) {
+export function createReviewPanel({ root, element, date, activeId, addDraft, specialist }) {
   const choices = new Map(), running = new Set(), messages = new Map();
   let reading = null, generation = 0, displayed = null, signature = "";
   async function api(id, input) {
-    const response = await fetch("/api/rows/" + encodeURIComponent(id) + "/ai-review", {
+    const response = await fetch("/api/rows/" + encodeURIComponent(id) + "/" + (specialist?.path || "ai-review"), {
       method:input ? "POST" : "GET", cache:"no-store", headers:input ? { "X-ECN-UI":"1","Content-Type":"application/json" } : {},
-      body:input ? JSON.stringify(input) : undefined, signal:AbortSignal.timeout(input ? 195000 : 15000),
+      body:input ? JSON.stringify(input) : undefined, signal:AbortSignal.timeout(input ? specialist?.timeout || 195000 : 15000),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Ошибка локальной панели.");
@@ -21,13 +21,16 @@ export function createReviewPanel({ root, element, date, activeId, addDraft }) {
     if (signature === currentSignature && root.contains(displayed)) return;
     const scroll = root.scrollTop;
     const wrap = element("div",undefined,"ai-review");
-    wrap.append(element("p","В OpenAI уйдут поля и комментарии этой заявки, подходящие выдержки из справочника и отмеченные файлы.","ai-note"));
-    if (!state.enabled) wrap.append(element("p","Для разбора добавь OPENAI_API_KEY в .env и перезапусти агент.","ai-warning"));
-    const knowledge = element("details"), version = state.knowledge.version;
-    knowledge.append(element("summary",version ? "База знаний · " + version.slice(0,10) : "База знаний не опубликована"));
-    for (const doc of state.knowledge.documents) knowledge.append(element("p",doc.title + " · " + doc.revision));
-    if (!version) knowledge.append(element("p","Процедуры можно подключить командой npm run kb:publish."));
-    wrap.append(element("p","Модель · " + state.model, "ai-meta"),knowledge);
+    if (specialist) specialist.header(wrap,state,element);
+    else {
+      wrap.append(element("p","В OpenAI уйдут поля и комментарии этой заявки, подходящие выдержки из справочника и отмеченные файлы.","ai-note"));
+      if (!state.enabled) wrap.append(element("p","Для разбора добавь OPENAI_API_KEY в .env и перезапусти агент.","ai-warning"));
+      const knowledge = element("details"), version = state.knowledge.version;
+      knowledge.append(element("summary",version ? "База знаний · " + version.slice(0,10) : "База знаний не опубликована"));
+      for (const doc of state.knowledge.documents) knowledge.append(element("p",doc.title + " · " + doc.revision));
+      if (!version) knowledge.append(element("p","Процедуры можно подключить командой npm run kb:publish."));
+      wrap.append(element("p","Модель · " + state.model, "ai-meta"),knowledge);
+    }
     const files = element("fieldset");
     files.append(element("legend","Вложения для разбора"));
     if (!state.files.length) files.append(element("p","В снимке этой заявки вложений нет.","ai-note"));
@@ -44,24 +47,26 @@ export function createReviewPanel({ root, element, date, activeId, addDraft }) {
     }
     if (state.files.length) files.append(element("p","До 5 файлов. До 12 МиБ каждый и до 20 МиБ суммарно.","ai-note"));
     wrap.append(files);
-    const run = element("button",busy ? "Выполняется разбор…" : "Разобрать ECN","button primary");
-    run.type = "button"; run.disabled = busy || !state.enabled;
+    const run = element("button",busy ? "Выполняется разбор…" : specialist?.button || "Разобрать ECN","button primary");
+    run.type = "button"; run.disabled = busy || (!state.enabled && !(specialist && !state.knowledgeVersion));
     run.addEventListener("click",async () => {
       if (activeId() !== id || running.has(id)) return;
       running.add(id); messages.delete(id); generation++; render(id,state);
       try {
         const next = await api(id,{basis:state.basis,attachmentIds:[...selected]});
-        messages.set(id,next.reused ? "Открыт сохранённый разбор этих данных." : "Разбор сохранён.");
+        messages.set(id,specialist ? "" : next.reused ? "Открыт сохранённый разбор этих данных." : "Разбор сохранён.");
         state = next;
       } catch (e) { messages.set(id,e.message); }
-      finally { running.delete(id); if (activeId() === id) { render(id,state); void refresh(); } }
+      finally { generation++;running.delete(id); if (activeId() === id) { render(id,state); void refresh(); } }
     });
     wrap.append(run);
-    if (messages.has(id)) {
+    if (messages.get(id)) {
       const feedback = element("p",messages.get(id),"ai-feedback");
       feedback.setAttribute("role","status"); wrap.append(feedback);
     }
-    if (result) {
+    if (result && specialist) {
+      specialist.result(wrap,state,selected,element);
+    } else if (result) {
       wrap.append(element("h3","Последний разбор"),element("p",date(result.createdAt) + " · " + result.model + " · база " + (result.knowledgeVersion.slice(0,10) || "не подключена"),"ai-meta"));
       if (state.stale) wrap.append(element("p","Разбор устарел. Изменились данные, модель или версия базы знаний.","ai-warning"));
       const sameFiles = JSON.stringify([...selected].sort()) === JSON.stringify([...result.attachmentIds].sort());
@@ -116,7 +121,7 @@ export function createReviewPanel({ root, element, date, activeId, addDraft }) {
   }
   async function refresh() {
     const id = activeId();
-    if (!id || running.has(id) || reading === id) return;
+    if (!id || (running.has(id) && !specialist) || reading === id) return;
     const ticket = ++generation; reading = id;
     try { const state = await api(id); if (generation === ticket && activeId() === id) render(id,state); }
     catch (e) { if (generation === ticket && activeId() === id) root.replaceChildren(element("p",e.message,"ai-warning")); }
