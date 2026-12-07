@@ -4,8 +4,34 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMonitor } from "../src/monitor.js";
+import { SmartsheetError } from "../src/smartsheet.js";
 import { openStore } from "../src/store.js";
 import { normalizedSheet, SHEET_ID } from "./fixtures.js";
+
+test("a concurrent sheet edit retries only the snapshot and shares the original read deadline", async t => {
+  const store=openStore(":memory:",SHEET_ID);const reads=[];let numberingCalls=0;
+  const monitor=createMonitor({store,tokenConfigured:true,pollSeconds:120,reader:{async read(signal){
+    reads.push(signal);
+    if (reads.length===1 || reads.length===3) throw new SmartsheetError("sheet_changed","Concurrent edit");
+    return normalizedSheet();
+  }},numberer:{async run(){numberingCalls++;return {writes:1};},stop(){},status(){return {enabled:true};}}});
+  t.after(async()=>{await monitor.stop();store.close();});
+  const result=await monitor.sync();
+  assert.equal(result.ok,true);assert.equal(numberingCalls,1);assert.equal(reads.length,4);
+  assert.ok(reads[0] instanceof AbortSignal);assert.equal(reads[0],reads[1]);assert.equal(reads[2],reads[3]);
+  assert.ok(!store.state().events.some(e=>e.kind==="numbering_error" || e.kind==="error"));
+});
+
+test("repeated sheet changes preserve the last successful snapshot and skip numbering", async t => {
+  const store=openStore(":memory:",SHEET_ID);store.saveSheet(normalizedSheet(),store.beginRun());
+  const before=store.state();let reads=0,numberingCalls=0;
+  const monitor=createMonitor({store,tokenConfigured:true,pollSeconds:120,reader:{async read(){
+    reads++;throw new SmartsheetError("sheet_changed","Concurrent edit");
+  }},numberer:{async run(){numberingCalls++;},stop(){},status(){return {enabled:true};}}});
+  t.after(async()=>{await monitor.stop();store.close();});
+  assert.equal((await monitor.sync()).ok,false);assert.equal(reads,2);assert.equal(numberingCalls,0);
+  assert.equal(store.state().lastSyncAt,before.lastSyncAt);assert.deepEqual(store.state().rows,before.rows);
+});
 
 test("overlapping sync calls share one read and pause persists", async () => {
   const directory = mkdtempSync(join(tmpdir(), "ecn-monitor-"));

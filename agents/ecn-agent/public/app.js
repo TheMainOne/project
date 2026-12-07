@@ -343,6 +343,7 @@ function render() {
   if (current.monitor.error && current.lastSyncAt) notices.push("Показан сохранённый снимок от " + date(current.lastSyncAt) + ".");
   if (current.lastSyncAt && !current.commentsLoaded) notices.push("Комментарии ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».");
   if (current.lastSyncAt && !current.attachmentsLoaded) notices.push("Вложения ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».");
+  if (current.counts.unavailableCommentAttachments) notices.push("Вложения с недоступным исходным комментарием (" + current.counts.unavailableCommentAttachments + ") пока не привязаны к ECN. Агент проверит их снова.");
   $("notice").textContent = notices.join(" "); $("notice").hidden = !notices.length;
   for (const key of ["active", "withoutNumber", "initialReview", "awaitingApprovals", "unreadComments"]) $("count-" + key).textContent = current.lastSyncAt ? String(current.counts[key] || 0) : "—";
   $("followup-count").textContent = String(current.followupCount || 0);

@@ -15,7 +15,7 @@ const discussion = (id = 5001, parentId = 1000, parentType = "ROW", commentId = 
   id, parentId, parentType, commentCount: 1,
   comments: [{ id: commentId, discussionId: id, text: "See attached drawing" }],
 });
-function reader({ attachments = () => Response.json(page()), discussions = [], detail, sheet, wait } = {}) {
+function reader({ attachments = () => Response.json(page()), discussions = [], comment, detail, sheet, wait } = {}) {
   return createSmartsheetReader({
     sheetId: SHEET_ID, token: "synthetic-secret", wait,
     fetchImpl: async (url, options) => {
@@ -24,6 +24,7 @@ function reader({ attachments = () => Response.json(page()), discussions = [], d
       assert.equal(url.origin, "https://api.smartsheet.com");
       assert.equal(options.headers.Authorization, "Bearer synthetic-secret");
       if (url.pathname.endsWith("/discussions")) return Response.json(page(discussions));
+      if (url.pathname.includes("/comments/")) return comment ? comment(url) : Response.json({id:99999});
       if (url.pathname.endsWith("/attachments")) {
         assert.equal(url.searchParams.get("pageSize"), "100");
         return attachments(url, options);
@@ -128,6 +129,50 @@ test("fails the snapshot for an unknown row, comment, sheet or discussion parent
     await assert.rejects(reader({ attachments: () => Response.json(page([attachment(7001, { parentType, parentId: 99999 })])) }).read(), { code: "attachments_changed" });
   }
   await assert.rejects(reader({ discussions: [discussion(5001, 99999, "SHEET")] }).read(), { code: "sheet_changed" });
+});
+
+test("a confirmed unavailable comment isolates only its files and is checked again on the next complete read", async () => {
+  const discussions = [discussion()];
+  const orphan = {parentType:"COMMENT", parentId:99999};
+  const attachments = [attachment(7001), attachment(7002, {parentType:"COMMENT",parentId:9001}), attachment(7003,orphan), attachment(7004,orphan)];
+  let lookups = 0;
+  const source = reader({discussions,attachments:()=>Response.json(page(attachments)),comment:url=>{
+    assert.equal(url.pathname,"/2.0/sheets/"+SHEET_ID+"/comments/99999");
+    lookups++;
+    return Response.json({errorCode:1006,message:"Not Found"},{status:404});
+  }});
+  const first = await source.read();
+  assert.equal(first.attachmentsLoaded,true);
+  assert.equal(first.unavailableCommentAttachmentCount,2);
+  assert.deepEqual(first.rows.map(r=>r.attachments.map(a=>a.id)),[["7001","7002"],[]]);
+  assert.equal(first.rows[0].discussions[0].comments.length,1);
+  await source.read();
+  assert.equal(lookups,2,"one direct check per missing parent per scan");
+  discussions.push(discussion(5002,1001,"ROW",99999));
+  const recovered = await source.read();
+  assert.equal(recovered.unavailableCommentAttachmentCount,0);
+  assert.deepEqual(recovered.rows.map(r=>r.attachments.map(a=>a.id)),[["7001","7002"],["7003","7004"]]);
+  assert.equal(lookups,2);
+});
+
+test("parent lookup failures and unrecognized 404s never turn a failure into a successful snapshot", async () => {
+  const attachments=()=>Response.json(page([attachment(7001,{parentType:"COMMENT",parentId:99999})]));
+  for (const [status,code] of [[401,1002],[403,1004],[404,1007],[500,4000]]) {
+    const source=reader({attachments,wait:async()=>{},comment:()=>Response.json({errorCode:code},{status})});
+    await assert.rejects(source.read(),{code:"http_"+status});
+  }
+  await assert.rejects(reader({attachments,comment:()=>new Response("Proxy Not Found",{status:404})}).read(),{code:"http_404"});
+  await assert.rejects(reader({attachments,comment:()=>{throw new Error("network failure");}}).read(),{code:"connection_failed"});
+});
+
+test("a sheet change during the missing-comment check still discards the entire snapshot", async () => {
+  let version=4;
+  const source=reader({
+    sheet:()=>rawSheet({version}),
+    attachments:()=>Response.json(page([attachment(7001,{parentType:"COMMENT",parentId:99999})])),
+    comment:()=>{version++;return Response.json({errorCode:1006},{status:404});},
+  });
+  await assert.rejects(source.read(),{code:"sheet_changed"});
 });
 
 test("rejects a sheet version change during attachment loading", async () => {

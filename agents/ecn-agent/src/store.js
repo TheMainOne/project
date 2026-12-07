@@ -254,6 +254,13 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
           if (commentsBaseline) addEvent("comments_baseline", "Загружены существующие комментарии ECN: " + sheet.rows.reduce((sum, row) => sum + commentEntries(row).length, 0) + ". Отслеживание новых сообщений включено.");
         }
         if (sheet.attachmentsLoaded === true) {
+          const unavailable = sheet.unavailableCommentAttachmentCount ?? 0;
+          if (unavailable !== (getMeta("unavailableCommentAttachmentCount") ?? 0)) {
+            putMeta("unavailableCommentAttachmentCount", unavailable);
+            addEvent("attachments_availability", unavailable
+              ? "В списке вложений Smartsheet есть файлы с недоступным исходным комментарием (" + unavailable + "). Их привязка будет проверена снова."
+              : "В текущем списке вложений больше нет файлов с недоступным исходным комментарием.");
+          }
           putMeta("attachmentsInitialized", true);
           putMeta("attachmentsSyncAt", now);
           if (attachmentsBaseline) addEvent("attachments_baseline", "Загружены существующие вложения ECN: " + sheet.rows.reduce((sum, row) => sum + (row.attachments || []).length, 0) + ". Отслеживание новых вложений включено.");
@@ -316,6 +323,7 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
           comments: summaries.reduce((sum, row) => sum + row.commentCount, 0),
           unreadComments: summaries.reduce((sum, row) => sum + row.unreadCommentCount, 0),
           attachments: summaries.reduce((sum, row) => sum + row.attachmentCount, 0),
+          unavailableCommentAttachments: getMeta("unavailableCommentAttachmentCount") ?? 0,
         },
         rows: summaries.sort((a, b) => a.rowNumber - b.rowNumber),
         events: db.prepare("SELECT id, at, kind, row_id AS rowId, message FROM events ORDER BY id DESC LIMIT 100").all(),

@@ -229,14 +229,18 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
         continue;
       }
       if (!response.ok) {
-        await response.body?.cancel();
         const messages = {
           401: "Smartsheet отклонил токен. Проверь SMARTSHEET_API_TOKEN в .env.",
           403: "У аккаунта токена нет доступа к ECF, её обсуждениям или вложениям.",
           404: "Smartsheet не нашёл ECF, обсуждение или вложение для этого аккаунта. Возможно, объект удалён.",
           429: "Smartsheet ограничил запросы. Повтор будет на следующем цикле.",
         };
-        throw new SmartsheetError("http_" + response.status, messages[response.status] || "Smartsheet временно недоступен. HTTP " + response.status);
+        const error = new SmartsheetError("http_" + response.status, messages[response.status] || "Smartsheet временно недоступен. HTTP " + response.status);
+        if (response.status === 404) {
+          const detail = await response.json().catch(() => null);
+          error.apiErrorCode = detail?.errorCode;
+        } else await response.body?.cancel();
+        throw error;
       }
       return response.json();
     }
@@ -334,6 +338,17 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
     return attachments.sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  async function confirmMissingComment(commentId, signal) {
+    try {
+      await readJson(new URL(sheetPath + "/comments/" + commentId), signal);
+    } catch (error) {
+      // The sheet-wide attachment index can retain a file whose comment is no longer available.
+      if (error.code === "http_404" && error.apiErrorCode === 1006) return;
+      throw error;
+    }
+    throw new SmartsheetError("attachments_changed", "Комментарий вложения доступен, но отсутствует в прочитанных обсуждениях ECF. Проверка повторится.");
+  }
+
   async function readActionContext(rowId) {
     if (!token) throw new SmartsheetError("missing_token", "Для сверки нужен токен Smartsheet.");
     const id = idString(rowId);
@@ -397,9 +412,8 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
         throw new SmartsheetError("connection_failed", "Не удалось получить ссылку на вложение. Проверь интернет, VPN и доступ к Smartsheet.");
       }
     },
-    async read() {
+    async read(signal = AbortSignal.timeout(90_000)) {
       if (!token) throw new SmartsheetError("missing_token", "Заполни SMARTSHEET_API_TOKEN в .env и перезапусти агента.");
-      const signal = AbortSignal.timeout(90_000);
       try {
         const first = await readPage(1, signal);
         const rows = [...first.rows];
@@ -418,10 +432,6 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
         // Poll comments and attachments even when row timestamps and sheet version did not change.
         const discussions = await readDiscussions(signal);
         const attachments = await readAttachments(signal);
-        const verify = await readPage(1, signal);
-        if (verify.version !== first.version || verify.totalRowCount !== first.totalRowCount) {
-          throw new SmartsheetError("sheet_changed", "ECF изменилась во время чтения строк, комментариев и вложений. Проверка повторится.");
-        }
         const sheet = normalizeSheet({ ...first, rows });
         const rowsById = new Map(sheet.rows.map(row => { row.discussions = []; row.attachments = []; return [row.id, row]; }));
         const commentRows = new Map();
@@ -440,6 +450,8 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
         }
         let sheetAttachmentCount = 0;
         let proofAttachmentCount = 0;
+        const missingComments = new Set();
+        let unavailableCommentAttachmentCount = 0;
         for (const attachment of attachments) {
           // A proof parent is not a row ID; mapping it requires the separate proofs API.
           if (attachment.parentType === "PROOF") { proofAttachmentCount += 1; continue; }
@@ -450,10 +462,23 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
           }
           const row = attachment.parentType === "ROW" ? rowsById.get(attachment.parentId) : commentRows.get(attachment.parentId);
           if (row === null) { sheetAttachmentCount += 1; continue; }
-          if (!row) throw new SmartsheetError("attachments_changed", "Вложения не совпали со строками или комментариями ECF. Сохранён предыдущий снимок; проверка повторится.");
+          if (!row && attachment.parentType === "COMMENT") {
+            if (!missingComments.has(attachment.parentId)) {
+              await confirmMissingComment(attachment.parentId, signal);
+              missingComments.add(attachment.parentId);
+            }
+            unavailableCommentAttachmentCount++;
+            continue;
+          }
+          if (!row) throw new SmartsheetError("attachments_changed", "Строка вложения отсутствует в прочитанной ECF. Сохранён предыдущий снимок.");
           row.attachments.push(attachment);
         }
-        return { ...sheet, commentsLoaded: true, attachmentsLoaded: true, sheetDiscussionCount, sheetAttachmentCount, proofAttachmentCount };
+        // Verify after all lookups, including the direct checks for missing attachment parents.
+        const verify = await readPage(1, signal);
+        if (verify.version !== first.version || verify.totalRowCount !== first.totalRowCount) {
+          throw new SmartsheetError("sheet_changed", "ECF изменилась во время чтения строк, комментариев и вложений. Проверка повторится.");
+        }
+        return { ...sheet, commentsLoaded: true, attachmentsLoaded: true, sheetDiscussionCount, sheetAttachmentCount, proofAttachmentCount, unavailableCommentAttachmentCount };
       } catch (error) {
         if (error instanceof SmartsheetError) throw error;
         throw new SmartsheetError("connection_failed", "Не удалось прочитать ECF, комментарии и вложения. Проверь интернет, VPN и доступ к Smartsheet.");

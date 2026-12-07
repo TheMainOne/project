@@ -41,6 +41,30 @@ function attachmentEvents(store) {
   return store.state().events.filter(event => event.kind.startsWith("attachment_"));
 }
 
+test("a snapshot with unavailable comment files permits numbering and reports availability changes only once", async t => {
+  const fixtureState=fixture(t),sheet=sheetWithAttachments();
+  sheet.unavailableCommentAttachmentCount=2;
+  let numberingCalls=0;
+  const monitor=createMonitor({store:fixtureState.store,reader:{read:async()=>sheet},tokenConfigured:true,pollSeconds:120,
+    numberer:{async run(){numberingCalls++;return {writes:0};},stop(){},status(){return {enabled:true};}}});
+  try {
+    assert.equal((await monitor.sync()).ok,true);
+    assert.equal((await monitor.sync()).ok,true);
+    assert.equal(numberingCalls,2);
+    const state=fixtureState.store.state();
+    assert.equal(state.counts.attachments,1);assert.equal(state.counts.unavailableCommentAttachments,2);
+    assert.equal(state.events.filter(e=>e.kind==="attachments_availability").length,1);
+  } finally {await monitor.stop();}
+  fixtureState.store.close();
+  fixtureState.store=openStore(fixtureState.path,SHEET_ID);
+  assert.equal(fixtureState.store.state().counts.unavailableCommentAttachments,2);
+  sheet.unavailableCommentAttachmentCount=0;
+  fixtureState.store.saveSheet(sheet,fixtureState.store.beginRun());
+  const restored=fixtureState.store.state();
+  assert.equal(restored.counts.unavailableCommentAttachments,0);
+  assert.equal(restored.events.filter(e=>e.kind==="attachments_availability").length,2);
+});
+
 test("attachments establish a quiet baseline, expose summaries and survive restart", t => {
   const fixtureState = fixture(t);
   let { store } = fixtureState;

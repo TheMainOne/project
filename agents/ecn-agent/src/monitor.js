@@ -27,6 +27,17 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
     void sync();
   }
 
+  async function readSnapshot() {
+    const deadline = AbortSignal.timeout(90_000);
+    try {
+      return await reader.read(deadline);
+    } catch (failure) {
+      if (!(failure instanceof SmartsheetError) || failure.code !== "sheet_changed" || deadline.aborted || stopped) throw failure;
+      // Retry the read after a concurrent edit. The numbering operation runs outside this retry.
+      return reader.read(deadline);
+    }
+  }
+
   function runCycle(withNumbering) {
     if (stopped || !tokenConfigured) return Promise.resolve({ ok: false });
     if (withNumbering) {
@@ -38,14 +49,14 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
       let runId = store.beginRun();
       let snapshotSaved = false;
       try {
-        const sheet = await reader.read();
+        const sheet = await readSnapshot();
         let summary = store.saveSheet(sheet, runId);
         snapshotSaved = true;
         const numbering = withNumbering && numberer ? await numberer.run() : null;
         if (withNumbering) lastNumberingError = numbering?.error || null;
         if (numbering?.writes || numbering?.assigned) {
           runId = store.beginRun();
-          summary = store.saveSheet(await reader.read(), runId);
+          summary = store.saveSheet(await readSnapshot(), runId);
         }
         error = lastNumberingError;
         onSnapshotSaved?.();
