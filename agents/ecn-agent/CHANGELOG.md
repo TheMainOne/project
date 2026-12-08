@@ -1,5 +1,19 @@
 # История изменений ECN Agent
 
+## v0.9.2 · Архив ECN
+
+В Command Center появился ручной разбор закрытых ECN по площадке и дате. В карточке показаны результаты согласования, разделы процедур и примеры с другим исходом. Проверенные выводы можно отредактировать, опубликовать группой и отозвать. На странице согласования похожей заявки теперь видны опубликованные прецеденты со ссылками на оригиналы. Новый переключатель — `JARVIS_ARCHIVE_ENABLED`. [Включение и порядок работы](README_RU.md#архив-ecn)
+
+| Часть выпуска | Файлы |
+| --- | --- |
+| Чтение архива, сравнение с процедурой, публикация и история | `src/archive/reader.js`, `src/archive/analysis.js`, `src/archive/service.js` |
+| Ручной запуск, политика и API Command Center | `src/server.js`, `src/config.js`, `src/http.js`, `src/core/dashboard-api.js`, `src/core/orchestrator.js`, `src/core/policy-engine.js` |
+| Поиск прецедентов и работа с процедурами | `src/ai/knowledge.js`, `src/ai/context.js`, `src/approvals.js`, `src/routing/evidence.js`, `src/smartsheet.js`, `src/sap/service.js` |
+| Панель архива и просмотр в согласованиях | `public/archive.html`, `public/archive.js`, `public/archive.css`, `public/jarvis.html`, `public/jarvis.js`, `public/approvals.js` |
+| Проверки | `tests/archive.test.js`, `tests/archive-server.test.js`, `tests/support/archive-fixture.js`, `tests/support/jarvis-sandbox.js`, `tests/support/jarvis-mock-api.js` |
+
+До изменений прошли 399 тестов проекта, после — 406. В Edge на синтетическом архиве проверены выбор площадки, правка, публикация, появление примера на странице согласования и отзыв. Схема чтения сверена с 70 колонками рабочего архива.
+
 ## v0.9.1 · Отправка ECN без обсуждений
 
 Заявку с пустым списком обсуждений или вложений можно отправить на согласование. Агент распознаёт пустую страницу с номером `0`, которую возвращает Smartsheet. Если Smartsheet вернёт неполный список, панель покажет причину остановки до отправки.

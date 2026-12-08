@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AiError, attachmentOption, fileLimits, readSelectedFiles, reviewFileIds, reviewFiles } from "../ai/attachments.js";
 import { snapshot } from "../ai/context.js";
-import { digest, knowledgeVersion, loadKnowledge } from "../ai/knowledge.js";
+import { digest, officialKnowledgeVersion, loadOfficialKnowledge } from "../ai/knowledge.js";
 import { modelIdentity } from "../ai/openai.js";
 import { independentReview } from "../core/independent-review.js";
 import { policyMode } from "../core/policy-engine.js";
@@ -47,7 +47,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     const row=store.row(id);
     if (!row) throw new AiError(404,"Заявка отсутствует в текущем снимке.");
     try {
-      if (!kb || kb.version!==knowledgeVersion(config.knowledgeDirectory)) kb=loadKnowledge(config.knowledgeDirectory);
+      if (!kb || kb.version!==officialKnowledgeVersion(config.knowledgeDirectory)) kb=loadOfficialKnowledge(config.knowledgeDirectory);
     } catch {throw new AiError(503,"Проверь опубликованную базу знаний и повтори подготовку SAP-плана.");}
     return {row,kb,snap:snapshot(row,kb,identity)};
   }

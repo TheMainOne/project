@@ -10,8 +10,9 @@ import { rawSheet } from "../fixtures.js";
 import { digest } from "../../src/ai/knowledge.js";
 import { costException, extension, generalCost, knowledge as sapKnowledge, rawSapSheet } from "./sap-fixture.js";
 import { originalRequest, owner } from "./communication-fixture.js";
+import { syntheticArchive } from "./archive-fixture.js";
 
-export async function createJarvisSandbox({telegram=false,approvalRouting=false,approvalMemory=false,sapPlans=false,sapCase="bom",communication=false}={}) {
+export async function createJarvisSandbox({telegram=false,approvalRouting=false,approvalMemory=false,sapPlans=false,sapCase="bom",communication=false,archive=false}={}) {
   const listener=createServer();
   listener.listen(0,"127.0.0.1");
   await once(listener,"listening");
@@ -29,9 +30,9 @@ export async function createJarvisSandbox({telegram=false,approvalRouting=false,
       cpSync(new URL("../../"+name,import.meta.url),join(directory,name),{recursive:true});
     }
     const raw=sapPlans ? rawSapSheet(sapCase==="exception" ? {description:extension} : sapCase==="missing-plant" ? {site:""} : {}) : rawSheet();
-    if (approvalRouting || sapPlans) {
+    if (approvalRouting || sapPlans || archive) {
       const knowledge=sapPlans ? sapKnowledge(sapCase==="exception" ? [generalCost,costException] : undefined) : {format:1,documents:[],sections:[]};
-      if (approvalRouting) {
+      if (approvalRouting || archive) {
         knowledge.documents.push({id:"sample",kind:"procedure",title:"Synthetic matrix",revision:"X",file:"test.csv"});
         knowledge.sections.push({id:"kb:sample:1",document:"sample",heading:"DWKID-7206 · строка 4 · Test-only alteration",
           text:"Pre-Approval: Engineering\nImplementation Review: Quality\nCompletion Notification: Materials"});
@@ -45,7 +46,8 @@ export async function createJarvisSandbox({telegram=false,approvalRouting=false,
     for (const [,id] of APPROVALS) Object.assign(raw.columns.find(c=>String(c.id)===id), {
       type:"CONTACT_LIST",validation:true,contactOptions:[{name:"Synthetic Reviewer",email:"reviewer@example.test"}],
     });
-    writeFileSync(filename,JSON.stringify({raw,threads:communication ? [originalRequest()] : [],analyses:0,writes:[]}));
+    writeFileSync(filename,JSON.stringify({raw,threads:communication ? [originalRequest()] : [],analyses:0,writes:[],
+      ...(archive ? {archive:syntheticArchive(),archiveCalls:[]} : {})}));
     if(telegram){writeFileSync(inbox,"[]");writeFileSync(sent,"[]");}
   } catch (error) {rmSync(directory,{recursive:true,force:true});throw error;}
   async function stop() {
@@ -68,6 +70,7 @@ export async function createJarvisSandbox({telegram=false,approvalRouting=false,
         JARVIS_ENABLED:"true",JARVIS_AUTO_ANALYZE:"true",JARVIS_ACTIONS_ENABLED:"true",
         ...(approvalRouting ? {JARVIS_APPROVAL_REVIEW_ENABLED:"true"} : {}),
         ...(approvalMemory ? {JARVIS_APPROVAL_MEMORY_ENABLED:"true"} : {}),
+        ...(archive ? {JARVIS_ARCHIVE_ENABLED:"true"} : {}),
         ...(sapPlans ? {JARVIS_SAP_PLAN_ENABLED:"true",JARVIS_SAP_REVIEW_MODEL:"synthetic-verifier"} : {}),
         ...(communication ? {JARVIS_COMMUNICATION_ENABLED:"true",JARVIS_COMMUNICATION_MODEL:"synthetic-communication",ECN_FOLLOWUP_EMAIL:owner} : {}),
         ...(telegram ? {JARVIS_TELEGRAM_ENABLED:"true",JARVIS_TELEGRAM_BOT_TOKEN:"12345:synthetic-test-only-token",

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Архив ECN · Command Center</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css"><link rel="stylesheet" href="/archive.css">
+  <script type="module" src="/archive.js"></script>
+</head>
+<body>
+  <header class="app-header"><strong>JARVIS</strong><nav aria-label="Рабочие разделы">
+    <a href="/jarvis">Command Center</a><a href="/approvals">Согласования</a><a href="/">Лист ECN</a>
+  </nav></header>
+  <main>
+    <div class="page-title"><h1>Архив ECN</h1></div>
+    <form id="scan" class="scan-controls">
+      <label class="field">Площадка<input id="site" placeholder="Все площадки" maxlength="100"></label>
+      <label class="field">Дата завершения с<input id="from" type="date"></label>
+      <label class="field">По<input id="to" type="date"></label>
+      <button class="primary">Проанализировать архив</button>
+    </form>
+    <p id="last" class="muted"></p><p id="feedback" role="status" aria-live="polite"></p>
+    <div class="workspace">
+      <section class="queue" aria-labelledby="proposals">
+        <div class="queue-heading"><h2 id="proposals">Предложения</h2><span id="count"></span></div>
+        <label class="field">Состояние<select id="state">
+          <option value="">Все состояния</option><option value="draft">На проверке</option><option value="published">Опубликованы</option>
+          <option value="rejected">Отклонены</option><option value="revoked">Отозваны</option><option value="stale">Требуют разбора</option>
+        </select></label>
+        <form id="find" class="search"><label class="field">Номер, площадка или описание<input id="query" type="search" maxlength="180"></label><button>Найти</button></form>
+        <button id="all-scopes" type="button" hidden>Показать все периоды и площадки</button>
+        <div class="tasks" id="cases"></div>
+        <div class="paging" id="paging" hidden><button id="prev">Назад</button><span id="page"></span><button id="next">Далее</button></div>
+        <button type="button" class="primary" id="publish" disabled>Опубликовать выбранное</button>
+      </section>
+      <section id="detail" class="task" aria-label="Архивная ECN"><p>Выбери ECN, чтобы сверить решения и источники.</p></section>
+    </div>
+  </main>
+</body>
+</html>

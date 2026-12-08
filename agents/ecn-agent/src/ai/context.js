@@ -58,7 +58,11 @@ export function reviewContext(row, snap, knowledge, selected, includeAttachmentM
   }
   const query = [row.description,row.itemDescription,row.ecnType,row.site,row.itemNumber,...selected.map(s => s.name),
     ...snap.comments.slice(0,4).map(c => c.text.slice(0,700))].filter(Boolean).join(" ");
-  const rules = selectKnowledge(knowledge, query);
+  const archiveDocuments = new Set(knowledge.documents.filter(doc => doc.archive).map(doc => doc.id));
+  const rules = archiveDocuments.size ? [
+    ...selectKnowledge({sections:knowledge.sections.filter(s => !archiveDocuments.has(s.document))},query),
+    ...selectKnowledge({sections:knowledge.sections.filter(s => archiveDocuments.has(s.document))},query,2),
+  ] : selectKnowledge(knowledge, query);
   if (!rules.length) notes.push(knowledge.version ? "По тексту заявки подходящих фрагментов справочника не найдено." : "База знаний ещё не опубликована.");
   for (const section of rules) {
     const doc = knowledge.documents.find(d => d.id === section.document);

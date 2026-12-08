@@ -40,7 +40,7 @@ export function idString(value) {
   return String(value);
 }
 
-function cellText(cell) {
+export function cellText(cell) {
   if (!cell) return "";
   if (cell.displayValue != null) return String(cell.displayValue);
   if (cell.value != null) return String(cell.value);
@@ -215,12 +215,8 @@ function isValidListPage(result, requestedPage) {
   return pageNumber === requestedPage && requestedPage <= totalPages && data.length > 0 && data.length <= totalCount;
 }
 
-export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait = delay }) {
-  sheetId = idString(sheetId);
-  const pageSize = 500;
-  const sheetPath = "https://api.smartsheet.com/2.0/sheets/" + sheetId;
-
-  async function readJson(url, signal) {
+export function createSmartsheetGet({ token, fetchImpl = fetch, wait = delay }) {
+  return async function readJson(url, signal) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const response = await fetchImpl(url, {
         method: "GET",
@@ -256,7 +252,14 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
       }
       return response.json();
     }
-  }
+  };
+}
+
+export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait = delay }) {
+  sheetId = idString(sheetId);
+  const pageSize = 500;
+  const sheetPath = "https://api.smartsheet.com/2.0/sheets/" + sheetId;
+  const readJson = createSmartsheetGet({ token, fetchImpl, wait });
 
   async function readPage(page, signal) {
     const url = new URL(sheetPath);

@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { bom, bomPlan, costException, costPlan, extension, plant, replacement } from "./sap-fixture.js";
 import { openRequests } from "./communication-fixture.js";
+import { archiveResponse } from "./archive-fixture.js";
 
 const filename = process.env.JARVIS_TEST_FIXTURE;
 if (!filename) throw new Error("Missing synthetic sheet fixture");
@@ -79,6 +80,10 @@ globalThis.fetch = async (address,options={}) => {
   }
   assert.equal(url.origin,"https://api.smartsheet.com");
   assert.equal(options.headers.Authorization,"Bearer synthetic-sheet-token");
+  if (state.archive && url.pathname.startsWith("/2.0/sheets/"+state.archive.id)) {
+    state.archiveCalls.push(url.pathname);save();
+    return archiveResponse(state.archive,url,options.method || "GET");
+  }
   const path = url.pathname, row = state.raw.rows[0];
   if (options.method === "POST" && path === sheetPath+"/rows/"+row.id+"/discussions") {
     await waitForTestWrite();

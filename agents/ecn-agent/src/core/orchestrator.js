@@ -119,10 +119,12 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
         running: Boolean(running), paused: Boolean(store.getMeta("paused")), activeTaskId, lastError,
         approvalReviewEnabled:Boolean(config.jarvisApprovalReviewEnabled),
         approvalMemoryEnabled:Boolean(config.jarvisApprovalMemoryEnabled),
+        archiveEnabled:Boolean(config.jarvisArchiveEnabled),
         sapPlanEnabled:Boolean(config.jarvisSapPlanEnabled),
         communicationEnabled:Boolean(config.jarvisCommunicationEnabled),
         agents:[...registry.list(),...(config.jarvisApprovalReviewEnabled ? routingAgents.map(({id,taskType})=>({id,taskType})) : []),
-          ...(config.jarvisSapPlanEnabled ? [sapAgent] : []),...(config.jarvisCommunicationEnabled ? [communicationAgent] : [])],
+          ...(config.jarvisSapPlanEnabled ? [sapAgent] : []),...(config.jarvisCommunicationEnabled ? [communicationAgent] : []),
+          ...(config.jarvisArchiveEnabled ? [{id:"ecn-archive",taskType:"archive.analyze"}] : [])],
         ...limits, usage: tasks.budgetUsage(),
         lastSyncAt: store.getMeta("lastSyncAt"), monitorState: monitor.status().state,
       };

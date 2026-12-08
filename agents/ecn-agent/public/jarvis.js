@@ -79,6 +79,7 @@ function queue() {
   el("tasks").replaceChildren(...(items.length ? items : [node("p", el("filter").value ? "Подходящих задач нет." : "Задач пока нет.")]));
 }
 function showSystem(status) {
+  el("archive-link").hidden=!status.archiveEnabled;
   const monitor = {needs_token:"нужен токен", error:"ошибка", syncing:"синхронизация", paused:"пауза", watching:"наблюдение"};
   const items = [
     "Smartsheet · " + (monitor[status.monitorState] || status.monitorState || "нет данных"),

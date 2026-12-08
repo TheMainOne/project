@@ -6,10 +6,10 @@ import { csdProposal, isSimpleCsd } from "../csd-approvals.js";
 export const stages = ["Pre-Approval", "Implementation Review", "Completion Notification"];
 const clean = value => String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 const titleKey = value => clean(value).replace(/[.!]+$/, "").trim();
-const csdRule = {id:"local:csd", label:"Правило координатора · создание CSD",
+export const csdRule = {id:"local:csd", label:"Правило координатора · создание CSD",
   text:"Создание только клиентского чертежа CSD для существующего изделия требует Pre-Approval в Engineering."};
 
-function matrix(section) {
+export function parseMatrixSection(section) {
   const match = /^DWKID-7206 · строка \d+ · (.+)$/u.exec(section.heading);
   if (!match) return null;
   const lines = section.text.trim().split(/\r?\n/);
@@ -31,20 +31,20 @@ export function routingCatalog(row,kb,files=[]) {
     !/(?:^| › )(?:пример(?:\s|$)|учебный\s)/iu.test(s.heading));
   const query = [row.description,row.itemDescription,row.ecnType,row.site,
     ...facts.filter(s=>s.kind!=="field").map(s=>s.text.slice(0,1000))].join(" ");
-  const prose = sections.filter(s => !matrix(s));
+  const prose = sections.filter(s => !parseMatrixSection(s));
   const relevant = selectKnowledge({sections:prose},query,12);
-  const selected = [...sections.filter(s => matrix(s)),...relevant];
+  const selected = [...sections.filter(s => parseMatrixSection(s)),...relevant];
   const rules = [];
   let remaining = 60000;
   const questions = [];
   for (const s of selected) {
     if (remaining<s.text.length+s.heading.length) {
-      if (matrix(s)) questions.push("Какая строка матрицы действует здесь? Матрица превысила лимит одного разбора.");
+      if (parseMatrixSection(s)) questions.push("Какая строка матрицы действует здесь? Матрица превысила лимит одного разбора.");
       else coverage.push("Раздел не вошёл в лимит одного разбора: "+s.heading);
       continue;
     }
     const doc = docs.get(s.document);
-    rules.push({id:s.id,label:[doc.title,doc.revision,s.heading].join(" · "),text:s.heading+"\n"+s.text,matrix:matrix(s)});
+    rules.push({id:s.id,label:[doc.title,doc.revision,s.heading].join(" · "),text:s.heading+"\n"+s.text,matrix:parseMatrixSection(s)});
     remaining-=s.text.length+s.heading.length;
   }
   if (isSimpleCsd(row)) rules.push(csdRule);

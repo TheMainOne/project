@@ -1,3 +1,5 @@
+import { AiError } from "../ai/attachments.js";
+import { SmartsheetError } from "../smartsheet.js";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBody = 65536;
 const messages = {
@@ -52,10 +54,22 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area === "archive") {
+      if (!archive || command !== undefined || extra.length) fail(404);
+      if (req.method === "GET" && !id) return sendJson(res,200,archive.list(url.searchParams));
+      if (req.method === "GET" && /^[1-9]\d{0,15}$/.test(id)) return sendJson(res,200,archive.detail(id));
+      if (req.method !== "POST" || !["analyze","publish","edit","reject","revoke","restore"].includes(id)) fail(404);
+      const input = await readInput(req,origin);
+      if (id === "analyze") return sendJson(res,200,await archive.scan(input));
+      if (id === "publish" && fields(input,["items"])) return sendJson(res,200,await archive.publish(input));
+      const keys = id === "edit" ? ["id","revision","statement","referenceId"] : ["id","revision"];
+      if (!fields(input,keys)) fail(400);
+      return sendJson(res,200,archive.decide(id,input));
+    }
     if (extra.length || (id !== undefined && !validId(id))) fail(404);
     if (req.method === "GET") {
       if (area === "status" && !id) {
@@ -88,6 +102,8 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     fail(404);
   } catch (error) {
+    if (area === "archive" && (error instanceof AiError || error instanceof SmartsheetError))
+      return sendJson(res,error instanceof AiError ? error.status : 502,{error:error.message});
     const status = Number.isInteger(error?.status) && Object.hasOwn(messages, error.status) ? error.status : 500;
     return sendJson(res, status, { error: messages[status] || "Внутренняя ошибка Command Center." });
   }

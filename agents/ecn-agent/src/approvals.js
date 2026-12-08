@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { APPROVALS, FIELDS, normalizeSheet } from "./smartsheet.js";
 import { AiError } from "./ai/attachments.js";
-import { loadKnowledge, digest } from "./ai/knowledge.js";
+import { loadKnowledge, loadOfficialKnowledge, digest } from "./ai/knowledge.js";
 import { snapshot, reviewContext } from "./ai/context.js";
 import { modelIdentity, requestStructured } from "./ai/openai.js";
 import { commentRevision } from "./comments.js";
@@ -9,6 +9,7 @@ import { isSimpleCsd, csdProposal } from "./csd-approvals.js";
 import { policyMode } from "./core/policy-engine.js";
 import { createRoutingService, routingVersion } from "./routing/service.js";
 import { createApprovalMemory } from "./approval-memory.js";
+import { matchingPrecedents } from "./archive/analysis.js";
 
 export const destination = "Sent for Approvals";
 export const isApprovalEligible = row => Boolean(String(row?.ecnNumber ?? "").trim() && String(row?.status ?? "").trim().toLowerCase() === "initial review");
@@ -128,7 +129,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   let worker;
   function context(id,row=store.row(id),kb,columns) {
     if (!isApprovalEligible(row)) fail(409,"Для согласования нужен ECN с номером и статусом Initial Review.");
-    kb ??= loadKnowledge(config.knowledgeDirectory);
+    kb ??= loadOfficialKnowledge(config.knowledgeDirectory);
     const groups = directory(row,columns || store.getMeta("sheet")?.columns || []);
     const base=basis(row,groups,kb,modelIdentity(config));
     if (routing || memory) row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
@@ -150,9 +151,10 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     return memory ? memory.view(ctx,base,expanded) : base;
   }
   function openDetail(id) {
-    const data=detail(id,context(id),undefined,true);
+    const ctx=context(id), data=detail(id,ctx,undefined,true);
     memory?.seen(data);
-    return data;
+    const precedents=matchingPrecedents(loadKnowledge(config.knowledgeDirectory,ctx.kb),ctx.row);
+    return precedents.length ? {...data,precedents} : data;
   }
   function requireMemory() {
     if (!memory) fail(404,"Память согласований отключена.");
@@ -302,7 +304,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     readyPlans(rows,onUnavailable) {
       const eligible=rows.filter(isApprovalEligible);
       if(!eligible.length)return [];
-      const kb=loadKnowledge(config.knowledgeDirectory), columns=store.getMeta("sheet")?.columns || [];
+      const kb=loadOfficialKnowledge(config.knowledgeDirectory), columns=store.getMeta("sheet")?.columns || [];
       const ready=[];
       for(const row of eligible){
         try {

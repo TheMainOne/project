@@ -83,6 +83,20 @@ function render(data) {
   const id=data.id, ticket=++revision;
   let recipientEdits=false;
   editor.replaceChildren(node("h2","ECN "+data.number),node("p",data.description));
+  if (data.precedents?.length) {
+    const cases=node("details"); cases.className="approval-memory";
+    cases.append(node("summary","Похожие случаи из архива ("+data.precedents.length+")"));
+    for (const item of data.precedents) {
+      const example=node("section");
+      const source=node(item.link ? "a" : "strong","ECN "+item.number);
+      if (item.link) { source.href=item.link; source.target="_blank"; source.rel="noopener noreferrer"; }
+      example.append(source,node("small",[item.site,item.completed].filter(Boolean).join(" · ")),
+        node("p",item.description),node("p",item.statement));
+      if (item.statement!==item.observed) example.append(node("small",item.observed));
+      cases.append(example);
+    }
+    editor.append(cases);
+  }
   const choices=new Map((data.plan?.choices || []).map(choice=>[choice.department,choice]));
   const applied=["case","rule"].includes(data.memory?.status);
   const recommended=applied ? data.memory.record.contacts.filter(c=>c.email).map(c=>c.department) : [...choices.keys()];

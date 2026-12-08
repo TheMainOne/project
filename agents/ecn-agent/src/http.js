@@ -12,7 +12,7 @@ function smartsheetErrorStatus(error) {
   return ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
 }
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive }) {
   const files = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
@@ -37,6 +37,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     files.set("/jarvis", ["jarvis.html", "text/html; charset=utf-8"]);
     files.set("/jarvis.js", ["jarvis.js", "text/javascript; charset=utf-8"]);
     files.set("/jarvis.css", ["jarvis.css", "text/css; charset=utf-8"]);
+    if (archive) {
+      files.set("/jarvis/archive", ["archive.html", "text/html; charset=utf-8"]);
+      files.set("/archive.js", ["archive.js", "text/javascript; charset=utf-8"]);
+      files.set("/archive.css", ["archive.css", "text/css; charset=utf-8"]);
+    }
   }
   const assets = new Map([...files].map(([url, [file, type]]) => [
     url, { type, body: readFileSync(join(config.publicDirectory, file)) },
@@ -73,7 +78,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       const url = new URL(req.url, origin);
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
-        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, actionsEnabled: config.jarvisActionsEnabled });
+        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, archive, actionsEnabled: config.jarvisActionsEnabled });
       }
       if (req.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);

@@ -1,5 +1,7 @@
 import { createFollowups } from "./followups.js";
 import { createApprovals } from "./approvals.js";
+import { createArchiveService } from "./archive/service.js";
+import { policyMode } from "./core/policy-engine.js";
 import { loadConfig } from "./config.js";
 import { openStore } from "./store.js";
 import { createSmartsheetReader } from "./smartsheet.js";
@@ -34,6 +36,7 @@ let followups;
 let approvals;
 let jarvis;
 let telegram;
+let archive;
 try {
   const config = loadConfig();
   store = openStore(config.databasePath, config.sheetId, {
@@ -69,10 +72,11 @@ try {
     onDecision:rowId=>{jarvis?.actions?.refreshFollowups(rowId);telegram?.snapshotSaved?.();} });
   approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite()});
   if (config.jarvisEnabled) {
+    if (policyMode("archive.analyze",config)==="MANUAL") archive=createArchiveService(config);
     const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
     jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
   }
-  server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis,
+  server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, archive,
     telegram:{status:()=>telegram.status()} });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -92,6 +96,7 @@ try {
   console.log("Состояние и журнал: " + config.databasePath);
   if (!config.token) console.log("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.");
 } catch (error) {
+  await archive?.close();
   await telegram?.close();
   await jarvis?.close();
   await approvals?.close();
@@ -116,6 +121,7 @@ if (server?.listening) {
     console.log("Завершаю текущую проверку и закрываю журнал…");
     server.close();
     await telegram.close();
+    await archive?.close();
     await Promise.all([jarvis?.close(), monitor.stop(), reviews.close(),sap?.close()]);
     await Promise.all([followups.close(), approvals.close()]);
     await comments.close();

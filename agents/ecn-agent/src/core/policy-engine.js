@@ -2,6 +2,10 @@
 export function policyMode(type, config) {
   if (!config.jarvisEnabled) return "DISABLED";
   switch (type) {
+    case "archive.analyze":
+      return config.jarvisArchiveEnabled ? "MANUAL" : "DISABLED";
+    case "archive.publish":
+      return config.jarvisArchiveEnabled ? "CONFIRM" : "DISABLED";
     case "smartsheet.read":
       return "AUTO";
     case "ecn.analyze":
