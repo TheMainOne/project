@@ -8,6 +8,7 @@ import { commentRevision } from "./comments.js";
 import { isSimpleCsd, csdProposal } from "./csd-approvals.js";
 import { policyMode } from "./core/policy-engine.js";
 import { createRoutingService, routingVersion } from "./routing/service.js";
+import { createApprovalMemory } from "./approval-memory.js";
 
 export const destination = "Sent for Approvals";
 export const isApprovalEligible = row => Boolean(String(row?.ecnNumber ?? "").trim() && String(row?.status ?? "").trim().toLowerCase() === "initial review");
@@ -117,18 +118,24 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   const jobs = new Map(), stop = new AbortController();
   const routing=config.jarvisApprovalReviewEnabled ? createRoutingService({db,config,reader,fetchImpl,
     request:requestRouting,context,stop:stop.signal}) : null;
+  const memory = config.jarvisApprovalMemoryEnabled ? createApprovalMemory({
+    db,validate:selectedApprovalEmails,getRow:id=>store.row(id),isEligible:isApprovalEligible,
+    activeSource(row,kb) {
+      const ctx=context(row.id,row,kb);
+      return {groups:ctx.groups,filesVersion:routing ? baseDetail(row.id,ctx).routing.filesVersion : undefined};
+    },
+  }) : null;
   let worker;
   function context(id,row=store.row(id),kb,columns) {
     if (!isApprovalEligible(row)) fail(409,"Для согласования нужен ECN с номером и статусом Initial Review.");
     kb ??= loadKnowledge(config.knowledgeDirectory);
     const groups = directory(row,columns || store.getMeta("sheet")?.columns || []);
     const base=basis(row,groups,kb,modelIdentity(config));
-    if (!routing) return {row,kb,groups,version:base};
-    row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
+    if (routing || memory) row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
       attachmentsLoaded:row.attachmentsLoaded ?? store.getMeta("attachmentsInitialized")===true};
-    return {row,kb,groups,version:routingVersion(base,row,config)};
+    return {row,kb,groups,version:routing ? routingVersion(base,row,config) : base};
   }
-  function detail(id,ctx=context(id),history) {
+  function baseDetail(id,ctx,history) {
     if (routing) return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,attempt:attempt(id),
       ...routing.detail({...ctx,history:history || store.readRows()})};
     const saved = read(id);
@@ -137,6 +144,22 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:attempt(id),
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? "Для рекомендаций добавь OPENAI_API_KEY в .env." :
       !ctx.kb.version ? "Опубликуй базу знаний для рекомендаций." : ""};
+  }
+  function detail(id,ctx=context(id),history,expanded=false) {
+    const base=baseDetail(id,ctx,history);
+    return memory ? memory.view(ctx,base,expanded) : base;
+  }
+  function openDetail(id) {
+    const data=detail(id,context(id),undefined,true);
+    memory?.seen(data);
+    return data;
+  }
+  function requireMemory() {
+    if (!memory) fail(404,"Память согласований отключена.");
+    return memory;
+  }
+  function memoryRules() {
+    return {enabled:Boolean(memory),rules:memory ? memory.register(store.readRows().filter(isApprovalEligible)) : []};
   }
   function generate(id,manual,{budgeted = false, afterNumbering=false, history, input} = {}) {
     if (jobs.has(id)) return jobs.get(id);
@@ -149,6 +172,11 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       if (!store.tasks) return afterNumbering && store.reserveNumberedApproval(id,step,limits);
       return store.tasks.currentVersion(id)===version && store.tasks.reserveApproval(id,step,limits);
     } : undefined;
+    if (memory && input?.basis !== undefined) {
+      const base=baseDetail(id,ctx,history);
+      if (input.basis !== memory.view(ctx,base).basis) fail(409,"Маршрут изменился. Открой актуальную версию.");
+      input={...input,basis:base.basis};
+    }
     if (routing) return routing.generate({...ctx,history:history || store.readRows()},manual,{input,beforeRequest});
     const saved = read(id);
     if (isSimpleCsd(ctx.row)) {
@@ -177,14 +205,19 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   async function dispatch(id,input,{operationId,beforeWrite} = {}) {
     if (!config.token || stop.signal.aborted) fail(503,"Отправка сейчас недоступна.");
     const ctx = context(id);
-    const currentBasis=()=>routing ? detail(id).basis : ctx.version;
-    if (typeof input?.basis !== "string" || input.basis !== currentBasis()) fail(409,"Заявка или справочник изменились. Открой актуальный список.");
+    const initial=detail(id,ctx);
+    function assertReady(data) {
+      if (typeof input?.basis !== "string" || input.basis !== data.basis) fail(409,"Заявка или справочник изменились. Открой актуальный список.");
+      if (data.memory?.status==="review") fail(409,"Пересмотри поправку в актуальной заявке перед отправкой.");
+    }
+    assertReady(initial);
     const existing = attempt(id);
     if (existing) fail(409,"Эта отправка уже зарегистрирована. Проверь результат.");
     const emails = selectedApprovalEmails(ctx.groups,input.contacts);
     let live;
-    if (routing) {
-      await routing.verifyFiles(ctx);
+    const checkAttachments=routing || initial.memory?.record;
+    if (checkAttachments) {
+      await routing?.verifyFiles(ctx);
       live=await reader.readActionContext(id);
     } else {
       const discussions=await reader.readRowDiscussions(id);
@@ -193,6 +226,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     }
     const checked=context(id,live.row,undefined,live.columns), groups=checked.groups;
     if (checked.version!==ctx.version) fail(409,"Строка изменилась в Smartsheet. Обнови снимок и проверь список.");
+    if (checkAttachments) assertReady(detail(id,checked));
     const status = live.raw.columns.find(c => String(c.id) === FIELDS.status);
     if (!status?.options?.includes(destination)) fail(409,"В Status отсутствует Sent for Approvals.");
     const cells = [{columnId:Number(FIELDS.status),value:destination,strict:true}];
@@ -204,11 +238,16 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       const old = live.raw.cells.find(x => x.columnId === c.columnId);
       if (!col || col.formula || col.systemColumnType || col.lockedForUser || live.raw.lockedForUser || old?.formula || old?.linkInFromCell) fail(409,"Одно из полей согласования защищено.");
     }
-    if (routing && currentBasis()!==input.basis) fail(409,"Предложение изменилось. Проверь актуальный маршрут.");
-    if (beforeWrite) await beforeWrite(routing ? live.row : undefined);
+    if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
       ...(operationId ? {operationId} : {})};
-    if (!claimAttempt.run(id,JSON.stringify(record)).changes) fail(409,"Отправку уже зарегистрировал другой экземпляр агента.");
+    const claim = () => {
+      const current=detail(id);
+      assertReady(current);
+      if (!claimAttempt.run(id,JSON.stringify(record)).changes) fail(409,"Отправку уже зарегистрировал другой экземпляр агента.");
+    };
+    if (memory) memory.transaction(claim);
+    else claim();
     try { await api.put(id,cells); }
     catch (e) {
       if (e instanceof AiError && e.status === 422) { removeAttempt.run(id,JSON.stringify(record)); throw e; }
@@ -235,7 +274,20 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     return record;
   }
   return {
-    detail, generate, getAttempt:attempt,
+    detail, openDetail, generate, getAttempt:attempt,
+    memoryRules,
+    editMemory:(id,input)=>runExclusive(()=>{
+      requireMemory().transaction(()=>{
+        if (attempt(id)) fail(409,"По этой заявке уже зарегистрирована отправка.");
+        const ctx=context(id);
+        memory.change(ctx,baseDetail(id,ctx),input);
+      });
+      return openDetail(id);
+    }),
+    revokeRule:input=>runExclusive(()=>{
+      requireMemory().transaction(()=>memory.revoke(input));
+      return memoryRules();
+    }),
     verify:(id,operationId) => runExclusive(()=>verify(id,operationId)),
     confirm:(id,input,options) => runExclusive(()=>dispatch(id,input,options)),
     reopen:id => runExclusive(async()=>{
@@ -255,7 +307,8 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       for(const row of eligible){
         try {
           const data=detail(row.id,context(row.id,row,kb,columns),rows);
-          if(data.plan?.choices?.length && !data.attempt)ready.push({rowId:row.id,basis:data.basis});
+          const readyRoute=data.memory?.record ? data.memory.status!=="review" : data.plan?.choices?.length;
+          if(readyRoute && !data.attempt)ready.push({rowId:row.id,basis:data.basis});
         } catch(error){
           if(error.status!==409)onUnavailable();
         }
@@ -264,8 +317,16 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     },
     list() {
       const pending = db.prepare("SELECT row_id FROM approval_dispatch WHERE json_extract(body,'$.state')='unconfirmed'").all().map(r=>r.row_id);
-      const rows = store.readRows().filter(r=>isApprovalEligible(r) || pending.includes(r.id));
-      return rows.filter(r=>attempt(r.id)?.state !== "sent").map(r=>({id:r.id,number:r.ecnNumber,description:r.description,status:r.status,unconfirmed:pending.includes(r.id)}));
+      const history=store.readRows();
+      const rows = history.filter(r=>isApprovalEligible(r) || pending.includes(r.id));
+      return rows.filter(r=>attempt(r.id)?.state !== "sent").map(r=>{
+        const item={id:r.id,number:r.ecnNumber,description:r.description,status:r.status,unconfirmed:pending.includes(r.id)};
+        if (!item.unconfirmed && memory?.hasDecision(r)) {
+          try { item.memoryStatus=detail(r.id,context(r.id,r),history).memory.status; }
+          catch (error) { if (!(error instanceof AiError) || error.status!==409) throw error; item.memoryStatus="review"; }
+        }
+        return item;
+      });
     },
     start() {
       if (worker || stop.signal.aborted) return worker;

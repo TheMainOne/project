@@ -94,6 +94,13 @@ export function createActionExecutor({ config, store, comments, approvals, follo
   }
   function outstanding() {
     refreshFollowups();
+    if (config.jarvisApprovalMemoryEnabled) {
+      transaction(() => {
+        for (const action of db.prepare("SELECT * FROM jarvis_actions WHERE type='approval.dispatch' AND status='WAITING_FOR_USER'").all()) {
+          if (!valid(action)) transition(action.id,"STALE",staleMessage);
+        }
+      });
+    }
     // A verification can be outstanding even after a newer row revision replaces the old task.
     return db.prepare(`SELECT a.taskId,
       MAX(a.status='WAITING_FOR_USER') AS needsConfirmation, MAX(a.status IN ('EXECUTING','VERIFYING')) AS needsVerification
@@ -135,8 +142,16 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     return task;
   }
   function valid(action) {
-    return now() < Date.parse(action.expiresAt) && store.tasks.currentVersion(action.rowId) === action.sourceVersion &&
-      store.tasks.get(action.taskId)?.status === "COMPLETED";
+    if (!(now() < Date.parse(action.expiresAt)) || store.tasks.currentVersion(action.rowId) !== action.sourceVersion ||
+        store.tasks.get(action.taskId)?.status !== "COMPLETED") return false;
+    if (action.type !== "approval.dispatch" || !config.jarvisApprovalMemoryEnabled) return true;
+    try {
+      const current = approvals.detail(action.rowId);
+      return current.memory?.status !== "review" && current.basis === JSON.parse(action.payload).basis;
+    } catch (error) {
+      if (error instanceof AiError && error.status===409) return false;
+      throw error;
+    }
   }
   function normalize(type, payload, task, row, id) {
     if (type === "comment.send") {
@@ -157,6 +172,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     checkKeys(payload, ["basis","contacts"]);
     const details = approvals.detail(task.rowId);
     if (payload.basis !== details.basis || details.attempt) fail(409,"Обнови предложение согласующих.");
+    if (details.memory?.status==="review") fail(409,"Пересмотри поправку в актуальной заявке перед отправкой.");
     if (!Array.isArray(payload.contacts)) fail(400,"Проверь список согласующих.");
     for (const person of payload.contacts) checkKeys(person, ["department","email"]);
     const emails = selectedApprovalEmails(details.groups, payload.contacts);
@@ -271,6 +287,8 @@ export function createActionExecutor({ config, store, comments, approvals, follo
       if (action.type === "approval.dispatch" && error instanceof AiError && error.status === 422 && !approvals.getAttempt(action.rowId)) {
         return settle(action,"FAILED","Smartsheet отклонил запись согласующих.");
       }
+      if (action.type === "approval.dispatch" && error instanceof AiError && error.status === 409 && !approvals.getAttempt(action.rowId))
+        return settle(action,"STALE",error.message);
     }
     return verifyOutcome(action);
   }

@@ -83,6 +83,16 @@ test("polls attachments despite unchanged sheet versions and timestamps", async 
   assert.equal(calls, 2);
 });
 
+test("an empty attachment listing can report page zero and cannot conceal missing or unexpected files", async () => {
+  const empty = {pageNumber:0,totalPages:0,totalCount:0,data:[]};
+  const result = await reader({attachments:() => Response.json(empty)}).read();
+  assert.equal(result.attachmentsLoaded,true);
+  assert.deepEqual(result.rows.map(r => r.attachments),[[],[]]);
+  for (const invalid of [{...empty, totalCount:1}, {...empty, totalPages:1}, {...empty, data:[attachment()]}]) {
+    await assert.rejects(reader({attachments:() => Response.json(invalid)}).read(),{code:"incomplete_attachments"});
+  }
+});
+
 test("reads every attachment page and verifies metadata without treating rotated URLs as changes", async () => {
   const calls = [];
   const result = await reader({ attachments: url => {

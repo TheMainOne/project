@@ -118,6 +118,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
         enabled: true, autoAnalyze: config.jarvisAutoAnalyze, autoApprovals: config.jarvisAutoApprovals, aiConfigured: Boolean(config.openaiKey),
         running: Boolean(running), paused: Boolean(store.getMeta("paused")), activeTaskId, lastError,
         approvalReviewEnabled:Boolean(config.jarvisApprovalReviewEnabled),
+        approvalMemoryEnabled:Boolean(config.jarvisApprovalMemoryEnabled),
         sapPlanEnabled:Boolean(config.jarvisSapPlanEnabled),
         communicationEnabled:Boolean(config.jarvisCommunicationEnabled),
         agents:[...registry.list(),...(config.jarvisApprovalReviewEnabled ? routingAgents.map(({id,taskType})=>({id,taskType})) : []),

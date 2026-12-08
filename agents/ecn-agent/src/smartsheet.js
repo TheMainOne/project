@@ -203,6 +203,18 @@ function attachmentUrl(value, attachmentType) {
   }
 }
 
+function isValidListPage(result, requestedPage) {
+  if (!Array.isArray(result?.data) || !Number.isSafeInteger(result.totalCount) || result.totalCount < 0 ||
+      !Number.isSafeInteger(result.totalPages) || result.totalPages < 0 || result.totalPages > 1000) return false;
+  const { data, pageNumber, totalCount, totalPages } = result;
+  if (totalCount === 0) {
+    // Smartsheet can report page 0 when page 1 was requested for an empty collection.
+    return requestedPage === 1 && data.length === 0 &&
+      ((pageNumber === 0 && totalPages === 0) || (pageNumber === 1 && totalPages <= 1));
+  }
+  return pageNumber === requestedPage && requestedPage <= totalPages && data.length > 0 && data.length <= totalCount;
+}
+
 export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait = delay }) {
   sheetId = idString(sheetId);
   const pageSize = 500;
@@ -263,9 +275,7 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
     url.searchParams.set("pageSize", "100");
     url.searchParams.set("page", String(page));
     const data = await readJson(url, signal);
-    if (!Array.isArray(data.data) || data.pageNumber !== page || !Number.isSafeInteger(data.totalCount) || data.totalCount < 0 ||
-        !Number.isSafeInteger(data.totalPages) || data.totalPages < 0 || data.totalPages > 1000 ||
-        (data.totalCount > 0 && data.totalPages < 1)) {
+    if (!isValidListPage(data, page)) {
       throw new SmartsheetError("incomplete_comments", "Не удалось получить полный список обсуждений ECF.");
     }
     return data;
@@ -305,11 +315,7 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
     url.searchParams.set("pageSize", "100");
     url.searchParams.set("page", String(page));
     const data = await readJson(url, signal);
-    if (!data || !Array.isArray(data.data) || data.pageNumber !== page ||
-        !Number.isSafeInteger(data.totalCount) || data.totalCount < 0 ||
-        !Number.isSafeInteger(data.totalPages) || data.totalPages < 0 || data.totalPages > 1000 ||
-        (data.totalCount > 0 && (data.totalPages < 1 || !data.data.length)) ||
-        (data.totalCount === 0 && data.totalPages > 1)) {
+    if (!isValidListPage(data, page)) {
       throw new SmartsheetError("incomplete_attachments", "Не удалось получить полный список вложений ECF. Сохранён предыдущий снимок.");
     }
     return { ...data, data: data.data.map(normalizeAttachment).sort((a, b) => a.id.localeCompare(b.id)) };

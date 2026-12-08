@@ -43,7 +43,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
     }
     const files=(ctx.row.attachments || []).map(attachmentOption);
     return {plan,basis:digest([ctx.version,ids,state?.hashes || [],plan]),
-      routing:{files,attachmentIds:ids},busy:jobs.has(ctx.row.id),notice:""};
+      routing:{files,attachmentIds:ids,...(ids.length ? {filesVersion:digest([ids,state.hashes || []])} : {})},busy:jobs.has(ctx.row.id),notice:""};
   }
   function detail(ctx) {return view(ctx,read.get(ctx.row.id));}
   function assertCurrent(ctx) {

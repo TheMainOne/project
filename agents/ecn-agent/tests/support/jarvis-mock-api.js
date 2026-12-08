@@ -13,7 +13,7 @@ if(process.env.JARVIS_TEST_CLOCK){
 }
 const state = JSON.parse(readFileSync(filename,"utf8"));
 const save = () => writeFileSync(filename,JSON.stringify(state));
-const page = data => Response.json({pageNumber:1,totalPages:data.length ? 1 : 0,totalCount:data.length,data});
+const page = data => Response.json({pageNumber:data.length ? 1 : 0,totalPages:data.length ? 1 : 0,totalCount:data.length,data});
 const sheetPath = "/2.0/sheets/" + state.raw.id;
 async function waitForTestWrite() {
   const flag=process.env.JARVIS_TEST_WRITE_HOLD;

@@ -1,3 +1,5 @@
+import { memoryEditor } from "./approval-memory.js";
+
 function node(tag, text = "") { const el = document.createElement(tag); el.textContent = text; return el; }
 function departmentEditor(group, choice, onEdit, editedEmail, included) {
   const card=node("div"); card.className="approval-department";
@@ -43,21 +45,27 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
   update();
   return {card,group,field,toggle};
 }
-export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,initialContacts,onlyDepartment }) {
+export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,onMemory,initialContacts,onlyDepartment }) {
   const choices = new Map((data.plan?.choices || []).map(choice => [choice.department, choice]));
   const form=node("form"); form.className="approval-form";
   const entries=[];
+  let memory;
+  const getContacts=()=>entries.map(({group,field,toggle})=>({department:group.department,email:toggle.checked ? field.value.trim() : ""}));
   const send=node("button",submitLabel); send.className="button primary";send.type="submit";
   const hint=node("p"); hint.className="selection-hint"; hint.setAttribute("role","status");
   function updateSelection() {
     const included=entries.filter(e=>e.toggle.checked);
     const missing=included.filter(e=>!e.field.value.trim() || !e.field.validity.valid);
-    send.disabled=!included.length || Boolean(missing.length);
+    const ready=Boolean(included.length) && !missing.length;
+    send.disabled=!ready || data.memory?.status==="review";
+    memory?.update(ready);
     hint.textContent=missing.length ? "Выбери согласующего для "+missing.map(e=>e.group.department).join(", ")+"."
       : !included.length ? "Отметь хотя бы одно подразделение." : "";
     hint.hidden=!hint.textContent;
   }
-  const edited=new Map((initialContacts || []).map(c=>[c.department,c.email]));
+  const remembered=data.memory?.record;
+  const selection=initialContacts || (data.memory?.status!=="review" || remembered?.kind==="case" ? remembered?.contacts : undefined);
+  const edited=new Map((selection || []).map(c=>[c.department,c.email]));
   const initiallyIncluded=group=>onlyDepartment ? group.department===onlyDepartment :
     (edited.has(group.department) ? Boolean(edited.get(group.department)) : Boolean(group.current || choices.has(group.department)));
   const showAll=!data.groups.some(initiallyIncluded);
@@ -70,13 +78,16 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,in
     else extra.append(entry.card);
   }
   if (extra.children.length>1) form.append(extra);
+  if (data.memory) {
+    memory=memoryEditor(data,{getContacts,onEdit,onMemory});
+    form.append(memory.panel);
+  }
   form.append(hint,send); updateSelection();
   form.addEventListener("submit",event=>{
     event.preventDefault();
     updateSelection();
     if (send.disabled) return;
-    const contacts=entries.map(({group,field,toggle})=>({department:group.department,email:toggle.checked ? field.value.trim() : ""}));
-    onSubmit(contacts);
+    onSubmit(getContacts());
   });
   return form;
 }

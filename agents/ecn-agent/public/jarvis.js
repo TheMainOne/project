@@ -273,6 +273,14 @@ function composer(task,existing,prepare,departmentIndex) {
           finally{editor.inert=false;}
         }}));
         editor.append(approvalForm(version,{submitLabel:"Подготовить к подтверждению",initialContacts:existing?.payload.contacts,
+          onMemory:existing ? undefined : async input=>{
+            editor.inert=true;
+            try {
+              const next=await api(path+"/memory",{...input,revision:version.memory.revision});
+              if(ticket===detailTicket && editing){departmentIndex=undefined;show(next);notify("Память согласований обновлена.");}
+            } catch(error){if(ticket===detailTicket)notify(error.message);}
+            finally{editor.inert=false;}
+          },
           onlyDepartment:version.groups[departmentIndex]?.department,onEdit:()=>{changed=true;},
           onSubmit:contacts=>stage("approval.dispatch",{basis:version.basis,contacts})}),cancel);
       }
@@ -338,7 +346,7 @@ function drawTask(task, actions) {
     staged.append(...actions.map(action=>proposal(action,task,()=>{linkedEdit=action.id;drawTask(task,actions);})));content.push(staged);
   }
   const canEdit=task.status==="COMPLETED" && system.actionsEnabled && !system.paused;
-  if (reviewedRouting) {
+  if (reviewedRouting || (system.approvalMemoryEnabled && task.canPrepareApproval)) {
     const link=node("a","Открыть маршрут согласования");
     link.href="/approvals?row="+encodeURIComponent(task.rowId);content.push(link);
   }

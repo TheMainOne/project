@@ -11,7 +11,7 @@ import { digest } from "../../src/ai/knowledge.js";
 import { costException, extension, generalCost, knowledge as sapKnowledge, rawSapSheet } from "./sap-fixture.js";
 import { originalRequest, owner } from "./communication-fixture.js";
 
-export async function createJarvisSandbox({telegram=false,approvalRouting=false,sapPlans=false,sapCase="bom",communication=false}={}) {
+export async function createJarvisSandbox({telegram=false,approvalRouting=false,approvalMemory=false,sapPlans=false,sapCase="bom",communication=false}={}) {
   const listener=createServer();
   listener.listen(0,"127.0.0.1");
   await once(listener,"listening");
@@ -67,6 +67,7 @@ export async function createJarvisSandbox({telegram=false,approvalRouting=false,
         ...(clock ? {JARVIS_TEST_CLOCK:clock} : {}),
         JARVIS_ENABLED:"true",JARVIS_AUTO_ANALYZE:"true",JARVIS_ACTIONS_ENABLED:"true",
         ...(approvalRouting ? {JARVIS_APPROVAL_REVIEW_ENABLED:"true"} : {}),
+        ...(approvalMemory ? {JARVIS_APPROVAL_MEMORY_ENABLED:"true"} : {}),
         ...(sapPlans ? {JARVIS_SAP_PLAN_ENABLED:"true",JARVIS_SAP_REVIEW_MODEL:"synthetic-verifier"} : {}),
         ...(communication ? {JARVIS_COMMUNICATION_ENABLED:"true",JARVIS_COMMUNICATION_MODEL:"synthetic-communication",ECN_FOLLOWUP_EMAIL:owner} : {}),
         ...(telegram ? {JARVIS_TELEGRAM_ENABLED:"true",JARVIS_TELEGRAM_BOT_TOKEN:"12345:synthetic-test-only-token",

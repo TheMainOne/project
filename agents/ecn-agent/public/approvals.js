@@ -1,4 +1,5 @@
 import { approvalForm } from "./approval-form.js";
+import { rulesPanel } from "./approval-memory.js";
 import { routingPanel } from "./approval-routing.js";
 const queue = document.querySelector("#queue");
 const editor = document.querySelector("#editor");
@@ -21,7 +22,8 @@ async function api(path,body) {
 async function list() {
   const rows = await api("");
   queue.replaceChildren(...rows.map(r=>{
-    const el = button(r.number + (r.unconfirmed ? " · Сверить отправку" : ""),()=>open(r)); el.title=r.description; return el;
+    const note=r.unconfirmed ? "Сверить отправку" : r.memoryStatus==="review" ? "Пересмотреть поправку" : "";
+    const el = button([r.number,note].filter(Boolean).join(" · "),()=>open(r)); el.title=r.description; return el;
   }));
   if (!rows.length) queue.append(node("p","Заявок для согласования пока нет."));
   if (linkedRow) {
@@ -29,6 +31,22 @@ async function list() {
     if(target) await open(target);else feedback.textContent="Эта заявка уже вышла из очереди согласования.";
   }
 }
+const ruleRegister=document.getElementById("memory-register"), ruleList=document.getElementById("memory-rules");
+let registerRequest=0;
+async function loadRules() {
+  const request=++registerRequest;
+  const data=await api("/memory");
+  if (request!==registerRequest) return;
+  ruleRegister.hidden=!data.enabled;
+  if (data.enabled) ruleList.replaceChildren(rulesPanel(data.rules,item=>action(async()=>{
+    await api("/memory",{action:"revoke",key:item.key,version:item.version});
+    await loadRules();
+    if (active && !dirty) render(await api("/"+active));
+    await list();
+    feedback.textContent="Правило отозвано.";
+  })));
+}
+ruleRegister.addEventListener("toggle",()=>{if(ruleRegister.open)loadRules().catch(e=>{feedback.textContent=e.message;});});
 async function action(fn) {
   if (busy) return;
   busy=true; editor.inert=true; queue.inert=true;
@@ -62,28 +80,38 @@ async function done() {
 }
 
 function render(data) {
-  const id=data.id, ticket=revision;
+  const id=data.id, ticket=++revision;
   let recipientEdits=false;
   editor.replaceChildren(node("h2","ECN "+data.number),node("p",data.description));
   const choices=new Map((data.plan?.choices || []).map(choice=>[choice.department,choice]));
-  if (choices.size) {
+  const applied=["case","rule"].includes(data.memory?.status);
+  const recommended=applied ? data.memory.record.contacts.filter(c=>c.email).map(c=>c.department) : [...choices.keys()];
+  if (recommended.length) {
     const recommendation=node("div"); recommendation.className="approval-recommendation";
-    recommendation.append(node("small",data.routing ? "Рекомендовано для Pre-Approval" : "Рекомендовано для согласования"),node("strong",[...choices.keys()].join(", ")));
+    const title=applied ? (data.memory.status==="case" ? "Учтена твоя поправка" : "Учтено твоё правило") :
+      data.memory?.record ? "Исходная рекомендация агента" : data.routing ? "Рекомендовано для Pre-Approval" : "Рекомендовано для согласования";
+    recommendation.append(node("small",title),node("strong",recommended.join(", ")));
     editor.append(recommendation);
   }
-  if (data.notice) editor.append(node("p",data.notice));
+  let analysis=editor;
+  if (data.memory?.record) {
+    analysis=node("details");
+    analysis.append(node("summary","Исходная рекомендация и разбор по базе знаний"));
+    editor.append(analysis);
+  }
+  if (data.notice) analysis.append(node("p",data.notice));
   if (data.routing) {
-    editor.append(routingPanel(data,{onEdit:()=>{dirty=true;},onAnalyze:input=>action(async()=>{
+    analysis.append(routingPanel(data,{onEdit:()=>{dirty=true;},onAnalyze:input=>action(async()=>{
       if (recipientEdits && !confirm("Заменить изменённых получателей новым предложением?")) return;
       const next=await api("/"+id+"/analyze",input);dirty=false;render(next);
     })}));
   } else {
-    if (data.plan?.note) editor.append(node("p",data.plan.note));
+    if (data.plan?.note) analysis.append(node("p",data.plan.note));
     const analyze=button(data.busy ? "ИИ готовит предложение…" : "Подобрать по базе знаний",()=>action(async()=>{
       if (dirty && !confirm("Заменить правки результатом анализа?")) return;
       const next=await api("/"+id+"/analyze",{}); dirty=false; render(next);
     }));
-    analyze.disabled=Boolean(data.busy || data.notice); editor.append(analyze);
+    analyze.disabled=Boolean(data.busy || data.notice); analysis.append(analyze);
   }
   if (data.busy) setTimeout(async()=>{
     if (revision!==ticket || busy || dirty) return;
@@ -92,6 +120,13 @@ function render(data) {
   },3000);
   editor.append(approvalForm(data, {
     submitLabel: "Подтвердить и отправить",
+    onMemory: input=>action(async()=>{
+      const next=await api("/"+id+"/memory",{...input,revision:data.memory.revision});
+      dirty=false; render(next);
+      feedback.textContent=({save:"Поправка сохранена.",forget:"Поправка отменена.",publish:"Правило подтверждено."})[input.action];
+      await list();
+      if (ruleRegister.open) await loadRules();
+    }),
     onEdit: () => { dirty = true; recipientEdits=true; },
     onSubmit(contacts) {
       const chosen = contacts.filter(contact => contact.email);
@@ -104,4 +139,5 @@ function render(data) {
   }));
 }
 list().catch(e=>{feedback.textContent=e.message;});
+loadRules().catch(e=>{feedback.textContent=e.message;});
 setInterval(()=>{if (!document.hidden && !busy) list().catch(e=>{feedback.textContent=e.message;});},15000);

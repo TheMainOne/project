@@ -87,6 +87,22 @@ test('a comments endpoint error is safe and never treated as an empty conversati
   await assert.rejects(wrapped(()=>new Response('synthetic-secret',{status:403})).read(),error=>error.code==='http_403'&&!error.message.includes('synthetic-secret'));
 });
 
+test('row discussion preflight accepts Smartsheet page zero only for a genuinely empty first page', async () => {
+  const empty = {pageNumber:0, totalPages:0, totalCount:0, data:[]};
+  const reader = wrapped(url => {
+    assert.ok(url.pathname.endsWith('/rows/1000/discussions'));
+    assert.equal(url.searchParams.get('page'), '1');
+    return Response.json(empty);
+  });
+  assert.deepEqual(await reader.readRowDiscussions('1000'), []);
+  for (const invalid of [{...empty, totalCount:1}, {...empty, totalPages:1}, {...empty, data:[thread()]}, null]) {
+    await assert.rejects(wrapped(() => Response.json(invalid)).readRowDiscussions('1000'), {code:'incomplete_comments'});
+  }
+  const lostPage = wrapped(url => Response.json(url.searchParams.get('page') === '1'
+    ? {pageNumber:1,totalPages:2,totalCount:2,data:[thread()]} : empty));
+  await assert.rejects(lostPage.readRowDiscussions('1000'), {code:'incomplete_comments'});
+});
+
 test('upgrade keeps legacy rows and journal; first comments import is a baseline', t => {
   const path=fixture(t);
   // Create the actual v0.1 table layout, with one stored snapshot and its original digest.

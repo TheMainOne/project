@@ -29,6 +29,7 @@ export function jarvisSettings(env) {
     jarvisAutoAnalyze: flag(env.JARVIS_AUTO_ANALYZE, "JARVIS_AUTO_ANALYZE"),
     jarvisAutoApprovals: flag(env.JARVIS_AUTO_APPROVALS, "JARVIS_AUTO_APPROVALS"),
     jarvisApprovalReviewEnabled: flag(env.JARVIS_APPROVAL_REVIEW_ENABLED, "JARVIS_APPROVAL_REVIEW_ENABLED"),
+    jarvisApprovalMemoryEnabled: flag(env.JARVIS_APPROVAL_MEMORY_ENABLED, "JARVIS_APPROVAL_MEMORY_ENABLED"),
     jarvisApprovalReviewModel: (env.JARVIS_APPROVAL_REVIEW_MODEL || "").trim(),
     jarvisSapPlanEnabled: flag(env.JARVIS_SAP_PLAN_ENABLED,"JARVIS_SAP_PLAN_ENABLED"),
     jarvisAutoSapPlans: flag(env.JARVIS_AUTO_SAP_PLANS,"JARVIS_AUTO_SAP_PLANS"),

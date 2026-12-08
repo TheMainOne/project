@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { createPanelServer } from "../src/http.js";
+import { SmartsheetError } from "../src/smartsheet.js";
 
 test("serves the panel locally, hides secrets and rejects cross-origin control and sheet writes", async () => {
   let controls = 0;
@@ -81,4 +82,19 @@ test("read markers require a local origin and exact snapshot revision", async ()
   } finally {
     server.closeAllConnections(); server.close(); await once(server,"close");
   }
+});
+
+test("approval confirmation reports the Smartsheet preflight error to the local form", async t => {
+  const config = {publicDirectory:fileURLToPath(new URL("../public/",import.meta.url))};
+  const message = "Не удалось получить полный список обсуждений ECF.";
+  const approvals = {confirm:async () => {throw new SmartsheetError("incomplete_comments",message);}};
+  const server = createPanelServer({config,approvals});
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => new Promise(resolve => {server.closeAllConnections();server.close(resolve);}));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const response = await fetch(origin + "/api/approvals/1000/confirm", {method:"POST",
+    headers:{Origin:origin,"Content-Type":"application/json","X-ECN-UI":"1"},body:"{}"});
+  assert.equal(response.status,502);
+  assert.deepEqual(await response.json(),{error:message});
 });

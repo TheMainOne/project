@@ -15,6 +15,16 @@
 .routing-proof { margin: .35rem 0 .65rem; padding-left: .6rem; border-left: 2px solid #a8c3e5; }
 .routing-proof q, .routing-proof small, .approval-routing details > small { display: block; }
 .routing-proof q { white-space: pre-wrap; }
+.approval-memory { margin: .8rem 0; padding: .8rem; background: #f4f7fb; border: 1px solid #cbd8e6; border-radius: 5px; overflow-wrap: anywhere; }
+.approval-memory h3 { margin: 0 0 .65rem; font-size: 1.02rem; }
+.approval-memory p { margin: .45rem 0; white-space: pre-line; }
+.approval-memory label, .approval-memory small { display: block; margin: .35rem 0; }
+.approval-memory textarea { display: block; width: 100%; box-sizing: border-box; margin: .35rem 0; padding: .5rem; resize: vertical; font: inherit; }
+.approval-memory summary, #memory-register > summary { cursor: pointer; }
+.approval-memory details { margin: .65rem 0; }
+.approval-memory button { margin: .35rem .4rem .25rem 0; }
+.memory-problem { padding-left: .65rem; border-left: 3px solid #ac6f15; }
+#memory-register { margin: .55rem 0 .9rem; }
 @media (max-width: 550px) {
   .routing-stages { display: block; }
   .routing-stages dt { border: 0; padding-bottom: 0; }

@@ -8,6 +8,10 @@ import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 import { AiError } from "./ai/reviews.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
 
+function smartsheetErrorStatus(error) {
+  return ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
+}
+
 export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram }) {
   const files = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -20,6 +24,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/approvals", ["approvals.html", "text/html; charset=utf-8"]],
     ["/approvals.js", ["approvals.js", "text/javascript; charset=utf-8"]],
     ["/approval-form.js", ["approval-form.js", "text/javascript; charset=utf-8"]],
+    ["/approval-memory.js", ["approval-memory.js", "text/javascript; charset=utf-8"]],
     ["/approval-routing.js", ["approval-routing.js", "text/javascript; charset=utf-8"]],
     ["/approval-routing.css", ["approval-routing.css", "text/css; charset=utf-8"]],
     ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
@@ -121,11 +126,13 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       const reviewMatch = /^\/api\/rows\/([1-9]\d*)\/(ai-review|sap-plan)$/.exec(url.pathname);
       if (approvals && req.method === "GET" && url.pathname === "/api/approvals") return sendJson(res,200,approvals.list());
-      const approvalMatch = /^\/api\/approvals\/([1-9]\d{0,15})(?:\/(analyze|confirm|verify|reopen))?$/.exec(url.pathname);
-      if (approvals && approvalMatch) {
-        const [,id,action] = approvalMatch;
-        if (!action && req.method === "GET") return sendJson(res,200,approvals.detail(id));
-        if (action && req.method === "POST") {
+      const memoryRegister = url.pathname === "/api/approvals/memory";
+      const approvalMatch = /^\/api\/approvals\/([1-9]\d{0,15})(?:\/(analyze|confirm|verify|reopen|memory))?$/.exec(url.pathname);
+      if (approvals && (approvalMatch || memoryRegister)) {
+        const [,id,action] = approvalMatch || [];
+        if (memoryRegister && req.method === "GET") return sendJson(res,200,approvals.memoryRules());
+        if (!memoryRegister && !action && req.method === "GET") return sendJson(res,200,approvals.openDetail(id));
+        if ((action || memoryRegister) && req.method === "POST") {
           if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res,403,{error:"Используй локальную панель."});
           if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
           const chunks = []; let size = 0;
@@ -136,11 +143,17 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           }
           let input;
           try { input = JSON.parse(Buffer.concat(chunks)); } catch { return sendJson(res,400,{error:"Некорректный JSON."}); }
+          if (memoryRegister) {
+            if (input?.action !== "revoke" || typeof input?.key !== "string" || !/^[0-9a-f]{64}$/.test(input.key) || !Number.isSafeInteger(input.version))
+              return sendJson(res,400,{error:"Проверь версию отзываемого правила."});
+            return sendJson(res,200,await approvals.revokeRule(input));
+          }
+          if (action === "memory") return sendJson(res,200,await approvals.editMemory(id,input));
           if (action === "confirm") return sendJson(res,200,await approvals.confirm(id,input));
           if (action === "verify") return sendJson(res,200,await approvals.verify(id));
           if (action === "reopen") return sendJson(res,200,await approvals.reopen(id));
           await approvals.generate(id,true,{input});
-          return sendJson(res,200,approvals.detail(id));
+          return sendJson(res,200,approvals.openDetail(id));
         }
       }
       const analysisService=reviewMatch?.[2]==="sap-plan" ? sap : reviews;
@@ -229,8 +242,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           res.end();
           return;
         } catch (error) {
-          const status = error instanceof SmartsheetError && ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
-          return attachmentError(res, status, error instanceof SmartsheetError ? error.message : "Не удалось получить ссылку на вложение. Попробуй снова после проверки ECF.");
+          if (error instanceof SmartsheetError) return attachmentError(res, smartsheetErrorStatus(error), error.message);
+          return attachmentError(res, 502, "Не удалось получить ссылку на вложение. Попробуй снова после проверки ECF.");
         }
       }
       if (req.method === "POST" && /^\/api\/rows\/[1-9]\d*\/comments\/seen$/.test(url.pathname)) {
@@ -269,7 +282,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       return sendJson(res, 404, { error: "Маршрут не найден." });
     } catch (error) {
       if (error instanceof CommentRequestError || error instanceof AiError) return sendJson(res, error.status, { error: error.message });
-      return sendJson(res, 500, { error: "Ошибка локальной панели. Проверь доступ к папке data." });
+      if (error instanceof SmartsheetError) return sendJson(res, smartsheetErrorStatus(error), { error: error.message });
+      return sendJson(res, 500, { error: "Не удалось выполнить операцию в локальной панели." });
     }
   });
 }
