@@ -68,14 +68,34 @@ export function telegramSettings(env) {
   return {enabled,token,botId:token.split(":")[0],pairs};
 }
 
-export function loadConfig() {
+export function agentEnvironment() {
   let file = {};
   try {
     file = parseEnv(readFileSync(new URL("../.env", import.meta.url), "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  const env = { ...process.env, ...file };
+  return { ...process.env, ...file };
+}
+
+export function knowledgeSettings(env = agentEnvironment()) {
+  const mode = env.ECN_KNOWLEDGE_STORAGE?.trim().toLowerCase();
+  if (mode === "local") return null;
+  if (mode && mode !== "mongo") throw new Error("ECN_KNOWLEDGE_STORAGE must be mongo or local");
+  let uri = env.ECN_KNOWLEDGE_MONGO_URI?.trim() || env.DATABASE_URL?.trim();
+  if (!uri) {
+    try { uri = parseEnv(readFileSync(new URL("../../../.env",import.meta.url),"utf8")).DATABASE_URL?.trim(); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  if (!uri && !mode) return null;
+  if (!/^mongodb(?:\+srv)?:\/\//.test(uri || "")) throw new Error("Укажи подключение ECN_KNOWLEDGE_MONGO_URI к MongoDB.");
+  const database = env.ECN_KNOWLEDGE_MONGO_DB?.trim() || "jarvis_ecn";
+  if (!/^[a-zA-Z0-9_-]{1,63}$/.test(database) || ["admin","local","config"].includes(database.toLowerCase())) throw new Error("Проверь ECN_KNOWLEDGE_MONGO_DB.");
+  return {uri,database};
+}
+
+export function loadConfig() {
+  const env = agentEnvironment();
   const autoNumberValue = String(env.ECN_AUTO_NUMBER || "false").trim().toLowerCase();
   if (!["true", "false"].includes(autoNumberValue)) throw new Error("ECN_AUTO_NUMBER must be true or false");
   const followupAuto = String(env.ECN_FOLLOWUP_AI_AUTO || "false").trim().toLowerCase();
@@ -94,6 +114,7 @@ export function loadConfig() {
     openaiModel: (env.OPENAI_MODEL || "").trim() || "gpt-5.4-mini",
     reviewDatabasePath: fileURLToPath(new URL("../data/ai-reviews.sqlite", import.meta.url)),
     knowledgeDirectory: fileURLToPath(new URL("../data/knowledge/", import.meta.url)),
+    knowledgeMongo: knowledgeSettings(env),
     token: (env.SMARTSHEET_API_TOKEN || "").trim(),
     port: integerSetting(env.ECN_PORT, 4310, 1024, 65535, "ECN_PORT"),
     pollSeconds: integerSetting(env.ECN_POLL_SECONDS, 120, 30, 3600, "ECN_POLL_SECONDS"),

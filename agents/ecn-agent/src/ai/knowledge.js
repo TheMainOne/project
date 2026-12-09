@@ -7,6 +7,7 @@ export const digest = value => createHash("sha256").update(JSON.stringify(value)
 export const emptyKnowledge = Object.freeze({ version: "", documents: [], sections: [] });
 
 export function officialKnowledgeVersion(directory) {
+  if (directory?.official) return directory.official().version;
   let active;
   try { active = readFileSync(join(directory, "active.json"), "utf8"); }
   catch (error) { if (error.code === "ENOENT") return ""; throw error; }
@@ -15,6 +16,7 @@ export function officialKnowledgeVersion(directory) {
   return version;
 }
 export function loadOfficialKnowledge(directory) {
+  if (directory?.official) return directory.official();
   const version = officialKnowledgeVersion(directory);
   if (!version) return emptyKnowledge;
   const data = JSON.parse(readFileSync(join(directory, "versions", version + ".json"), "utf8"));
@@ -26,6 +28,7 @@ export const archiveLibraryPath = directory => join(directory, "archive.sqlite")
 
 // One SQLite commit publishes both the coordinator's decision and the searchable edition.
 function archiveEdition(directory, base, includeContent) {
+  if (directory?.edition) return directory.edition(base,includeContent);
   const path = archiveLibraryPath(directory);
   if (!base || !existsSync(path)) return;
   const db = new DatabaseSync(path, {readOnly:true});

@@ -1,6 +1,8 @@
 import { createFollowups } from "./followups.js";
 import { createApprovals } from "./approvals.js";
 import { createArchiveService } from "./archive/service.js";
+import { connectKnowledge } from "./knowledge/mongo-store.js";
+import { createKnowledgeRuntime, createSharedArchiveService } from "./knowledge/runtime.js";
 import { policyMode } from "./core/policy-engine.js";
 import { loadConfig } from "./config.js";
 import { openStore } from "./store.js";
@@ -37,8 +39,25 @@ let approvals;
 let jarvis;
 let telegram;
 let archive;
+let knowledgeConnection;
+let knowledge;
+let knowledgeTimer;
+async function closeKnowledge() {
+  clearInterval(knowledgeTimer);
+  await knowledge?.close();
+  await knowledgeConnection?.close();
+}
 try {
   const config = loadConfig();
+  if (config.knowledgeMongo) {
+    knowledgeConnection = await connectKnowledge(config.knowledgeMongo, {lazy:true});
+    knowledge = createKnowledgeRuntime(knowledgeConnection.store);
+    config.knowledgeSource = knowledge;
+    try { await knowledge.refresh(); }
+    catch (error) { console.error(error.status === 503 ? error.message : "Не удалось прочитать базу знаний MongoDB."); }
+    knowledgeTimer = setInterval(() => { void knowledge.refresh().catch(()=>{}); }, 15000);
+    knowledgeTimer.unref();
+  }
   store = openStore(config.databasePath, config.sheetId, {
     jarvisEnabled: config.jarvisEnabled,
     jarvisContextVersion: () => analysisContextVersion(config),
@@ -72,7 +91,8 @@ try {
     onDecision:rowId=>{jarvis?.actions?.refreshFollowups(rowId);telegram?.snapshotSaved?.();} });
   approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite()});
   if (config.jarvisEnabled) {
-    if (policyMode("archive.analyze",config)==="MANUAL") archive=createArchiveService(config);
+    if (policyMode("archive.analyze",config)==="MANUAL")
+      archive=knowledge ? createSharedArchiveService(config,knowledge) : createArchiveService(config);
     const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
     jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
   }
@@ -94,6 +114,7 @@ try {
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
   console.log("ECF " + config.sheetId + " · " + (numberer ? "автонумерация Initial Review по дате создания" : "наблюдение") + " · интервал " + config.pollSeconds + " с");
   console.log("Состояние и журнал: " + config.databasePath);
+  console.log("Хранилище знаний: " + (knowledge ? "MongoDB / " + config.knowledgeMongo.database : "локальное"));
   if (!config.token) console.log("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.");
 } catch (error) {
   await archive?.close();
@@ -106,6 +127,7 @@ try {
   await comments?.close();
   numberingStore?.close();
   store?.close();
+  await closeKnowledge();
   const message = error.code === "EADDRINUSE"
     ? "Порт занят. Проверь, запущен ли уже ECN Agent, или измени ECN_PORT в .env."
     : "Запуск не удался. " + (error.message || "Проверь Node.js, .env и доступ к папке data.");
@@ -128,6 +150,7 @@ if (server?.listening) {
     server.closeAllConnections();
     store.close();
     numberingStore?.close();
+    await closeKnowledge();
   }
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

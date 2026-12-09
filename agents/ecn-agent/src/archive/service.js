@@ -5,6 +5,7 @@ import { archiveLibraryPath, digest, loadOfficialKnowledge, officialKnowledgeVer
 import { archiveDocument, comparison, createArchiveAnalysis, relatedExamples, siteKey } from "./analysis.js";
 import { archiveDay, createArchiveReader } from "./reader.js";
 import { policyMode } from "../core/policy-engine.js";
+import { archiveSchema } from "../knowledge/records.js";
 
 const fail = (status, message) => { throw new AiError(status,message); };
 const conflict = () => fail(409,"Данные изменились. Обнови список и проверь предложение.");
@@ -24,19 +25,12 @@ function inScope(row, filter) {
 const material = row => digest(row);
 const pageSize = 35;
 
-export function createArchiveService(config, reader = createArchiveReader(config)) {
-  const directory = config.knowledgeDirectory;
-  mkdirSync(directory,{recursive:true});
-  const db = new DatabaseSync(archiveLibraryPath(directory));
+export function createArchiveService(config, reader = createArchiveReader(config), view) {
+  const directory = config.knowledgeSource || config.knowledgeDirectory;
+  if (!view) mkdirSync(directory,{recursive:true});
+  const db = view || new DatabaseSync(archiveLibraryPath(directory));
   db.exec("PRAGMA busy_timeout=5000");
-  db.exec(
-    "BEGIN IMMEDIATE;" +
-    "CREATE TABLE IF NOT EXISTS archive_cases(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, base TEXT NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);" +
-    "CREATE INDEX IF NOT EXISTS archive_state ON archive_cases(state,base);" +
-    "CREATE TABLE IF NOT EXISTS archive_history(id TEXT NOT NULL, revision INTEGER NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL, base TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,revision));" +
-    "CREATE TABLE IF NOT EXISTS archive_runs(seq INTEGER PRIMARY KEY, sheet_version INTEGER NOT NULL, base TEXT NOT NULL, filters TEXT NOT NULL, result TEXT NOT NULL);" +
-    "CREATE TABLE IF NOT EXISTS archive_library(base TEXT PRIMARY KEY, version TEXT NOT NULL, content TEXT NOT NULL); COMMIT;"
-  );
+  archiveSchema(db);
   const select = db.prepare("SELECT * FROM archive_cases WHERE id=?");
   const last = db.prepare("SELECT * FROM archive_runs ORDER BY seq DESC LIMIT 1");
   const log = db.prepare("INSERT INTO archive_history VALUES (?,?,?,?,?,?,?)");
@@ -81,7 +75,7 @@ export function createArchiveService(config, reader = createArchiveReader(config
     const filters = scope(input), kb = loadOfficialKnowledge(directory), previous = last.get();
     if (!kb.version) fail(409,"Опубликуй исходные процедуры в базе знаний перед разбором архива.");
     const sheetVersion = await reader.version(signal);
-    if (previous?.sheet_version === sheetVersion && previous.base === kb.version && previous.filters === JSON.stringify(filters)) {
+    if (previous?.sheet_version === sheetVersion && previous.seq > (config.archiveMergedThrough || 0) && previous.base === kb.version && previous.filters === JSON.stringify(filters)) {
       return transaction(() => {
         sameBase(kb.version);
         if (last.get()?.seq !== previous.seq) conflict();
@@ -190,7 +184,8 @@ export function createArchiveService(config, reader = createArchiveReader(config
     });
     const version=await reader.version(signal);
     // All known cases were checked for changes at the last full scan.
-    if (last.get()?.sheet_version!==version) {
+    const scanned=last.get();
+    if (scanned?.sheet_version!==version || scanned.seq <= (config.archiveMergedThrough || 0)) {
       for (const r of records) {
         const row=await reader.row(r.id,signal);
         if (!row.closed || material(row)!==r.fingerprint) fail(409,"Источник изменился в ECN Archive. Повтори разбор перед публикацией.");

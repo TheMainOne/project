@@ -20,8 +20,12 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     const row = store.row(rowId);
     if (!row) throw new AiError(404,"Строка отсутствует в последнем снимке ECF.");
     let kb;
-    try { kb = loadKnowledge(config.knowledgeDirectory); }
-    catch { throw new AiError(503,"Опубликованная база знаний повреждена или недоступна. Проверь data/knowledge и выполни npm run kb:publish."); }
+    try { kb = loadKnowledge(config.knowledgeSource || config.knowledgeDirectory); }
+    catch (error) {
+      if (error instanceof AiError) throw error;
+      throw new AiError(503,config.knowledgeSource ? "Не удалось прочитать опубликованную базу знаний MongoDB." :
+        "Опубликованная база знаний повреждена или недоступна. Проверь data/knowledge и выполни npm run kb:publish.");
+    }
     return { row,kb,snap:snapshot(row,kb,modelIdentity(config)) };
   }
   function summarize(rowId, ctx, result) {
@@ -48,6 +52,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     let stage = "загрузка материалов";
     try {
       const files = await readSelectedFiles(items,{reader,fetchImpl,signal,ensureCurrent});
+      if (config.knowledgeSource) await config.knowledgeSource.refresh();
       ensureCurrent();
       const keyParts = [snap.basis,files.map(f => [f.id,f.hash])];
       if (analystVersion !== undefined) keyParts.push({analystVersion});
@@ -63,6 +68,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
         stage = "обработка ответа OpenAI";
         beforeRequest?.();
         const analysis = await requestReview({ key:config.openaiKey,model:config.openaiModel,endpoint:config.openaiResponsesUrl,files,sources,coverage,fetchImpl,signal });
+        if (config.knowledgeSource) await config.knowledgeSource.refresh();
         ensureCurrent();
         result = { id:key,basis:snap.basis,model:config.openaiModel,knowledgeVersion:kb.version,attachmentIds:ids,
           ...(analystVersion === undefined ? {} : {analystVersion}), createdAt:new Date().toISOString(),sources,coverage,analysis };

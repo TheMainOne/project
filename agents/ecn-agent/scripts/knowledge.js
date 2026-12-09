@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync, statSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { wordBlocks } from "./word-blocks.js";
@@ -15,28 +15,37 @@ function markdownBlocks(text) {
   });
 }
 
-export function publish(directory) {
-  const source = join(directory, "sources");
-  const { documents } = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8").replace(/^\uFEFF/, ""));
+export function sourceDocuments(manifest) {
+  const { documents } = JSON.parse(manifest.toString("utf8").replace(/^\uFEFF/, ""));
   if (!Array.isArray(documents) || !documents.length) throw new Error("В manifest.json нужно указать хотя бы один источник.");
-  const records = [], sections = [], ids = new Set();
-  const originals = join(directory, "originals");
-  mkdirSync(originals, { recursive: true });
+  const ids = new Set();
   for (const doc of documents) {
     const { id, title, revision, kind, file } = doc;
     if (!/^[a-z][a-z0-9-]{0,39}$/.test(id) || ids.has(id) || ![title,revision,file].every(v => typeof v === "string" && v.trim()) ||
         /[/\\:\0]/.test(file) || !/\.(docx|md|csv)$/i.test(file) || !["handbook","procedure","guidance","precedent"].includes(kind)) throw new Error("Проверь источник в manifest.json: " + id);
     ids.add(id);
-    const path = join(source, file);
+  }
+  return documents;
+}
+
+export function readSources(directory) {
+  const source = realpathSync(join(directory, "sources"));
+  function read(file) {
+    const path = join(source,file);
+    if (dirname(realpathSync(path)) !== source) throw new Error("Источник должен находиться в папке sources.");
     if (statSync(path).size > 20_000_000) throw new Error("Исходный файл превышает 20 МБ: " + file);
-    const sourceBytes = readFileSync(path);
+    return readFileSync(path);
+  }
+  const manifest=read("manifest.json"), files=new Map();
+  for (const {file} of sourceDocuments(manifest)) if (!files.has(file)) files.set(file,read(file));
+  return {manifest,files};
+}
+
+export function compileSources({manifest,files}) {
+  const records=[],sections=[];
+  for (const {id,title,revision,kind,file} of sourceDocuments(manifest)) {
+    const sourceBytes=files.get(file);
     const sourceHash = createHash("sha256").update(sourceBytes).digest("hex");
-    const original = join(originals, sourceHash + file.slice(file.lastIndexOf(".")).toLowerCase());
-    const temp = original + "." + randomUUID() + ".tmp";
-    if (!existsSync(original)) {
-      try { writeFileSync(temp, sourceBytes, { flag: "wx" }); renameSync(temp, original); }
-      finally { rmSync(temp, { force: true }); }
-    }
     let blocks;
     if (/\.docx$/i.test(file)) blocks = wordBlocks(sourceBytes);
     else if (/\.csv$/i.test(file)) blocks = matrixBlocks(sourceBytes.toString("utf8"), revision);
@@ -64,7 +73,20 @@ export function publish(directory) {
     if (!counter) throw new Error("В источнике нет текста для публикации: " + file);
     records.push({ id, title, revision, kind, file, sourceHash });
   }
-  const data = { format: 1, documents: records, sections };
+  return { format: 1, documents: records, sections };
+}
+
+export function publish(directory) {
+  const sources=readSources(directory), data=compileSources(sources);
+  const originals=join(directory,"originals");
+  mkdirSync(originals,{recursive:true});
+  for (const {file,sourceHash} of data.documents) {
+    const original=join(originals,sourceHash+file.slice(file.lastIndexOf(".")).toLowerCase());
+    if (existsSync(original)) continue;
+    const temp=original+"."+randomUUID()+".tmp";
+    try { writeFileSync(temp,sources.files.get(file),{flag:"wx"}); renameSync(temp,original); }
+    finally { rmSync(temp,{force:true}); }
+  }
   const version = digest(data);
   const versions = join(directory, "versions");
   mkdirSync(versions, { recursive: true });
@@ -77,12 +99,19 @@ export function publish(directory) {
   }
   if (!existsSync(target) || digest(JSON.parse(readFileSync(target, "utf8"))) !== version) replace(target, data);
   replace(join(directory, "active.json"), { version });
-  return { version, documents: records.length, sections: sections.length };
+  return { version, documents: data.documents.length, sections: data.sections.length };
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+async function publishCommand() {
   try {
     const directory = fileURLToPath(new URL("../data/knowledge/", import.meta.url));
-    const info = publish(directory);
+    const {knowledgeSettings}=await import("../src/config.js");
+    const settings=knowledgeSettings();
+    let info;
+    if (settings) {
+      const {publishShared}=await import("./migrate-knowledge.js");
+      info=await publishShared(settings,directory,process.argv.slice(2));
+    } else info=publish(directory);
     console.log("База опубликована. Источников: %d, фрагментов: %d. Версия %s", info.documents, info.sections, info.version);
-  } catch (error) { console.error("Публикация не выполнена.", error.message); process.exitCode = 1; }
+  } catch (error) { console.error("Публикация не выполнена.",error.name.startsWith("Mongo") ? "Проверь доступ к MongoDB." : error.message); process.exitCode = 1; }
 }
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void publishCommand();

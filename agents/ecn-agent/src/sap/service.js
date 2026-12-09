@@ -29,6 +29,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
       PRIMARY KEY(sheet,row_id,cache_key));
     CREATE INDEX IF NOT EXISTS sap_latest ON sap_plans(sheet,row_id,basis,touched);`);
   const sheet=config.sheetId, stop=new AbortController(),jobs=new Map(),instance=randomUUID();
+  const source=config.knowledgeSource || config.knowledgeDirectory;
   const latest=db.prepare("SELECT * FROM sap_plans WHERE sheet=? AND row_id=? ORDER BY (basis=?) DESC,touched DESC,rowid DESC LIMIT 1");
   const get=db.prepare("SELECT * FROM sap_plans WHERE sheet=? AND row_id=? AND cache_key=?");
   const claim=db.prepare(`INSERT INTO sap_plans VALUES (?,?,?,?,?,?,?,?)
@@ -47,8 +48,11 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     const row=store.row(id);
     if (!row) throw new AiError(404,"Заявка отсутствует в текущем снимке.");
     try {
-      if (!kb || kb.version!==officialKnowledgeVersion(config.knowledgeDirectory)) kb=loadOfficialKnowledge(config.knowledgeDirectory);
-    } catch {throw new AiError(503,"Проверь опубликованную базу знаний и повтори подготовку SAP-плана.");}
+      if (!kb || kb.version!==officialKnowledgeVersion(source)) kb=loadOfficialKnowledge(source);
+    } catch (error) {
+      if (error instanceof AiError) throw error;
+      throw new AiError(503,"Проверь опубликованную базу знаний и повтори подготовку SAP-плана.");
+    }
     return {row,kb,snap:snapshot(row,kb,identity)};
   }
   function status(id,ctx=context(id)) {
@@ -82,6 +86,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     }
     const items=reviewFiles(snap.files,ids,config.token && reader);
     const files=await readSelectedFiles(items,{reader,fetchImpl,signal,ensureCurrent});
+    if (config.knowledgeSource) await config.knowledgeSource.refresh();
     signal.throwIfAborted();ensureCurrent();
     const key=digest([snap.basis,files.map(f=>[f.id,f.hash])]),owner=randomUUID();
     const blank={ids,model,reviewer,status:"PENDING",note:"",work:{},failures:0};
@@ -125,6 +130,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
           !snap.files.length && draft.decision==="steps" && draft.steps.length===1 && draft.steps[0].operation==="check" &&
           !catalog.requiredExceptions.length && !draft.exceptions.length && !draft.problems.length && !draft.questions.length,
         compare:compareSapPlans,sources:planSources,question:"Какое правило и какие действия применимы с учётом расхождений проверки SAP-плана?"});
+      if (config.knowledgeSource) await config.knowledgeSource.refresh();
       state.status=review.status;state.note=review.status==="PENDING" ? pendingReason : "";
       if (review.status!=="PENDING") {
         const {questions,...audit}=review;
@@ -145,6 +151,13 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
   function start() {
     if (worker || stop.signal.aborted || policyMode("sap.plan",config)!=="AUTO" || !store.tasks || !config.openaiKey || store.getMeta("paused")) return worker;
     worker=(async()=>{
+      if (config.knowledgeSource) {
+        try { await config.knowledgeSource.refresh(); }
+        catch (error) {
+          if (!stop.signal.aborted) store.addEvent("sap_plan_error",error instanceof AiError ? error.message : "Не удалось прочитать базу знаний.");
+          return;
+        }
+      }
       for (const row of store.readRows().filter(eligible)) {
         if (stop.signal.aborted || store.getMeta("paused")) break;
         try {

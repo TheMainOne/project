@@ -130,13 +130,17 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res,200,await followups.act(followupRoute[1],input));
       }
       const reviewMatch = /^\/api\/rows\/([1-9]\d*)\/(ai-review|sap-plan)$/.exec(url.pathname);
-      if (approvals && req.method === "GET" && url.pathname === "/api/approvals") return sendJson(res,200,approvals.list());
+      if (approvals && req.method === "GET" && url.pathname === "/api/approvals") {
+        await config.knowledgeSource?.refresh();
+        return sendJson(res,200,approvals.list());
+      }
       const memoryRegister = url.pathname === "/api/approvals/memory";
       const approvalMatch = /^\/api\/approvals\/([1-9]\d{0,15})(?:\/(analyze|confirm|verify|reopen|memory))?$/.exec(url.pathname);
       if (approvals && (approvalMatch || memoryRegister)) {
         const [,id,action] = approvalMatch || [];
+        if (req.method === "GET") await config.knowledgeSource?.refresh();
         if (memoryRegister && req.method === "GET") return sendJson(res,200,approvals.memoryRules());
-        if (!memoryRegister && !action && req.method === "GET") return sendJson(res,200,approvals.openDetail(id));
+        if (!memoryRegister && !action && req.method === "GET") return sendJson(res,200,await approvals.openDetail(id));
         if ((action || memoryRegister) && req.method === "POST") {
           if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res,403,{error:"Используй локальную панель."});
           if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
@@ -157,14 +161,18 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           if (action === "confirm") return sendJson(res,200,await approvals.confirm(id,input));
           if (action === "verify") return sendJson(res,200,await approvals.verify(id));
           if (action === "reopen") return sendJson(res,200,await approvals.reopen(id));
+          await config.knowledgeSource?.refresh();
           await approvals.generate(id,true,{input});
-          return sendJson(res,200,approvals.openDetail(id));
+          return sendJson(res,200,await approvals.openDetail(id));
         }
       }
       const analysisService=reviewMatch?.[2]==="sap-plan" ? sap : reviews;
       if (reviewMatch && analysisService) {
         const rowId = reviewMatch[1];
-        if (req.method === "GET") return sendJson(res, 200, analysisService.status(rowId));
+        if (req.method === "GET") {
+          await config.knowledgeSource?.refresh();
+          return sendJson(res, 200, analysisService.status(rowId));
+        }
         if (req.method === "POST") {
           if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res, 403, { error: "Используй локальную панель." });
           if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res, 415, { error: "Ожидается JSON." });
@@ -178,6 +186,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           let input;
           try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
           catch { return sendJson(res, 400, { error: "Некорректный JSON." }); }
+          await config.knowledgeSource?.refresh();
           return sendJson(res, 200, await analysisService.analyze(rowId, input));
         }
       }

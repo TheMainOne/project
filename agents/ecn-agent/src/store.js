@@ -97,19 +97,24 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
   const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
   let numberingBudget;
   function taskContext(commentsLoaded, attachmentsLoaded) {
-    const context = [jarvisContextVersion(), commentsLoaded === true, attachmentsLoaded === true];
+    // A temporary MongoDB outage is not a publication. Keep the last verified
+    // knowledge version while continuing to observe actual Smartsheet edits.
+    const version = jarvisContextVersion() ?? getMeta("jarvisAppliedContext")?.[0];
+    if (version == null) return null;
+    const context = [version, commentsLoaded === true, attachmentsLoaded === true];
     const epoch = getMeta("jarvisObservationEpoch");
     if (epoch) context.push(epoch);
     return context;
   }
   function saveTaskInputs(rows, context) {
+    if (context === null) return;
     jarvis.recordSnapshot(rows.filter(row => isActiveRow(row) && String(row.ecnNumber || "").trim()), context);
     putMeta("jarvisAppliedContext", context);
   }
   function refreshJarvisSources() {
     if (!jarvis || !getMeta("lastSyncAt")) return false;
     const currentContext = () => taskContext(getMeta("commentsInitialized"), getMeta("attachmentsInitialized"));
-    const isCurrent = context => JSON.stringify(context) === JSON.stringify(getMeta("jarvisAppliedContext"));
+    const isCurrent = context => context === null || JSON.stringify(context) === JSON.stringify(getMeta("jarvisAppliedContext"));
     if (isCurrent(currentContext())) return false;
     return transaction(() => {
       const context = currentContext();

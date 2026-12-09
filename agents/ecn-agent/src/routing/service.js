@@ -75,6 +75,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
       const deadline=AbortSignal.any([stop,AbortSignal.timeout(8*60000)]);
       const ensureCurrent=()=>{deadline.throwIfAborted();assertCurrent(ctx);};
       const files=await readSelectedFiles(items,{reader,fetchImpl,signal:deadline,ensureCurrent});
+      if (config.knowledgeSource) await config.knowledgeSource.refresh();
       ensureCurrent();
       const fingerprint=hashes(files);
       const reusable=sameSelection && JSON.stringify(previous.hashes)===JSON.stringify(fingerprint);
@@ -111,6 +112,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
           if (error.retryable || deadline.aborted) state.retryAfter=Date.now()+15*60000;
         }
       }
+      if (config.knowledgeSource) await config.knowledgeSource.refresh();
       state.plan=plan; save();
     }
   }

@@ -289,6 +289,8 @@ export function createActionExecutor({ config, store, comments, approvals, follo
       }
       if (action.type === "approval.dispatch" && error instanceof AiError && error.status === 409 && !approvals.getAttempt(action.rowId))
         return settle(action,"STALE",error.message);
+      if (action.type === "approval.dispatch" && error instanceof AiError && error.status === 503 && !approvals.getAttempt(action.rowId))
+        return settle(action,"FAILED",error.message);
     }
     return verifyOutcome(action);
   }

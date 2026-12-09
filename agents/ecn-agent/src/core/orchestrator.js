@@ -57,6 +57,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
   }
 
   async function drain() {
+    if (config.knowledgeSource) await config.knowledgeSource.refresh();
     store.refreshJarvisSources();
     tasks.materialize();
     if (store.getMeta("paused")) return;
@@ -79,7 +80,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
     if (stopped) return Promise.resolve();
     if (!running) {
       running = Promise.resolve().then(drain).then(() => { lastError = null; })
-        .catch(() => { lastError = "Очередь недоступна. Проверь локальную базу и свободное место."; })
+        .catch(error => { lastError = error instanceof AiError ? error.message : "Очередь недоступна. Проверь локальную базу и свободное место."; })
         .finally(() => { running = null; activeTaskId = null; });
     }
     return running;

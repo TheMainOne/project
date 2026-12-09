@@ -60,15 +60,15 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
   try {
     if (area === "archive") {
       if (!archive || command !== undefined || extra.length) fail(404);
-      if (req.method === "GET" && !id) return sendJson(res,200,archive.list(url.searchParams));
-      if (req.method === "GET" && /^[1-9]\d{0,15}$/.test(id)) return sendJson(res,200,archive.detail(id));
+      if (req.method === "GET" && !id) return sendJson(res,200,await archive.list(url.searchParams));
+      if (req.method === "GET" && /^[1-9]\d{0,15}$/.test(id)) return sendJson(res,200,await archive.detail(id));
       if (req.method !== "POST" || !["analyze","publish","edit","reject","revoke","restore"].includes(id)) fail(404);
       const input = await readInput(req,origin);
       if (id === "analyze") return sendJson(res,200,await archive.scan(input));
       if (id === "publish" && fields(input,["items"])) return sendJson(res,200,await archive.publish(input));
       const keys = id === "edit" ? ["id","revision","statement","referenceId"] : ["id","revision"];
       if (!fields(input,keys)) fail(400);
-      return sendJson(res,200,archive.decide(id,input));
+      return sendJson(res,200,await archive.decide(id,input));
     }
     if (extra.length || (id !== undefined && !validId(id))) fail(404);
     if (req.method === "GET") {

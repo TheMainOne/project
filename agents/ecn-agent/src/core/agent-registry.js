@@ -5,8 +5,11 @@ const analystVersion = 1;
 
 export function analysisContextVersion(config) {
   let knowledge;
-  try { knowledge = knowledgeVersion(config.knowledgeDirectory); }
-  catch { knowledge = "unavailable"; }
+  try { knowledge = knowledgeVersion(config.knowledgeSource || config.knowledgeDirectory); }
+  catch {
+    if (config.knowledgeSource) return null;
+    knowledge = "unavailable";
+  }
   return digest([analystVersion, REVIEW_VERSION, modelIdentity(config), knowledge]);
 }
 

@@ -117,19 +117,22 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   const claimAttempt = db.prepare("INSERT OR IGNORE INTO approval_dispatch VALUES (?,?)");
   const removeAttempt = db.prepare("DELETE FROM approval_dispatch WHERE row_id=? AND body=?");
   const jobs = new Map(), stop = new AbortController();
+  const shared = config.knowledgeSource;
+  const source = shared || config.knowledgeDirectory;
   const routing=config.jarvisApprovalReviewEnabled ? createRoutingService({db,config,reader,fetchImpl,
     request:requestRouting,context,stop:stop.signal}) : null;
-  const memory = config.jarvisApprovalMemoryEnabled ? createApprovalMemory({
-    db,validate:selectedApprovalEmails,getRow:id=>store.row(id),isEligible:isApprovalEligible,
+  const buildMemory = database => createApprovalMemory({
+    db:database,validate:selectedApprovalEmails,getRow:id=>store.row(id),isEligible:isApprovalEligible,
     activeSource(row,kb) {
       const ctx=context(row.id,row,kb);
       return {groups:ctx.groups,filesVersion:routing ? baseDetail(row.id,ctx).routing.filesVersion : undefined};
     },
-  }) : null;
+  });
+  const memory = config.jarvisApprovalMemoryEnabled ? buildMemory(shared?.memoryDb || db) : null;
   let worker;
   function context(id,row=store.row(id),kb,columns) {
     if (!isApprovalEligible(row)) fail(409,"Для согласования нужен ECN с номером и статусом Initial Review.");
-    kb ??= loadOfficialKnowledge(config.knowledgeDirectory);
+    kb ??= loadOfficialKnowledge(source);
     const groups = directory(row,columns || store.getMeta("sheet")?.columns || []);
     const base=basis(row,groups,kb,modelIdentity(config));
     if (routing || memory) row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
@@ -146,19 +149,29 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? "Для рекомендаций добавь OPENAI_API_KEY в .env." :
       !ctx.kb.version ? "Опубликуй базу знаний для рекомендаций." : ""};
   }
-  function detail(id,ctx=context(id),history,expanded=false) {
+  function detail(id,ctx=context(id),history,expanded=false,decisions=memory) {
     const base=baseDetail(id,ctx,history);
-    return memory ? memory.view(ctx,base,expanded) : base;
+    return decisions ? decisions.view(ctx,base,expanded) : base;
   }
   function openDetail(id) {
-    const ctx=context(id), data=detail(id,ctx,undefined,true);
-    memory?.seen(data);
-    const precedents=matchingPrecedents(loadKnowledge(config.knowledgeDirectory,ctx.kb),ctx.row);
-    return precedents.length ? {...data,precedents} : data;
+    function read(decisions) {
+      const ctx=context(id), data=detail(id,ctx,undefined,true,decisions);
+      const precedents=matchingPrecedents(loadKnowledge(source,ctx.kb),ctx.row);
+      return precedents.length ? {...data,precedents} : data;
+    }
+    const data=read(memory);
+    if (data.memory?.status !== "rule") return data;
+    if (!shared) { memory.seen(data); return data; }
+    return mutateMemory(decisions=>{
+      const latest=read(decisions);
+      decisions.seen(latest);
+      return latest;
+    });
   }
-  function requireMemory() {
+  function mutateMemory(work) {
     if (!memory) fail(404,"Память согласований отключена.");
-    return memory;
+    if (shared) return shared.mutateMemory(database=>work(buildMemory(database)));
+    return memory.transaction(()=>work(memory));
   }
   function memoryRules() {
     return {enabled:Boolean(memory),rules:memory ? memory.register(store.readRows().filter(isApprovalEligible)) : []};
@@ -195,6 +208,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       let result;
       try { result = await analyze({...ctx,config,history:history || store.readRows(),beforeRequest,signal:AbortSignal.any([stop.signal,AbortSignal.timeout(120000)])}); }
       catch (e) { if (stop.signal.aborted) return; result = {error:true,choices:[],note:e instanceof AiError ? e.message : "Разбор не завершён. Повтори анализ."}; }
+      if (shared && !stop.signal.aborted) await shared.refresh();
       if (result && !stop.signal.aborted && (!budgeted || store.tasks.currentVersion(id) === version) && isApprovalEligible(store.row(id)) && context(id).version === ctx.version) {
         savePlan(id,ctx.version,JSON.stringify(result));
       }
@@ -206,6 +220,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   }
   async function dispatch(id,input,{operationId,beforeWrite} = {}) {
     if (!config.token || stop.signal.aborted) fail(503,"Отправка сейчас недоступна.");
+    if (shared) await shared.refresh();
     const ctx = context(id);
     const initial=detail(id,ctx);
     function assertReady(data) {
@@ -241,6 +256,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       if (!col || col.formula || col.systemColumnType || col.lockedForUser || live.raw.lockedForUser || old?.formula || old?.linkInFromCell) fail(409,"Одно из полей согласования защищено.");
     }
     if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
+    if (shared) await shared.refresh();
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
       ...(operationId ? {operationId} : {})};
     const claim = () => {
@@ -248,7 +264,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       assertReady(current);
       if (!claimAttempt.run(id,JSON.stringify(record)).changes) fail(409,"Отправку уже зарегистрировал другой экземпляр агента.");
     };
-    if (memory) memory.transaction(claim);
+    if (memory && !shared) memory.transaction(claim);
     else claim();
     try { await api.put(id,cells); }
     catch (e) {
@@ -278,16 +294,16 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   return {
     detail, openDetail, generate, getAttempt:attempt,
     memoryRules,
-    editMemory:(id,input)=>runExclusive(()=>{
-      requireMemory().transaction(()=>{
+    editMemory:(id,input)=>runExclusive(async ()=>{
+      await mutateMemory(decisions=>{
         if (attempt(id)) fail(409,"По этой заявке уже зарегистрирована отправка.");
         const ctx=context(id);
-        memory.change(ctx,baseDetail(id,ctx),input);
+        decisions.change(ctx,baseDetail(id,ctx),input);
       });
       return openDetail(id);
     }),
-    revokeRule:input=>runExclusive(()=>{
-      requireMemory().transaction(()=>memory.revoke(input));
+    revokeRule:input=>runExclusive(async ()=>{
+      await mutateMemory(decisions=>decisions.revoke(input));
       return memoryRules();
     }),
     verify:(id,operationId) => runExclusive(()=>verify(id,operationId)),
@@ -304,7 +320,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     readyPlans(rows,onUnavailable) {
       const eligible=rows.filter(isApprovalEligible);
       if(!eligible.length)return [];
-      const kb=loadOfficialKnowledge(config.knowledgeDirectory), columns=store.getMeta("sheet")?.columns || [];
+      const kb=loadOfficialKnowledge(source), columns=store.getMeta("sheet")?.columns || [];
       const ready=[];
       for(const row of eligible){
         try {
@@ -336,6 +352,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       if (allEligible ? !store.tasks : !ledger) return;
       if ((allEligible || routing) && store.getMeta("paused")) return;
       worker = (async () => {
+        if (shared) await shared.refresh();
         const history = allEligible ? store.readRows() : undefined;
         const candidates = allEligible ? history.filter(isApprovalEligible).map(row => ({rowId:row.id,number:row.ecnNumber})) :
           ledger.assignments().filter(a => a.state === "assigned");

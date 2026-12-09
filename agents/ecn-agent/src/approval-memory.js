@@ -5,6 +5,7 @@ import { isSimpleCsd } from "./csd-approvals.js";
 import { routingCatalog } from "./routing/evidence.js";
 import { localMatrixPlan } from "./routing/workflow.js";
 import { APPROVALS, FIELDS } from "./smartsheet.js";
+import { memorySchema } from "./knowledge/records.js";
 
 const clean = value => String(value ?? "").normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 const fail = (status, message) => { throw new AiError(status, message); };
@@ -61,13 +62,7 @@ function summary(record) {
 }
 
 export function createApprovalMemory({ db, validate, getRow, isEligible, activeSource }) {
-  db.exec(`CREATE TABLE IF NOT EXISTS approval_memory (
-    kind TEXT NOT NULL, entry_key TEXT NOT NULL, version INTEGER NOT NULL, scope TEXT, body TEXT NOT NULL,
-    PRIMARY KEY(kind,entry_key,version));
-    CREATE INDEX IF NOT EXISTS approval_memory_scope ON approval_memory(kind,scope,entry_key,version);
-    CREATE TABLE IF NOT EXISTS approval_memory_uses (
-      rule_key TEXT NOT NULL, version INTEGER NOT NULL, row_id TEXT NOT NULL, number TEXT NOT NULL, shown_at TEXT NOT NULL,
-      PRIMARY KEY(rule_key,version,row_id,number));`);
+  memorySchema(db);
   const head = db.prepare("SELECT body FROM approval_memory WHERE kind=? AND entry_key=? ORDER BY version DESC LIMIT 1");
   const latest = (kind, key) => key ? JSON.parse(head.get(kind, key)?.body || "null") : null;
   const trail = db.prepare("SELECT body FROM approval_memory WHERE kind=? AND entry_key=? ORDER BY version DESC");
