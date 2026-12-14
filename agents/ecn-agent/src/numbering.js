@@ -1,8 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { SmartsheetError } from "./smartsheet.js";
+import { OperationalError } from "./operations/model.js";
 import { creationDay, formatEcnNumber, isNumberingCandidate, parseEcnNumber } from "./numbering-rules.js";
 
-const messageOf = error => error instanceof SmartsheetError ? error.message : "Ошибка автонумерации. Проверь локальный журнал номеров и доступ к Smartsheet.";
+const messageOf = error => error instanceof SmartsheetError || error instanceof OperationalError ? error.message : "Ошибка автонумерации. Проверь журнал номеров и доступ к Smartsheet.";
 const VERIFY_FIRST = new Set(["attempted", "uncertain", "conflict"]);
 const isOpen = job => job.state === "reserved" || VERIFY_FIRST.has(job.state);
 
@@ -38,7 +39,7 @@ function cycleMessage(result) {
   return message;
 }
 
-export function createNumberer({ api, ledger, addEvent, enabled = false, timeZone = "America/New_York", archiveSheetId, archiveColumnId, maxPerCycle = 5, wait = delay }) {
+export function createNumberer({ api, ledger, addEvent, assertOwner, enabled = false, timeZone = "America/New_York", archiveSheetId, archiveColumnId, maxPerCycle = 5, wait = delay }) {
   let running = null;
   let error = null;
   let lastRun = null;
@@ -197,6 +198,9 @@ export function createNumberer({ api, ledger, addEvent, enabled = false, timeZon
     const rowId = job.rowId;
     const attempt = ledger.markAttempted(rowId);
     if (attempt?.state !== "attempted") fail("Не удалось сохранить попытку присвоения номера. Запись в Smartsheet остановлена.");
+    // markAttempted is fenced inside MongoDB. Recheck after acknowledgement
+    // in case this laptop slept while the response was in flight.
+    if (assertOwner) await assertOwner();
     result.writes += 1;
     try {
       await api.assignNumber(rowId, job.number);

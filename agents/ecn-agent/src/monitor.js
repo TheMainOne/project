@@ -1,6 +1,7 @@
 import { SmartsheetError } from "./smartsheet.js";
+import { OperationalError } from "./operations/model.js";
 
-export function createMonitor({ reader, store, pollSeconds, tokenConfigured, numberer, onSnapshotSaved }) {
+export function createMonitor({ reader, store, pollSeconds, tokenConfigured, numberer, onSnapshotSaved, operations }) {
   let timer = null;
   let running = null;
   let readingOnly = false;
@@ -12,19 +13,19 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
   function schedule() {
     clearTimeout(timer);
     nextCheckAt = null;
-    if (stopped || !tokenConfigured || store.getMeta("paused")) return;
+    if (stopped || !tokenConfigured || (!operations && store.getMeta("paused"))) return;
     nextCheckAt = new Date(Date.now() + pollSeconds * 1000).toISOString();
     timer = setTimeout(poll, pollSeconds * 1000);
   }
 
   function poll() {
     nextCheckAt = null;
-    if (stopped || store.getMeta("paused")) return;
+    if (stopped || (!operations && store.getMeta("paused"))) return;
     if (readingOnly && running) {
       void running.then(poll);
       return;
     }
-    void sync();
+    if (!running) void runCycle(true,true);
   }
 
   async function readSnapshot() {
@@ -38,42 +39,60 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
     }
   }
 
-  function runCycle(withNumbering) {
+  function runCycle(withNumbering,scheduled=false) {
     if (stopped || !tokenConfigured) return Promise.resolve({ ok: false });
     if (withNumbering) {
       clearTimeout(timer);
       nextCheckAt = null;
     }
     readingOnly = !withNumbering;
-    running = (async () => {
+    async function work() {
+      if (stopped) return {ok:false};
+      if (operations) {
+        // A read-only refresh, or a laptop with auto-numbering disabled, must
+        // not postpone the next numbering pass indefinitely.
+        const lastCheck = numberer ? store.lastNumberingCheck() : store.getMeta("lastSyncAt");
+        const elapsed = Date.now() - Date.parse(lastCheck);
+        if (scheduled && (store.getMeta("paused") || (elapsed >= 0 && elapsed < pollSeconds*1000))) {
+          error = null;
+          return {ok:true};
+        }
+        store.recover();
+      }
       let runId = store.beginRun();
       let snapshotSaved = false;
       try {
         const sheet = await readSnapshot();
+        if (operations) await operations.refresh();
         let summary = store.saveSheet(sheet, runId);
         snapshotSaved = true;
-        const numbering = withNumbering && numberer ? await numberer.run() : null;
+        const pauseRequested = scheduled && operations && store.getMeta("paused");
+        const numbering = withNumbering && numberer && !pauseRequested ? await numberer.run() : null;
         if (withNumbering) lastNumberingError = numbering?.error || null;
         if (numbering?.writes || numbering?.assigned) {
           runId = store.beginRun();
-          summary = store.saveSheet(await readSnapshot(), runId);
+          const updated = await readSnapshot();
+          if (operations) await operations.refresh();
+          summary = store.saveSheet(updated, runId);
         }
         error = lastNumberingError;
-        onSnapshotSaved?.();
+        if (operations) operations.detached(() => onSnapshotSaved?.());
+        else onSnapshotSaved?.();
         return { ok: !error, summary, ...(numbering ? { numbering } : {}) };
       } catch (failure) {
-        error = failure instanceof SmartsheetError
-          ? failure.message
-          : "Ошибка локального сохранения. Проверь свободное место и доступ к папке data.";
+        error = failure instanceof SmartsheetError || failure instanceof OperationalError
+          ? failure.message : "Не удалось сохранить результат проверки ECF.";
+        if (operations) await operations.refresh();
         store.failRun(runId, error);
         if (withNumbering && numberer && !snapshotSaved) {
           store.addEvent("numbering_error", "Нумерация не началась. Не удалось получить снимок ECF. " + error);
         }
         return { ok: false, error };
       }
-    })().catch(() => {
-      error = "Не удалось записать журнал. Проверь папку data и перезапусти приложение.";
-      stopped = true;
+    }
+    running = (operations ? operations.withLease("monitor",work,{ok:true,otherMonitor:true}) : work()).catch(failure => {
+      error = failure instanceof OperationalError ? failure.message : "Не удалось записать журнал проверки.";
+      if (!operations) stopped = true;
       return { ok: false, error };
     }).finally(() => {
       running = null;
@@ -90,6 +109,7 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
 
   return {
     start() {
+      if (operations) { void runCycle(true,true); return; }
       store.recover();
       if (!store.getMeta("paused")) void sync();
     },
@@ -98,15 +118,17 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
       // A read already in flight may predate the submitted comment. Schedule a fresh read after it.
       if (running) await running;
       // A new cycle started after the comment can already see it.
-      return running || runCycle(false);
+      if (running) return running;
+      return operations ? operations.detached(() => runCycle(false)) : runCycle(false);
     },
     setPaused(paused) {
       store.setPaused(paused);
       if (paused) {
         clearTimeout(timer);
         nextCheckAt = null;
+        if (operations) schedule();
       } else {
-        poll();
+        void sync();
       }
     },
     status() {

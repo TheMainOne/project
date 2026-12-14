@@ -6,6 +6,7 @@ import { CommentRequestError, OPERATION_ID } from "./comment-service.js";
 import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 
 import { AiError } from "./ai/reviews.js";
+import { OperationalError } from "./operations/model.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
 
 function smartsheetErrorStatus(error) {
@@ -77,6 +78,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res, 403, { error: "Запрос разрешён только из локальной панели." });
       }
       const url = new URL(req.url, origin);
+      if (url.pathname.startsWith("/api/") && config.operations) await config.operations.refresh();
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
         return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, archive, actionsEnabled: config.jarvisActionsEnabled });
       }
@@ -90,6 +92,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         const status = monitor.status();
         return sendJson(res, 200, {
           sheetId: config.sheetId,
+          operationsStorage: config.operations ? "mongo" : "local",
           tokenConfigured: Boolean(config.token),
           pollSeconds: config.pollSeconds,
           mode: status.numbering?.enabled ? "auto_number" : "observe",
@@ -295,7 +298,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       return sendJson(res, 404, { error: "Маршрут не найден." });
     } catch (error) {
-      if (error instanceof CommentRequestError || error instanceof AiError) return sendJson(res, error.status, { error: error.message });
+      if (error instanceof CommentRequestError || error instanceof AiError || error instanceof OperationalError) return sendJson(res, error.status, { error: error.message });
       if (error instanceof SmartsheetError) return sendJson(res, smartsheetErrorStatus(error), { error: error.message });
       return sendJson(res, 500, { error: "Не удалось выполнить операцию в локальной панели." });
     }

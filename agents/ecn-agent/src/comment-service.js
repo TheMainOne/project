@@ -39,8 +39,8 @@ export function validateComment({ operationId, rowId, discussionId = null, text,
   return { operationId: operationId.toLowerCase(), rowId, discussionId, text: text.trim(), file };
 }
 
-export function createCommentService({ filename, sheetId, store, writer, refresh, runExclusive = createWriteQueue() }) {
-  const db = new DatabaseSync(filename);
+export function createCommentService({ filename, operations, sheetId, store, writer, refresh, runExclusive = createWriteQueue() }) {
+  const db = operations?.database("main") ?? new DatabaseSync(filename);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL; CREATE TABLE IF NOT EXISTS comment_operations (" +
     "sheet_id TEXT NOT NULL, id TEXT NOT NULL, row_id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(sheet_id,id));");
   db.exec("CREATE INDEX IF NOT EXISTS comment_followups_by_row ON comment_operations(sheet_id,row_id) WHERE json_type(result,'$.followup')='object'");
@@ -122,6 +122,7 @@ export function createCommentService({ filename, sheetId, store, writer, refresh
           error: error.code === "write_uncertain" ? error.message : "Не удалось сверить обсуждение с этой строкой ECF. Проверь его в Smartsheet." };
       }
       // A second process may have confirmed or checkpointed the operation during the GET.
+      if (operations) await operations.refresh();
       const updated = db.prepare("UPDATE comment_operations SET result = ? WHERE sheet_id = ? AND id = ? AND result = ?")
         .run(JSON.stringify(next), sheetId, operation.id, record.result);
       if (!updated.changes) return get(rowId, operation.id);
@@ -181,10 +182,12 @@ export function createCommentService({ filename, sheetId, store, writer, refresh
             pending.followup.startedAt = Date.now();
             save(pending);
           } : beforeReply;
-          const result = await writer.postComment(input, receipt => {
+          const result = await writer.postComment(input, async receipt => {
             Object.assign(pending, receiptIds(receipt));
+            if (operations) await operations.refresh();
             save(pending);
           }, beforePost);
+          if (operations) await operations.refresh();
           if (automatic) {
             Object.assign(pending,receiptIds(result));
             save(pending);
@@ -197,6 +200,7 @@ export function createCommentService({ filename, sheetId, store, writer, refresh
           } else operation = save({ ...pending, ...result, status: "sent" });
         } catch (error) {
           const known = error instanceof SmartsheetError || error instanceof CommentRequestError;
+          if (operations) await operations.refresh();
           operation = save({ ...pending, ...receiptIds(error.receipt), status: known && error.code !== "write_uncertain" ? "rejected" : "uncertain",
             error: known ? error.message : "Не удалось подтвердить отправку. Проверь обсуждение в Smartsheet перед повторной отправкой." });
         }

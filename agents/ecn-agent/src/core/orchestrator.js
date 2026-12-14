@@ -73,14 +73,15 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
       if (!task) break;
       activeTaskId = task.id;
       const outcome = await execute(task);
+      if (config.operations) await config.operations.refresh();
       tasks.finish(task.id, task.claimToken, outcome);
     }
   }
   function wake() {
     if (stopped) return Promise.resolve();
     if (!running) {
-      running = Promise.resolve().then(drain).then(() => { lastError = null; })
-        .catch(error => { lastError = error instanceof AiError ? error.message : "Очередь недоступна. Проверь локальную базу и свободное место."; })
+      running = Promise.resolve().then(() => config.operations ? config.operations.withLease("analysis",drain) : drain()).then(() => { lastError = null; })
+        .catch(error => { lastError = error instanceof AiError || error.name==="OperationalError" ? error.message : "Очередь задач недоступна."; })
         .finally(() => { running = null; activeTaskId = null; });
     }
     return running;

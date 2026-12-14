@@ -11,6 +11,9 @@
     "kb:verify": "node --use-system-ca scripts/migrate-knowledge.js --verify",
     "kb:checkout": "node --use-system-ca scripts/migrate-knowledge.js --checkout",
     "kb:activate": "node --use-system-ca scripts/migrate-knowledge.js --activate",
+    "ops:migrate": "node --use-system-ca scripts/operations.js --migrate",
+    "ops:verify": "node --use-system-ca scripts/operations.js --verify",
+    "ops:preview": "node --use-system-ca scripts/operations.js --dry-run",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {"mongodb": "^6.20.0"}

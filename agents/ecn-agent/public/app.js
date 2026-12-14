@@ -827,10 +827,10 @@ async function update() {
     if (selectedId && (previousSync !== current.lastSyncAt || previousAttachmentsSync !== current.attachmentsSyncAt || !selectedRow)) await refreshDetail();
     else if (selectedRow && selectedTab === "ai") void reviewPanel.refresh();
     else if (selectedRow && selectedTab === "sap") void sapReviewPanel.refresh();
-  } catch {
-    report("Нет связи с локальным агентом. Проверь окно терминала и запусти npm start.");
+  } catch (error) {
+    report(error.status ? error.message : "Нет связи с локальным агентом. Проверь окно терминала и запусти npm start.");
     $("connection").dataset.state = "error";
-    $("connection").lastElementChild.textContent = "Агент недоступен";
+    $("connection").lastElementChild.textContent = error.status ? "Ошибка обновления" : "Агент недоступен";
     $("sync").disabled = true; $("pause").disabled = true;
   } finally { loading = false; }
 }

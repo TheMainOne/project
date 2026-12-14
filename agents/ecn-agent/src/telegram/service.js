@@ -11,7 +11,7 @@ const backoff=n=>Math.min(300000,1000*2**Math.min(n,9));
 export function createTelegramService({config,store,jarvis,approvals,followups,fetchImpl,now=Date.now}) {
   const settings=config.telegram;
   if(!settings?.enabled)return {status:()=>({enabled:false,error:settings?.error || null}),start(){},async close(){}};
-  const ledger=openTelegramLedger(config.databasePath,settings,now);
+  const ledger=openTelegramLedger(config.databasePath,settings,now,config.operations);
   const feed=createNotificationFeed({jarvis,store,approvals,followups,config});
   const chat=telegramConversation({jarvis,feed,ledger,config,now});
   const api=telegramApi(settings.token,fetchImpl);
@@ -31,10 +31,12 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
     activeFacts=new Set(facts.map(f=>f.key));
   }
   async function poll() {
+    await config.operations?.refresh();
     if(!ledger.pollLease())return 1500;
     try {
       const updates=await api.updates(ledger.offset(),signal);
       if(signal.aborted)return 0;
+      if(config.operations)await config.operations.refresh();
       const acks=ledger.ingest(updates,u=>decodeUpdate(u,settings));
       await Promise.allSettled(acks.map(id=>api.answer(id,signal)));
       failures=0;pollError=null;lastPollAt=new Date(now()).toISOString();
@@ -42,7 +44,7 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
     } catch(error) {
       if(signal.aborted)return 0;
       pollError=error instanceof TelegramError ? error.message : "Не удалось сохранить обновления Telegram.";
-      if(error.status===409)pollError="Telegram сообщает о другом получателе обновлений. Проверь отдельного бота и webhook.";
+      if(error instanceof TelegramError && error.status===409)pollError="Telegram сообщает о другом получателе обновлений. Проверь отдельного бота и webhook.";
       return Math.max(error.retryAfter || 0,backoff(++failures));
     }
   }
@@ -100,10 +102,13 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
         if(row)await deliver(row);
       }
       workerError=null;
-    } catch {workerError="Не удалось обработать локальную очередь Telegram.";}
+    } catch {workerError="Не удалось обработать очередь Telegram.";}
   }
   function pollOnce(){return pollJob ||= poll().finally(()=>{pollJob=null;});}
-  function runOnce(){return workJob ||= work().finally(()=>{workJob=null;});}
+  function runOnce(){
+    return workJob ||= (config.operations ? config.operations.withLease("telegram",work) : work())
+      .catch(()=>{workerError="Не удалось прочитать очередь Telegram.";}).finally(()=>{workJob=null;});
+  }
   async function polling(){
     while(!signal.aborted){
       let ms;

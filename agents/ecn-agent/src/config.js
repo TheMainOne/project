@@ -96,6 +96,10 @@ export function knowledgeSettings(env = agentEnvironment()) {
 
 export function loadConfig() {
   const env = agentEnvironment();
+  const knowledgeMongo = knowledgeSettings(env);
+  const operationsMode = (env.ECN_OPERATIONS_STORAGE || (knowledgeMongo ? "mongo" : "local")).trim().toLowerCase();
+  if (!["mongo","local"].includes(operationsMode)) throw new Error("ECN_OPERATIONS_STORAGE must be mongo or local");
+  if (operationsMode === "mongo" && !knowledgeMongo) throw new Error("Для общего рабочего хранилища настрой подключение базы знаний MongoDB.");
   const autoNumberValue = String(env.ECN_AUTO_NUMBER || "false").trim().toLowerCase();
   if (!["true", "false"].includes(autoNumberValue)) throw new Error("ECN_AUTO_NUMBER must be true or false");
   const followupAuto = String(env.ECN_FOLLOWUP_AI_AUTO || "false").trim().toLowerCase();
@@ -114,7 +118,8 @@ export function loadConfig() {
     openaiModel: (env.OPENAI_MODEL || "").trim() || "gpt-5.4-mini",
     reviewDatabasePath: fileURLToPath(new URL("../data/ai-reviews.sqlite", import.meta.url)),
     knowledgeDirectory: fileURLToPath(new URL("../data/knowledge/", import.meta.url)),
-    knowledgeMongo: knowledgeSettings(env),
+    knowledgeMongo,
+    operationsMongo: operationsMode === "mongo" ? knowledgeMongo : null,
     token: (env.SMARTSHEET_API_TOKEN || "").trim(),
     port: integerSetting(env.ECN_PORT, 4310, 1024, 65535, "ECN_PORT"),
     pollSeconds: integerSetting(env.ECN_POLL_SECONDS, 120, 30, 3600, "ECN_POLL_SECONDS"),

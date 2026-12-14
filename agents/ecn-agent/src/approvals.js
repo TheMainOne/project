@@ -110,7 +110,7 @@ export function approvalApi(config, fetchImpl = fetch) {
 }
 
 export function createApprovals({config,store,reader,ledger,runExclusive,refresh,api=approvalApi(config),analyze=recommend,fetchImpl=fetch,requestRouting}) {
-  const db = new DatabaseSync(config.databasePath);
+  const db = config.operations?.database("main") ?? new DatabaseSync(config.databasePath);
   db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS approval_plans (row_id TEXT PRIMARY KEY, basis TEXT NOT NULL, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS approval_dispatch(row_id TEXT PRIMARY KEY, body TEXT NOT NULL)");
   const read = id => db.prepare("SELECT basis,body FROM approval_plans WHERE row_id=?").get(id);
   const attempt = id => JSON.parse(db.prepare("SELECT body FROM approval_dispatch WHERE row_id=?").get(id)?.body || "null");
@@ -257,6 +257,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     }
     if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
     if (shared) await shared.refresh();
+    if (config.operations) await config.operations.refresh();
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
       ...(operationId ? {operationId} : {})};
     const claim = () => {
@@ -279,6 +280,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (operationId && record.operationId !== operationId) fail(409,"Запись об отправке принадлежит другому подтверждению.");
     if (record.state === "sent") return record;
     const live = await api.read(id);
+    if (config.operations) await config.operations.refresh();
     if (live.row.ecnNumber !== record.number || live.row.status !== destination || !directory(live.row,live.columns).every((g,i) => g.current === record.emails[i]))
       fail(409,"Результат не подтверждён. Проверь контакты и статус в Smartsheet. Повторной отправки не было.");
     const original = JSON.stringify(record);

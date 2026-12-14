@@ -20,12 +20,12 @@ function checkedRowId(value) {
 
 const assignmentColumns = "row_id AS rowId, day, sequence, number, state, error, attempted_at AS attemptedAt, updated_at AS updatedAt";
 
-export function openNumberingStore(filename, { acquireLock = true } = {}) {
-  mkdirSync(dirname(filename), { recursive: true });
+export function openNumberingStore(filename, { acquireLock = true, operations } = {}) {
+  if (!operations) mkdirSync(dirname(filename), { recursive: true });
   let lock;
   let db;
   try {
-    if (acquireLock) {
+    if (acquireLock && !operations) {
       lock = new DatabaseSync(filename + ".lock.sqlite");
       try {
         // Keep the process lock separate from the short transactions in the ledger.
@@ -38,7 +38,7 @@ export function openNumberingStore(filename, { acquireLock = true } = {}) {
         throw error;
       }
     }
-    db = new DatabaseSync(filename);
+    db = operations?.database("numbering") ?? new DatabaseSync(filename);
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;");
     db.exec(
       "CREATE TABLE IF NOT EXISTS numbering_counters (day TEXT PRIMARY KEY, last_sequence INTEGER NOT NULL CHECK(last_sequence >= 0));" +
@@ -73,6 +73,7 @@ export function openNumberingStore(filename, { acquireLock = true } = {}) {
     rowId = checkedRowId(rowId);
     return transaction(() => {
       const current = assignment(rowId);
+      if (operations && state === "attempted" && current?.state !== "reserved") return null;
       if (!current || (state === "attempted" && current.state !== "reserved") ||
           (state === "reserved" && current.state !== "attempted")) return current;
       const now = new Date().toISOString();

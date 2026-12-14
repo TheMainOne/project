@@ -18,9 +18,9 @@ async function insertImmutable(collection, docs) {
     await collection.bulkWrite(batch,{ordered:true});
   }
 }
-export function mongoKnowledgeStore(db) {
-  const assets=db.collection("kb_assets"), chunks=db.collection("kb_chunks"), records=db.collection("kb_records");
-  const versions=db.collection("kb_versions"), heads=db.collection("kb_state");
+export function mongoKnowledgeStore(db,prefix="kb_") {
+  const assets=db.collection(prefix+"assets"), chunks=db.collection(prefix+"chunks"), records=db.collection(prefix+"records");
+  const versions=db.collection(prefix+"versions"), heads=db.collection(prefix+"state");
 
   async function bytes(id) {
     if (!validHash(id)) throw invalid();

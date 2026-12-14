@@ -20,7 +20,7 @@ function checkKeys(value, allowed) {
 }
 
 export function createActionExecutor({ config, store, comments, approvals, followups, reader, now = Date.now }) {
-  const db = new DatabaseSync(config.databasePath);
+  const db = config.operations?.database("main") ?? new DatabaseSync(config.databasePath);
   db.exec(`
     PRAGMA busy_timeout=5000;
     PRAGMA synchronous=FULL;
@@ -38,7 +38,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     CREATE TABLE IF NOT EXISTS jarvis_proposal_requests (requestKey TEXT PRIMARY KEY, actionId TEXT NOT NULL);
   `);
   const record = db.prepare("SELECT * FROM jarvis_actions WHERE id=?");
-  const history = db.prepare("SELECT at,status,message FROM jarvis_action_history WHERE actionId=? ORDER BY seq");
+  const history = db.prepare("SELECT at,status,message FROM jarvis_action_history WHERE actionId=? ORDER BY at,seq");
   const active = new Map();
   let stopping = false;
   const timestamp = () => new Date(now()).toISOString();

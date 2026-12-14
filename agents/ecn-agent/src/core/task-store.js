@@ -80,7 +80,7 @@ export function createTaskStore(db, transaction, now = Date.now) {
     if (!task) return null;
     return { ...task, result: JSON.parse(fullResult.get(id).result ?? "null"),
       dependencies: dependencies.all(id).map(d => d.prerequisite),
-      history: db.prepare("SELECT at,status,reason FROM jarvis_history WHERE task_id=? ORDER BY id").all(id) };
+      history: db.prepare("SELECT at,status,reason FROM jarvis_history WHERE task_id=? ORDER BY at,id").all(id) };
   }
 
   const update = db.prepare(`UPDATE jarvis_tasks SET status=?, reason=?, due_at=?, failures=?,

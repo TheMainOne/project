@@ -36,9 +36,9 @@ function attachmentFingerprints(row) {
   return new Map((row.attachments || []).map(attachment => [attachment.id, JSON.stringify(attachment)]));
 }
 
-export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisContextVersion = () => "", jarvisNow = Date.now } = {}) {
-  mkdirSync(dirname(filename), { recursive: true });
-  const db = new DatabaseSync(filename);
+export function openStore(filename, sheetId, { operations, jarvisEnabled = false, jarvisContextVersion = () => "", jarvisNow = Date.now } = {}) {
+  if (!operations) mkdirSync(dirname(filename), { recursive: true });
+  const db = operations?.database("main") ?? new DatabaseSync(filename);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;");
   db.exec(
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);" +
@@ -93,7 +93,7 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
     return db.prepare("SELECT snapshot FROM rows").all().map(record => JSON.parse(record.snapshot));
   }
   if(jarvisEnabled)db.exec("CREATE INDEX IF NOT EXISTS events_new_comments ON events(row_id,id) WHERE kind='comment_added'");
-  const latestCommentEvents=db.prepare("SELECT row_id AS rowId, MAX(id) AS id FROM events WHERE kind='comment_added' GROUP BY row_id");
+  const latestCommentEvents=db.prepare("SELECT row_id AS rowId,id FROM (SELECT row_id,id,ROW_NUMBER() OVER (PARTITION BY row_id ORDER BY at DESC,id DESC) AS position FROM events WHERE kind='comment_added') WHERE position=1");
   const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
   let numberingBudget;
   function taskContext(commentsLoaded, attachmentsLoaded) {
@@ -146,6 +146,7 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
     hideFollowup(source,email) { db.prepare("INSERT OR IGNORE INTO hidden_followups VALUES (?,?)").run(source,email); },
     getMeta,
     addEvent,
+    lastNumberingCheck: () => db.prepare("SELECT at FROM events WHERE kind='numbering_summary' ORDER BY at DESC,id DESC LIMIT 1").get()?.at,
     recover() {
       transaction(() => {
         const result = db.prepare(
@@ -331,8 +332,8 @@ export function openStore(filename, sheetId, { jarvisEnabled = false, jarvisCont
           unavailableCommentAttachments: getMeta("unavailableCommentAttachmentCount") ?? 0,
         },
         rows: summaries.sort((a, b) => a.rowNumber - b.rowNumber),
-        events: db.prepare("SELECT id, at, kind, row_id AS rowId, message FROM events ORDER BY id DESC LIMIT 100").all(),
-        lastRun: db.prepare("SELECT id, started_at AS startedAt, finished_at AS finishedAt, status, detail FROM runs ORDER BY id DESC LIMIT 1").get() || null,
+        events: db.prepare("SELECT id, at, kind, row_id AS rowId, message FROM events ORDER BY at DESC,id DESC LIMIT 100").all(),
+        lastRun: db.prepare("SELECT id, started_at AS startedAt, finished_at AS finishedAt, status, detail FROM runs ORDER BY started_at DESC,id DESC LIMIT 1").get() || null,
       };
     },
     close() {

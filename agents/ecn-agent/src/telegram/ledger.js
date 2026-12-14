@@ -3,8 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 
 const week=7*86400000;
 
-export function openTelegramLedger(filename,{botId,pairs},now=Date.now) {
-  const db=new DatabaseSync(filename);
+export function openTelegramLedger(filename,{botId,pairs},now=Date.now,operations) {
+  const db=operations?.database("main") ?? new DatabaseSync(filename);
   const instance=randomUUID();
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS tg_bot(bot TEXT PRIMARY KEY, offset INTEGER DEFAULT 0, received INTEGER DEFAULT 0,

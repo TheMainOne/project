@@ -8,8 +8,8 @@ import { modelIdentity, requestReview } from "./openai.js";
 
 export { AiError };
 export function createReviewService({ config, store, reader, fetchImpl = fetch }) {
-  mkdirSync(dirname(config.reviewDatabasePath), { recursive:true });
-  const db = new DatabaseSync(config.reviewDatabasePath);
+  if (!config.operations) mkdirSync(dirname(config.reviewDatabasePath), { recursive:true });
+  const db = config.operations?.database("reviews") ?? new DatabaseSync(config.reviewDatabasePath);
   db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS ai_reviews (sheet TEXT NOT NULL,row_id TEXT NOT NULL,cache_key TEXT NOT NULL,body TEXT NOT NULL,last_used INTEGER NOT NULL,PRIMARY KEY(sheet,row_id,cache_key));");
   const latest = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? ORDER BY last_used DESC, rowid DESC LIMIT 1");
   const cached = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? AND cache_key=?");

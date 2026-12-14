@@ -157,7 +157,7 @@ export function createSmartsheetWriter({ sheetId, token, fetchImpl = fetch }) {
           (created.parentId !== undefined && idString(created.parentId) !== rowId)
         )) throw uncertain();
         receipt = { discussionId: newDiscussionId };
-        onReceipt?.(receipt);
+        await onReceipt?.(receipt);
         const returnedMatches = created.comments?.filter(item => item.text === text) || [];
         let comment = discussionId ? created : returnedMatches.length === 1 ? returnedMatches[0] : null;
         let discussion = discussionId ? null : created;
@@ -170,7 +170,7 @@ export function createSmartsheetWriter({ sheetId, token, fetchImpl = fetch }) {
         }
         const commentId = idString(comment?.id);
         receipt = { ...receipt, commentId };
-        onReceipt?.(receipt);
+        await onReceipt?.(receipt);
         if (comment.text !== text) throw uncertain(receipt);
         if (comment.discussionId !== undefined && idString(comment.discussionId) !== newDiscussionId) throw uncertain(receipt);
         let attachments = comment.attachments || discussion?.commentAttachments?.filter(item => String(item.parentId) === commentId) || [];

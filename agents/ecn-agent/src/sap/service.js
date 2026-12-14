@@ -21,8 +21,8 @@ const lookup=/^(?:please\s+)?(?:check|verify|display|проверь(?:те)?|с�
 const change=/\b(?:and|then|replace|change|remove|extend|update|set|create|except|unless)\b|изменить|за исключением/iu;
 
 export function createSapService({config,store,reader,fetchImpl=fetch,request,now=Date.now}) {
-  mkdirSync(dirname(config.reviewDatabasePath),{recursive:true});
-  const db=new DatabaseSync(config.reviewDatabasePath);
+  if (!config.operations) mkdirSync(dirname(config.reviewDatabasePath),{recursive:true});
+  const db=config.operations?.database("reviews") ?? new DatabaseSync(config.reviewDatabasePath);
   db.exec(`PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS sap_plans(sheet TEXT NOT NULL,row_id TEXT NOT NULL,cache_key TEXT NOT NULL,
       basis TEXT NOT NULL,touched INTEGER NOT NULL,body TEXT NOT NULL,owner TEXT,lease_until INTEGER,

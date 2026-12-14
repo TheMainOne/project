@@ -2,6 +2,7 @@ import { createFollowups } from "./followups.js";
 import { createApprovals } from "./approvals.js";
 import { createArchiveService } from "./archive/service.js";
 import { connectKnowledge } from "./knowledge/mongo-store.js";
+import { openOperations } from "./operations/runtime.js";
 import { createKnowledgeRuntime, createSharedArchiveService } from "./knowledge/runtime.js";
 import { policyMode } from "./core/policy-engine.js";
 import { loadConfig } from "./config.js";
@@ -42,6 +43,8 @@ let archive;
 let knowledgeConnection;
 let knowledge;
 let knowledgeTimer;
+let operations;
+let preparation;
 async function closeKnowledge() {
   clearInterval(knowledgeTimer);
   await knowledge?.close();
@@ -49,6 +52,10 @@ async function closeKnowledge() {
 }
 try {
   const config = loadConfig();
+  if (config.operationsMongo) {
+    operations = await openOperations(config.operationsMongo,config.sheetId);
+    config.operations = operations;
+  }
   if (config.knowledgeMongo) {
     knowledgeConnection = await connectKnowledge(config.knowledgeMongo, {lazy:true});
     knowledge = createKnowledgeRuntime(knowledgeConnection.store);
@@ -59,6 +66,7 @@ try {
     knowledgeTimer.unref();
   }
   store = openStore(config.databasePath, config.sheetId, {
+    operations,
     jarvisEnabled: config.jarvisEnabled,
     jarvisContextVersion: () => analysisContextVersion(config),
   });
@@ -66,22 +74,34 @@ try {
   const runExclusive = createWriteQueue();
   let numberer;
   if (config.autoNumber && config.token) {
-    numberingStore = openNumberingStore(config.numberingDatabasePath);
+    numberingStore = openNumberingStore(config.numberingDatabasePath,{operations});
     numberer = createNumberer({
       api: createNumberingApi({ sheetId: config.sheetId, token: config.token }), ledger: numberingStore,
       addEvent: store.addEvent, enabled: true, timeZone: config.numberingTimeZone,
+      assertOwner: operations?.assertOwner,
       archiveSheetId: config.archiveSheetId, archiveColumnId: config.archiveNumberColumnId,
     });
   }
+  function afterSnapshot() {
+    telegram?.snapshotSaved?.();
+    void jarvis?.wake();
+    async function prepare() {
+      followups?.start(false);
+      await Promise.allSettled([approvals?.start(),sap?.start(),followups?.idle()]);
+    }
+    if (!preparation) preparation = (operations ? operations.withLease("preparation",prepare) : prepare())
+      .catch(() => {}).finally(() => { preparation = null; });
+  }
   monitor = createMonitor({
+    operations,
     reader,
     store,
     pollSeconds: config.pollSeconds,
     tokenConfigured: Boolean(config.token),
-    onSnapshotSaved: () => { telegram?.snapshotSaved?.(); followups?.start(false); approvals?.start(); void jarvis?.wake(); void sap?.start(); },
+    onSnapshotSaved: afterSnapshot,
     numberer: numberer ? { run: () => runExclusive(() => numberer.run()), stop: () => numberer.stop(), status: () => numberer.status() } : undefined,
   });
-  comments = createCommentService({ filename: config.databasePath, sheetId: config.sheetId, store,
+  comments = createCommentService({ filename: config.databasePath, sheetId: config.sheetId, store, operations,
     writer: createSmartsheetWriter({ sheetId: config.sheetId, token: config.token }),
     refresh: () => monitor.refreshAfterWrite(), runExclusive });
   reviews = createReviewService({ config, store, reader });
@@ -106,14 +126,14 @@ try {
     telegram = createTelegramService({config,store,jarvis,approvals,followups});
     telegram.start();
   } catch {
-    telegram={status:()=>({enabled:false,error:"Не удалось открыть локальную очередь Telegram."}),async close(){}};
+    telegram={status:()=>({enabled:false,error:"Не удалось открыть очередь Telegram."}),async close(){}};
   }
   if (telegram.status().error) console.error(telegram.status().error);
   monitor.start();
   jarvis?.start();
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
   console.log("ECF " + config.sheetId + " · " + (numberer ? "автонумерация Initial Review по дате создания" : "наблюдение") + " · интервал " + config.pollSeconds + " с");
-  console.log("Состояние и журнал: " + config.databasePath);
+  console.log("Состояние и журнал: " + (operations ? "MongoDB / "+config.operationsMongo.database : config.databasePath));
   console.log("Хранилище знаний: " + (knowledge ? "MongoDB / " + config.knowledgeMongo.database : "локальное"));
   if (!config.token) console.log("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.");
 } catch (error) {
@@ -128,6 +148,7 @@ try {
   numberingStore?.close();
   store?.close();
   await closeKnowledge();
+  await operations?.close();
   const message = error.code === "EADDRINUSE"
     ? "Порт занят. Проверь, запущен ли уже ECN Agent, или измени ECN_PORT в .env."
     : "Запуск не удался. " + (error.message || "Проверь Node.js, .env и доступ к папке data.");
@@ -146,11 +167,13 @@ if (server?.listening) {
     await archive?.close();
     await Promise.all([jarvis?.close(), monitor.stop(), reviews.close(),sap?.close()]);
     await Promise.all([followups.close(), approvals.close()]);
+    await preparation;
     await comments.close();
     server.closeAllConnections();
     store.close();
     numberingStore?.close();
     await closeKnowledge();
+    await operations?.close();
   }
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
