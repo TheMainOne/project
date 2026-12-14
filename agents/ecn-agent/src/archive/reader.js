@@ -1,4 +1,4 @@
-import { APPROVALS, cellText, createSmartsheetGet, idString, SmartsheetError } from "../smartsheet.js";
+import { APPROVALS, cellText, contactsFrom, createSmartsheetGet, idString, SmartsheetError } from "../smartsheet.js";
 import { AiError } from "../ai/attachments.js";
 
 const key = value => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -62,7 +62,15 @@ function normalize(row, schema) {
     let decision = value(group.decision);
     if (group.stage === "Implementation Review") decision = cell?.value === true ? "Reviewed" : "";
     const contact = value(group.contact), at = date(group.date);
-    if (decision || contact || at) decisions.push({stage:group.stage, department:group.department, decision, contact, date:at});
+    const contacts = group.contact ? contactsFrom(cells.get(group.contact)) : [];
+    if (decision || contact || at || contacts.length) {
+      const entry = {stage:group.stage, department:group.department, decision, contact, date:at};
+      // Smartsheet often returns a display name in addition to the address.
+      // Explicitly mark multi-contact cells as ambiguous, even if only one is shown.
+      if (contacts.length > 1) entry.contactEmail = "";
+      else if (contacts[0]?.email && contacts[0].email !== contact) entry.contactEmail = contacts[0].email;
+      decisions.push(entry);
+    }
   }
   let link = "";
   try {

@@ -70,7 +70,8 @@ function evidence(row) {
   const body=table.createTBody();
   for(const item of row.decisions) {
     const tr=body.insertRow();
-    for(const text of [item.stage,item.department,item.decision || "Не указано",item.contact || "—",item.date || "—"])tr.insertCell().textContent=text;
+    const contact=[item.contact,item.contactEmail].filter(Boolean).join(" · ");
+    for(const text of [item.stage,item.department,item.decision || "Не указано",contact || "—",item.date || "—"])tr.insertCell().textContent=text;
   }
   const wrap=node("div");wrap.className="scroll-table";wrap.append(table);s.append(wrap);
   return s;
@@ -151,7 +152,7 @@ el("all-scopes").onclick=()=>{filters={};page=1;perform(list);};
 el("prev").onclick=()=>{page--;perform(list);};el("next").onclick=()=>{page++;perform(list);};
 el("publish").onclick=()=>{
   const items=[...selected.values()];
-  if(dirty || !items.length || !confirm("Опубликовать в локальной базе прецеденты для ECN "+items.map(i=>i.number).join(", ")+"?"))return;
+  if(dirty || !items.length || !confirm("Опубликовать в базе знаний примеры ECN "+items.map(i=>i.number).join(", ")+"? Подтверждённые назначения будут доступны для подбора согласующих."))return;
   perform(async()=>{const result=await api("/publish",{items:items.map(({id,revision})=>({id,revision}))});
     selected.clear();if(current)await open(current.id);await list();el("feedback").textContent="Опубликовано прецедентов · "+result.published;
   },"Сверяю версии перед публикацией…");

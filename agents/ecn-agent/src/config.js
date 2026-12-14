@@ -31,6 +31,7 @@ export function jarvisSettings(env) {
     jarvisApprovalReviewEnabled: flag(env.JARVIS_APPROVAL_REVIEW_ENABLED, "JARVIS_APPROVAL_REVIEW_ENABLED"),
     jarvisApprovalMemoryEnabled: flag(env.JARVIS_APPROVAL_MEMORY_ENABLED, "JARVIS_APPROVAL_MEMORY_ENABLED"),
     jarvisArchiveEnabled: flag(env.JARVIS_ARCHIVE_ENABLED, "JARVIS_ARCHIVE_ENABLED"),
+    jarvisArchiveContactsEnabled: flag(env.JARVIS_ARCHIVE_CONTACTS_ENABLED ?? "true", "JARVIS_ARCHIVE_CONTACTS_ENABLED"),
     jarvisApprovalReviewModel: (env.JARVIS_APPROVAL_REVIEW_MODEL || "").trim(),
     jarvisSapPlanEnabled: flag(env.JARVIS_SAP_PLAN_ENABLED,"JARVIS_SAP_PLAN_ENABLED"),
     jarvisAutoSapPlans: flag(env.JARVIS_AUTO_SAP_PLANS,"JARVIS_AUTO_SAP_PLANS"),

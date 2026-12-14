@@ -1,6 +1,56 @@
 import { memoryEditor } from "./approval-memory.js";
 
 function node(tag, text = "") { const el = document.createElement(tag); el.textContent = text; return el; }
+
+function archiveReference({number,link}) {
+  const label="ECN "+number;
+  let url;
+  try { url=new URL(link); } catch { return node("strong",label); }
+  if (url.origin!=="https://app.smartsheet.com" || url.username || url.password) return node("strong",label);
+  const anchor=node("a",label);
+  anchor.href=url.href; anchor.target="_blank"; anchor.rel="noopener noreferrer";
+  return anchor;
+}
+
+function archiveEvidence({total,message,candidates,examples},field,suggestion) {
+  const block=node("div"); block.className="recipient-archive";
+  const summary=node("div");
+  function describeSelection() {
+    const selected=field.value.trim().toLowerCase();
+    summary.textContent=selected && selected!==suggestion ?
+      "Выбран другой контакт. История согласований доступна для сравнения." : message;
+  }
+  describeSelection();
+  field.addEventListener("input",describeSelection);
+  block.append(summary);
+  const history=node("details");
+  history.append(node("summary","История согласований · "+total+" ECN"));
+  if (candidates.length) {
+    const counts=node("ul"); counts.className="archive-counts";
+    for (const {name,email,count} of candidates) {
+      const item=node("li");
+      item.append(node("span",name && name!==email ? name+" · "+email : email),node("strong",count+" из "+total));
+      counts.append(item);
+    }
+    history.append(counts);
+  }
+  if (examples.length) {
+    const list=node("ul"); list.className="archive-examples";
+    if (examples.length<total) history.append(node("div","Примеры · "+examples.length+" из "+total));
+    for (const example of examples) {
+      const item=node("li");
+      const meta=[example.date,example.site && "Площадка "+example.site,example.itemNumber && "Материал "+example.itemNumber];
+      item.append(archiveReference(example),node("span",meta.filter(Boolean).join(" · ")));
+      if (example.description) item.append(node("div",example.description));
+      item.append(node("div",example.email || "Адрес не установлен"));
+      list.append(item);
+    }
+    history.append(list);
+  }
+  block.append(history);
+  return block;
+}
+
 function departmentEditor(group, choice, onEdit, editedEmail, included) {
   const card=node("div"); card.className="approval-department";
   const toggle=node("input"); toggle.type="checkbox";
@@ -27,7 +77,8 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
   details.append(label,field);
   if (group.current) details.append(node("small","В Smartsheet: "+group.current));
   if (choice) {
-    if (choice.personSource) details.append(node("small","Источник контакта · "+choice.personSource));
+    if (choice.archiveEvidence) details.append(archiveEvidence(choice.archiveEvidence,field,choice.email));
+    else if (choice.personSource) details.append(node("small","Источник контакта · "+choice.personSource));
     if (choice.email && group.current && group.current!==choice.email) details.append(node("small","Предложенный контакт: "+choice.email));
     const evidence=node("details");
     evidence.append(node("summary","Основание рекомендации"),node("p",choice.reason),node("small",choice.source));
@@ -48,6 +99,13 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
 export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,onMemory,initialContacts,onlyDepartment }) {
   const choices = new Map((data.plan?.choices || []).map(choice => [choice.department, choice]));
   const form=node("form"); form.className="approval-form";
+  if (data.archiveSetup) {
+    const intro=node("div","Для подбора сотрудников пока нет опубликованных примеров с подтверждённым контактом. ");
+    intro.className="recipient-archive";
+    const link=node("a","Проверить примеры в архиве ECN");
+    link.href="/jarvis/archive"; link.target="_blank"; link.rel="noopener";
+    intro.append(link); form.append(intro);
+  }
   const entries=[];
   let memory;
   const getContacts=()=>entries.map(({group,field,toggle})=>({department:group.department,email:toggle.checked ? field.value.trim() : ""}));

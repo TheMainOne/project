@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createArchiveReader } from "../src/archive/reader.js";
 import { createArchiveService } from "../src/archive/service.js";
 import { ECN_ARCHIVE_NUMBER_COLUMN_ID, ECN_ARCHIVE_SHEET_ID } from "../src/config.js";
-import { digest, knowledgeVersion, loadKnowledge } from "../src/ai/knowledge.js";
+import { archiveLibraryPath, digest, knowledgeVersion, loadKnowledge } from "../src/ai/knowledge.js";
 import { reviewContext, snapshot } from "../src/ai/context.js";
 import { routingCatalog } from "../src/routing/evidence.js";
-import { matchingPrecedents } from "../src/archive/analysis.js";
+import { contactKey, matchingPrecedents } from "../src/archive/analysis.js";
 import { archiveResponse, syntheticArchive, updateArchiveCell, csdRequest } from "./support/archive-fixture.js";
 
 function setup(t) {
@@ -36,6 +37,50 @@ function setup(t) {
   return {service,sheet,dir,base,calls,reader,config,publishBase,selection};
 }
 const params=(values={})=>new URLSearchParams(values);
+
+test("a manual scan upgrades a legacy publication once and preserves the reviewed text and revision",async t=>{
+  const f=setup(t);
+  await f.service.scan({});
+  f.service.decide("edit",{...f.selection("8101"),referenceId:"local:csd",statement:"Checked by coordinator"});
+  await f.service.publish({items:[f.selection("8101")]});
+  const approved=f.selection("8101");
+  const db=new DatabaseSync(archiveLibraryPath(f.dir));
+  try {
+    const legacy=JSON.parse(db.prepare("SELECT content FROM archive_library").get().content);
+    delete legacy.documents[0].preApproval;
+    db.prepare("UPDATE archive_library SET version=?,content=?").run(digest(legacy),JSON.stringify(legacy));
+    db.exec("UPDATE archive_runs SET result=json_remove(result,'$.contactFormat')");
+  } finally { db.close(); }
+  const old=knowledgeVersion(f.dir);
+  await f.service.scan({});
+  const kb=loadKnowledge(f.dir),doc=kb.documents.find(d=>d.archive);
+  assert.notEqual(kb.version,old);
+  assert.deepEqual(f.selection("8101"),approved);
+  assert.equal(doc.archive.statement,"Checked by coordinator");
+  assert.equal(doc.preApproval.decisions[0].contactKey,contactKey("former@example.test"));
+  const n=f.calls.length;
+  await f.service.scan({});
+  assert.equal(f.calls.length,n+1);
+  assert.ok(f.calls.at(-1).endsWith("/version"));
+});
+
+test("contact arrays cannot turn multiple people into one vote, and the private keys stay out of AI evidence",async t=>{
+  const f=setup(t), column=f.sheet.columns.find(c=>c.title==="Engineering Contact");
+  const cell=f.sheet.rows[0].cells.find(c=>c.columnId===column.id);
+  cell.objectValue={contacts:[{name:"A",email:"former@example.test"},{name:"B",email:"other@example.test"}]};
+  await f.service.scan({});
+  await f.service.publish({items:[f.selection("8101")]});
+  const kb=loadKnowledge(f.dir),doc=kb.documents.find(d=>d.archive);
+  assert.equal(doc.preApproval.decisions[0].contactKey,"");
+  const row={id:"99",description:csdRequest,ecnType:"Change",site:"0071",itemNumber:"SYNTHETIC-ITEM",attachments:[],discussions:[]};
+  const evidence=reviewContext(row,snapshot(row,kb,"test"),kb,[]).sources;
+  assert.doesNotMatch(JSON.stringify([matchingPrecedents(kb,row),evidence]),/contactKey|customerKey|@example/);
+  cell.objectValue.contacts.pop();
+  f.sheet.version++;
+  await f.service.scan({});
+  assert.equal(f.service.detail("8101").state,"draft");
+  assert.equal(knowledgeVersion(f.dir),f.base);
+});
 
 test("manual archive scans scope by closure, completion date and site, and distinguish actual pre-approval from other stages",async t=>{
   const f=setup(t);

@@ -54,7 +54,7 @@ export function cellText(cell) {
   return "";
 }
 
-function contactsFrom(cell) {
+export function contactsFrom(cell) {
   const object = cell?.objectValue;
   const contacts = Array.isArray(object?.contacts) ? object.contacts : [];
   if (contacts.length) {

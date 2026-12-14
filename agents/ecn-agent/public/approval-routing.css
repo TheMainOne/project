@@ -23,6 +23,16 @@
 .approval-memory summary, #memory-register > summary { cursor: pointer; }
 .approval-memory details { margin: .65rem 0; }
 .approval-memory button { margin: .35rem .4rem .25rem 0; }
+.recipient-archive { margin-top: 2px; padding: 6px 10px; border-left: 2px solid #92b6d0; background: #f4f8fc; color: #344c64; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.recipient-archive summary { cursor: pointer; color: #15598b; }
+.recipient-archive ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.recipient-archive .archive-counts { margin-bottom: 6px; }
+.archive-counts li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.archive-counts strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.archive-examples li { padding: 7px 0; border-top: 1px solid #d4dce6; }
+.archive-examples li:last-child { padding-bottom: 0; }
+.archive-examples li > :first-child { font-weight: 600; margin-right: 8px; }
+.archive-examples li > span, .archive-examples li > :last-child { color: #51657a; font-size: 12px; }
 .memory-problem { padding-left: .65rem; border-left: 3px solid #ac6f15; }
 #memory-register { margin: .55rem 0 .9rem; }
 @media (max-width: 550px) {

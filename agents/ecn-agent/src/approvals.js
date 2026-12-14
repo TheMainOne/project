@@ -10,6 +10,7 @@ import { policyMode } from "./core/policy-engine.js";
 import { createRoutingService, routingVersion } from "./routing/service.js";
 import { createApprovalMemory } from "./approval-memory.js";
 import { matchingPrecedents } from "./archive/analysis.js";
+import { withArchiveContacts } from "./archive/contacts.js";
 
 export const destination = "Sent for Approvals";
 export const isApprovalEligible = row => Boolean(String(row?.ecnNumber ?? "").trim() && String(row?.status ?? "").trim().toLowerCase() === "initial review");
@@ -139,7 +140,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       attachmentsLoaded:row.attachmentsLoaded ?? store.getMeta("attachmentsInitialized")===true};
     return {row,kb,groups,version:routing ? routingVersion(base,row,config) : base};
   }
-  function baseDetail(id,ctx,history) {
+  function routeDetail(id,ctx,history) {
     if (routing) return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,attempt:attempt(id),
       ...routing.detail({...ctx,history:history || store.readRows()})};
     const saved = read(id);
@@ -149,6 +150,17 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? "Для рекомендаций добавь OPENAI_API_KEY в .env." :
       !ctx.kb.version ? "Опубликуй базу знаний для рекомендаций." : ""};
   }
+  function library(ctx) {
+    return ctx.library ??= loadKnowledge(source,ctx.kb);
+  }
+  function baseDetail(id,ctx,history,base=routeDetail(id,ctx,history)) {
+    if (config.jarvisArchiveContactsEnabled===false || !base.plan?.choices?.length || !ctx.kb.version) return base;
+    const plan=withArchiveContacts(base.plan,ctx.row,ctx.groups,library(ctx));
+    if (!plan.choices.some(c=>c.archiveEvidence)) return base;
+    // Protect open forms and pending confirmations without invalidating the
+    // independent review or scheduling another AI call when the archive changes.
+    return {...base,plan,basis:digest(["archive-contacts/1",base.basis,plan.choices])};
+  }
   function detail(id,ctx=context(id),history,expanded=false,decisions=memory) {
     const base=baseDetail(id,ctx,history);
     return decisions ? decisions.view(ctx,base,expanded) : base;
@@ -156,7 +168,9 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   function openDetail(id) {
     function read(decisions) {
       const ctx=context(id), data=detail(id,ctx,undefined,true,decisions);
-      const precedents=matchingPrecedents(loadKnowledge(source,ctx.kb),ctx.row);
+      const kb=library(ctx), precedents=matchingPrecedents(kb,ctx.row);
+      if (config.jarvisEnabled && config.jarvisArchiveEnabled && config.jarvisArchiveContactsEnabled!==false &&
+          !kb.documents.some(d=>d.archive && d.preApproval?.decisions.some(a=>a.contactKey))) data.archiveSetup=true;
       return precedents.length ? {...data,precedents} : data;
     }
     const data=read(memory);
@@ -187,10 +201,11 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       if (!store.tasks) return afterNumbering && store.reserveNumberedApproval(id,step,limits);
       return store.tasks.currentVersion(id)===version && store.tasks.reserveApproval(id,step,limits);
     } : undefined;
-    if (memory && input?.basis !== undefined) {
-      const base=baseDetail(id,ctx,history);
-      if (input.basis !== memory.view(ctx,base).basis) fail(409,"Маршрут изменился. Открой актуальную версию.");
-      input={...input,basis:base.basis};
+    if (input?.basis !== undefined) {
+      const route=routeDetail(id,ctx,history), base=baseDetail(id,ctx,history,route);
+      const current=memory ? memory.view(ctx,base) : base;
+      if (input.basis !== current.basis) fail(409,"Маршрут или история назначений изменились. Открой актуальную версию.");
+      input={...input,basis:route.basis};
     }
     if (routing) return routing.generate({...ctx,history:history || store.readRows()},manual,{input,beforeRequest});
     const saved = read(id);
@@ -224,7 +239,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const ctx = context(id);
     const initial=detail(id,ctx);
     function assertReady(data) {
-      if (typeof input?.basis !== "string" || input.basis !== data.basis) fail(409,"Заявка или справочник изменились. Открой актуальный список.");
+      if (typeof input?.basis !== "string" || input.basis !== data.basis) fail(409,"Заявка, справочник или история назначений изменились. Открой актуальный список.");
       if (data.memory?.status==="review") fail(409,"Пересмотри поправку в актуальной заявке перед отправкой.");
     }
     assertReady(initial);
@@ -324,9 +339,13 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       if(!eligible.length)return [];
       const kb=loadOfficialKnowledge(source), columns=store.getMeta("sheet")?.columns || [];
       const ready=[];
+      let archive;
       for(const row of eligible){
         try {
-          const data=detail(row.id,context(row.id,row,kb,columns),rows);
+          const ctx=context(row.id,row,kb,columns);
+          ctx.library=archive;
+          const data=detail(row.id,ctx,rows);
+          archive=ctx.library;
           const readyRoute=data.memory?.record ? data.memory.status!=="review" : data.plan?.choices?.length;
           if(readyRoute && !data.attempt)ready.push({rowId:row.id,basis:data.basis});
         } catch(error){

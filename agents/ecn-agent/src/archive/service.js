@@ -24,6 +24,9 @@ function inScope(row, filter) {
 }
 const material = row => digest(row);
 const pageSize = 35;
+// The previous reader retained display names but could miss the underlying email.
+const contactFormat = 1;
+const currentReader = run => run && JSON.parse(run.result).contactFormat === contactFormat;
 
 export function createArchiveService(config, reader = createArchiveReader(config), view) {
   const directory = config.knowledgeSource || config.knowledgeDirectory;
@@ -66,7 +69,7 @@ export function createArchiveService(config, reader = createArchiveReader(config
     if (base !== officialKnowledgeVersion(directory)) fail(409,"Редакция процедур изменилась. Повтори разбор архива.");
   }
   function recordRun(sheetVersion,base,filters,summary) {
-    const result = {...summary, at:new Date().toISOString(), filters};
+    const result = {...summary, contactFormat, at:new Date().toISOString(), filters};
     db.prepare("INSERT INTO archive_runs(sheet_version,base,filters,result) VALUES (?,?,?,?)")
       .run(sheetVersion,base,JSON.stringify(filters),JSON.stringify(result));
     return result;
@@ -75,7 +78,7 @@ export function createArchiveService(config, reader = createArchiveReader(config
     const filters = scope(input), kb = loadOfficialKnowledge(directory), previous = last.get();
     if (!kb.version) fail(409,"Опубликуй исходные процедуры в базе знаний перед разбором архива.");
     const sheetVersion = await reader.version(signal);
-    if (previous?.sheet_version === sheetVersion && previous.seq > (config.archiveMergedThrough || 0) && previous.base === kb.version && previous.filters === JSON.stringify(filters)) {
+    if (currentReader(previous) && previous.sheet_version === sheetVersion && previous.seq > (config.archiveMergedThrough || 0) && previous.base === kb.version && previous.filters === JSON.stringify(filters)) {
       return transaction(() => {
         sameBase(kb.version);
         if (last.get()?.seq !== previous.seq) conflict();
@@ -90,6 +93,7 @@ export function createArchiveService(config, reader = createArchiveReader(config
       if (last.get()?.seq !== previous?.seq) conflict();
       const old = new Map(db.prepare("SELECT id,fingerprint,base,state,revision FROM archive_cases").all().map(r => [r.id,r]));
       const changedEditions = new Set();
+      if (previous && !currentReader(previous)) changedEditions.add(kb.version);
       let matched=0, analyzed=0, stale=0, undated=0;
       for (const row of rows.values()) {
         if (!row.closed || !row.number || !row.description) continue;
@@ -185,7 +189,7 @@ export function createArchiveService(config, reader = createArchiveReader(config
     const version=await reader.version(signal);
     // All known cases were checked for changes at the last full scan.
     const scanned=last.get();
-    if (scanned?.sheet_version!==version || scanned.seq <= (config.archiveMergedThrough || 0)) {
+    if (!currentReader(scanned) || scanned.sheet_version!==version || scanned.seq <= (config.archiveMergedThrough || 0)) {
       for (const r of records) {
         const row=await reader.row(r.id,signal);
         if (!row.closed || material(row)!==r.fingerprint) fail(409,"Источник изменился в ECN Archive. Повтори разбор перед публикацией.");

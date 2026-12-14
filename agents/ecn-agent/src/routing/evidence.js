@@ -83,6 +83,11 @@ function descriptionFact(row) {
   return {id:"field:"+(field?.columnId || "description"),label:field?.title || "Description of Change",text:row.description};
 }
 
+export function contactQuestion(department,csd=false) {
+  return csd ? "Кто из Engineering согласует создание CSD для этого изделия?" :
+    "Кто из "+department+" согласует этот ECN?";
+}
+
 export function csdRoute(row,groups,history) {
   const plan=csdProposal(row,groups,history);
   if(!plan)return null;
@@ -91,7 +96,7 @@ export function csdRoute(row,groups,history) {
   addDepartment(route,stages[0],"Engineering",proof);
   route.rules.push(proof);
   return {...plan,...route,choices:plan.choices.map(c=>({...c,evidence:[proof]})),
-    questions:plan.choices[0].email || groups.find(g=>g.department==="Engineering")?.current ? [] : ["Кто из Engineering согласует создание CSD для этого изделия?"],
+    questions:plan.choices[0].email || groups.find(g=>g.department==="Engineering")?.current ? [] : [contactQuestion("Engineering",true)],
     review:{status:"RULE_APPLIED",method:"csd"}};
 }
 
@@ -127,9 +132,10 @@ export function contactFor(row,group,history) {
   const approvals=matches.map(r=>({number:r.ecnNumber,entry:r.approvals?.find(a=>a.department===group.department)}))
     .filter(p=>clean(p.entry?.status)==="approved");
   const emails=new Set(approvals.map(p=>p.entry.contacts?.length===1 ? clean(p.entry.contacts[0].email) : ""));
-  if(emails.size!==1)return {email:""};
+  if(!emails.size)return {email:""};
+  if(emails.size!==1)return {email:"",historyConflict:true};
   const [email]=emails;
-  if(!email || !group.options.some(p=>p.email===email))return {email:""};
+  if(!email || !group.options.some(p=>p.email===email))return {email:"",historyConflict:true};
   return {email,personSource:"Подтверждённое назначение · ECN "+approvals.at(-1).number};
 }
 
@@ -152,7 +158,7 @@ export function publishedPlan(route,review,{row,groups,history}) {
       const group=groups.find(g=>g.department===entry.department);
       const person=contactFor(row,group,history), proof=entry.evidence[0];
       choices.push({...entry,...person,reason:proof.reason,source:proof.rule.label+" · "+proof.fact.label});
-      if(!person.email)questions.push("Кто из "+entry.department+" согласует этот ECN?");
+      if(!person.email)questions.push(contactQuestion(entry.department));
     }
   }
   return {...route,choices,questions:[...new Set(questions)],review,note:""};

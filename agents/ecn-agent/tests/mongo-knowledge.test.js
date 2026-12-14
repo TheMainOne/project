@@ -11,7 +11,8 @@ import { archiveTables, memorySchema, memoryTables, rowsOf } from "../src/knowle
 import { createKnowledgeRuntime, createSharedArchiveService } from "../src/knowledge/runtime.js";
 import { digest, loadKnowledge, knowledgeVersion } from "../src/ai/knowledge.js";
 import { createArchiveReader } from "../src/archive/reader.js";
-import { syntheticArchive, archiveResponse } from "./support/archive-fixture.js";
+import { syntheticArchive, archiveResponse, updateArchiveCell, csdRequest } from "./support/archive-fixture.js";
+import { withArchiveContacts } from "../src/archive/contacts.js";
 import { ECN_ARCHIVE_SHEET_ID, ECN_ARCHIVE_NUMBER_COLUMN_ID } from "../src/config.js";
 
 // A shared collection fixture for two clients. No working MongoDB or Smartsheet
@@ -106,6 +107,34 @@ test("imports both laptops without changing the current publication or overwriti
   writeFileSync(draft,"my edits");
   await assert.rejects(checkoutSources(store,out));
   assert.equal(readFileSync(draft,"utf8"),"my edits");
+});
+
+test("a published assignment is visible to a second runtime only until its source is revoked",async t=>{
+  const store=mongoKnowledgeStore(collections());
+  await seed(store);
+  const a=createKnowledgeRuntime(store), b=createKnowledgeRuntime(store);
+  const config={jarvisEnabled:true,jarvisArchiveEnabled:true,token:"synthetic",archiveSheetId:ECN_ARCHIVE_SHEET_ID,archiveNumberColumnId:ECN_ARCHIVE_NUMBER_COLUMN_ID};
+  const sheet=syntheticArchive();
+  const email="engineer@example.test";
+  for (const id of [8101,8102]) updateArchiveCell(sheet,id,"Engineering Contact",email);
+  updateArchiveCell(sheet,8102,"Engineering Contact approval","Approved");
+  updateArchiveCell(sheet,8102,"Quality Contact approval","");
+  const reader=createArchiveReader(config,async(url,options)=>archiveResponse(sheet,url,options.method));
+  const archive=createSharedArchiveService(config,a,reader);
+  t.after(async()=>{await archive.close();await a.close();await b.close();});
+  const row={id:"99",description:csdRequest,ecnType:"Change",site:"0071",itemNumber:"SYNTHETIC-ITEM"};
+  const groups=[{department:"Engineering",options:[{email}]}];
+  const plan={choices:[{department:"Engineering",email:""}]};
+  async function proposed(){
+    await b.refresh();
+    return withArchiveContacts(plan,row,groups,loadKnowledge(b)).choices[0].email;
+  }
+  await archive.scan({});
+  assert.equal(await proposed(),"");
+  await archive.publish({items:[{id:"8101",revision:1},{id:"8102",revision:1}]});
+  assert.equal(await proposed(),email);
+  await archive.decide("revoke",{id:"8101",revision:2});
+  assert.equal(await proposed(),"");
 });
 
 test("two agents share manual archive decisions, approved search editions and approval corrections",async t=>{

@@ -1,14 +1,25 @@
-import { createKnowledgeSearch } from "../ai/knowledge.js";
+import { createKnowledgeSearch, digest } from "../ai/knowledge.js";
 import { isSimpleCsd } from "../csd-approvals.js";
 import { csdRule, parseMatrixSection } from "../routing/evidence.js";
 
 const key = value => String(value ?? "").toLowerCase().trim().replace(/\s+/g," ");
 const phrase = value => key(value).replace(/[.!?]+$/,"");
 export const siteKey = site => key(site).match(/^\d{4}\b/)?.[0] || key(site);
+export const customerKey = value => key(value) ? digest(["archive-customer/1",key(value)]) : "";
+export function contactKey(value) {
+  const email = key(value);
+  return email.length <= 254 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)
+    ? digest(["archive-contact/1",email]) : "";
+}
 const pre = row => row.decisions.filter(d => d.stage === "Pre-Approval");
 const departments = (row, result) => pre(row).filter(d => key(d.decision) === result).map(d => d.department);
 const signature = row => pre(row).map(d => d.department + "=" + (key(d.decision) || "unknown")).sort().join("|");
 const simpleRequest = row => isSimpleCsd({description:row.description,ecnType:row.ecnType,itemNumber:row.itemNumber});
+// Closed CSD rows commonly include a dated status log. Other notes may
+// introduce work beyond the drawing and must stay out of CSD contact matching.
+const statusNote = /^(?:(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})\s*[-–:]\s*)?(?:sent for approvals?|approved|completed and closed)\.?$/i;
+const hasScopeNotes = row => (row.notes || []).some(note =>
+  note.split(/\r?\n/).some(line => line.trim() && !statusNote.test(line.trim())));
 
 export function createArchiveAnalysis(kb) {
   const docs = new Map(kb.documents.map(d => [d.id,d]));
@@ -87,7 +98,16 @@ export function archiveDocument(data, revision) {
   const reference = data.references.find(r => r.id === referenceId);
   const archive = {id:row.id,number:row.number,description:row.description,site:row.site,ecnType:row.ecnType,
     itemNumber:row.itemNumber,completed:row.completed,link:row.link,referenceId,statement,observed:observedStatement(row)};
-  return {document:{id,kind:"precedent",title:"ECN Archive · " + row.number,revision:String(revision),archive},
+  // Keep assignment facts separate from searchable prose, UI precedent cards
+  // and model inputs. Only current department addresses can resolve these keys.
+  const preApproval = {
+    customerKey:customerKey(row.customer), hasScopeNotes:hasScopeNotes(row), referenceMethod:data.referenceMethod || "",
+    decisions:pre(row).map(d => ({
+      department:d.department, decision:key(d.decision), date:d.date,
+      contactKey:key(d.decision)==="approved" ? contactKey(d.contactEmail ?? d.contact) : "",
+    })),
+  };
+  return {document:{id,kind:"precedent",title:"ECN Archive · " + row.number,revision:String(revision),archive,preApproval},
     section:{id:"kb:" + id + ":1",document:id,heading:[row.ecnType,row.site,row.description].filter(Boolean).join(" · "),
       text:[statement,archive.observed,reference?.label,row.link].filter(Boolean).join("\n")}};
 }

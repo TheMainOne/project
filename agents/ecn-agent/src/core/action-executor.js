@@ -94,7 +94,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
   }
   function outstanding() {
     refreshFollowups();
-    if (config.jarvisApprovalMemoryEnabled) {
+    if (config.jarvisApprovalMemoryEnabled || config.jarvisArchiveContactsEnabled) {
       transaction(() => {
         for (const action of db.prepare("SELECT * FROM jarvis_actions WHERE type='approval.dispatch' AND status='WAITING_FOR_USER'").all()) {
           if (!valid(action)) transition(action.id,"STALE",staleMessage);
@@ -144,7 +144,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
   function valid(action) {
     if (!(now() < Date.parse(action.expiresAt)) || store.tasks.currentVersion(action.rowId) !== action.sourceVersion ||
         store.tasks.get(action.taskId)?.status !== "COMPLETED") return false;
-    if (action.type !== "approval.dispatch" || !config.jarvisApprovalMemoryEnabled) return true;
+    if (action.type !== "approval.dispatch" || !(config.jarvisApprovalMemoryEnabled || config.jarvisArchiveContactsEnabled)) return true;
     try {
       const current = approvals.detail(action.rowId);
       return current.memory?.status !== "review" && current.basis === JSON.parse(action.payload).basis;

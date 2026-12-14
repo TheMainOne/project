@@ -34,5 +34,6 @@ export function csdProposal(row, groups, history) {
     ? "Тот же материал и заказчик: в ECN " + example + " этот сотрудник согласовал создание CSD."
     : "Для создания клиентского чертежа нужен Engineering. Выбери сотрудника этого отдела.";
   return { note:"Рекомендуемый маршрут: только Engineering. Заявка запрашивает создание CSD для существующего изделия.",
-    choices:[{department:group.department,email,reason,source:example ? "История согласований · ECN " + example : "Правило координатора · создание CSD"}] };
+    choices:[{department:group.department,email,reason,source:example ? "История согласований · ECN " + example : "Правило координатора · создание CSD",
+      ...(approved.length && !email ? {historyConflict:true} : {})}] };
 }
