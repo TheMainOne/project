@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Контроль согласований · JARVIS</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/approval-monitor.css">
+  <script type="module" src="/approval-monitor.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы">
+      <a href="/jarvis">Command Center</a><a href="/">Лист ECN</a>
+      <a href="/approvals">На согласование</a><a href="/followups">Follow-up</a>
+    </nav>
+  </header>
+  <main>
+    <div class="page-title"><h1>Контроль согласований</h1><button id="refresh">Обновить</button></div>
+    <div class="system" id="system">Загрузка согласований…</div>
+    <p id="feedback" role="alert"></p>
+    <p id="result" role="status"></p>
+    <section id="dashboard" hidden>
+      <div id="statuses" role="group" aria-label="Фильтр по статусу"></div>
+      <div class="monitor-layout">
+        <section class="register" aria-label="Назначения по отделам">
+          <div class="toolbar">
+            <input type="search" id="search" aria-label="Поиск по согласованиям" placeholder="ECN, площадка, отдел или сотрудник">
+            <select id="urgency" aria-label="Срок ожидания в рабочих днях"></select>
+          </div>
+          <div class="queue-heading"><span id="count" role="status"></span><button id="reset">Сбросить фильтры</button></div>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>ECN</th><th>Отдел и сотрудник</th><th>Решение</th><th>Раб. дни</th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <p id="empty" class="muted" hidden></p>
+          </div>
+        </section>
+        <aside class="task" id="detail" aria-label="Подробности согласования" tabindex="-1"></aside>
+      </div>
+    </section>
+    <dialog id="preview" aria-labelledby="preview-title">
+      <h2 id="preview-title">Отправить комментарий в Smartsheet?</h2>
+      <p id="target"></p>
+      <p id="message" class="text" lang="en"></p>
+      <div class="buttons"><button id="cancel" autofocus>Вернуться к правке</button>
+        <button id="confirm" class="primary">Подтвердить и отправить</button></div>
+    </dialog>
+  </main>
+</body>
+</html>

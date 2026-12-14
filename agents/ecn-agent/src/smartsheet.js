@@ -358,12 +358,12 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
     throw new SmartsheetError("attachments_changed", "Комментарий вложения доступен, но отсутствует в прочитанных обсуждениях ECF. Проверка повторится.");
   }
 
-  async function readActionContext(rowId) {
+  async function readActionContext(rowId, includeFiles=true) {
     if (!token) throw new SmartsheetError("missing_token", "Для сверки нужен токен Smartsheet.");
     const id = idString(rowId);
     const deadline = AbortSignal.timeout(90000);
     const [discussions, attachments] = await Promise.all([
-      readDiscussions(deadline, id), readAttachments(deadline),
+      readDiscussions(deadline, id), includeFiles ? readAttachments(deadline) : [],
     ]);
     const raw = await readJson(new URL(sheetPath + "/rows/" + id + "?include=columns,columnType,objectValue&level=2"), deadline);
     if (idString(raw.id) !== id || idString(raw.sheetId) !== sheetId || !Array.isArray(raw.columns) || !Array.isArray(raw.cells)) {
@@ -377,12 +377,13 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
       (file.parentType === "ROW" && file.parentId === id) ||
       (file.parentType === "COMMENT" && commentIds.has(file.parentId)));
     row.commentsLoaded=true;
-    row.attachmentsLoaded=true;
+    row.attachmentsLoaded=includeFiles;
     return {row,columns:sheet.columns,raw};
   }
 
   return {
     readActionContext,
+    async readApprovalRow(rowId) { return (await readActionContext(rowId,false)).row; },
     async readActionRow(rowId) { return (await readActionContext(rowId)).row; },
     async readRowDiscussions(rowId) {
       if (!token) throw new SmartsheetError("missing_token", "Для сверки нужен токен Smartsheet.");

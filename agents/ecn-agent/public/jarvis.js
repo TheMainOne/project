@@ -80,14 +80,22 @@ function queue() {
 }
 function showSystem(status) {
   el("archive-link").hidden=!status.archiveEnabled;
+  el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
   const monitor = {needs_token:"нужен токен", error:"ошибка", syncing:"синхронизация", paused:"пауза", watching:"наблюдение"};
   const items = [
     "Smartsheet · " + (monitor[status.monitorState] || status.monitorState || "нет данных"),
     "Последний снимок · " + when(status.lastSyncAt),
     "Автоанализ · " + (status.autoAnalyze ? (status.aiConfigured ? "включён" : "нужен ключ AI") : "выключен"),
     "Подбор для всех Initial Review · " + (status.autoApprovals ? "включён" : "выключен"),
-    "Запись в Smartsheet · " + (status.actionsEnabled ? "после подтверждения" : "выключена"),
+    "Запись из задач · " + (status.actionsEnabled ? "после подтверждения" : "выключена"),
   ];
+  const approvals=status.approvalSummary;
+  if (approvals) {
+    items.push("Напоминания по согласованию · "+(approvals.remindersEnabled ? "после подтверждения" : "выключены"));
+    items.push("Ждём решений · "+approvals.pending+"   /   от "+approvals.firstThreshold+" раб. дн. · "+approvals.delayed);
+    if (approvals.declined) items.push("ECN с отказом · "+approvals.declined);
+    if (approvals.stuck) items.push("Статус не обновлён · "+approvals.stuck);
+  }
   if (status.running && status.activeTaskId) items.push("Анализируется задача " + status.activeTaskId);
   if (status.usage) items.push("AI-запросы UTC · день " + status.usage.daily + "/" + status.dailyLimit +
     ", месяц " + status.usage.monthly + "/" + status.monthlyLimit);

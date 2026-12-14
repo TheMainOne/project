@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { monitorSettings } from "./approval-monitor/clock.js";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 
@@ -26,6 +27,9 @@ export function jarvisSettings(env) {
   if (!["disabled","confirm","auto"].includes(followupSendMode)) throw new Error("JARVIS_FOLLOWUP_SEND_MODE must be disabled, confirm or auto");
   return {
     jarvisEnabled: flag(env.JARVIS_ENABLED, "JARVIS_ENABLED"),
+    jarvisApprovalMonitorEnabled: flag(env.JARVIS_APPROVAL_MONITOR_ENABLED ?? "true","JARVIS_APPROVAL_MONITOR_ENABLED"),
+    jarvisApprovalRemindersEnabled: flag(env.JARVIS_APPROVAL_REMINDERS_ENABLED,"JARVIS_APPROVAL_REMINDERS_ENABLED"),
+    approvalMonitor: monitorSettings(env),
     jarvisAutoAnalyze: flag(env.JARVIS_AUTO_ANALYZE, "JARVIS_AUTO_ANALYZE"),
     jarvisAutoApprovals: flag(env.JARVIS_AUTO_APPROVALS, "JARVIS_AUTO_APPROVALS"),
     jarvisApprovalReviewEnabled: flag(env.JARVIS_APPROVAL_REVIEW_ENABLED, "JARVIS_APPROVAL_REVIEW_ENABLED"),

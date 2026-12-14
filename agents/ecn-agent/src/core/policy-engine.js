@@ -2,6 +2,10 @@
 export function policyMode(type, config) {
   if (!config.jarvisEnabled) return "DISABLED";
   switch (type) {
+    case "approval.monitor":
+      return config.jarvisApprovalMonitorEnabled ? "AUTO" : "DISABLED";
+    case "approval.remind":
+      return config.jarvisApprovalMonitorEnabled && config.jarvisApprovalRemindersEnabled ? "CONFIRM" : "DISABLED";
     case "archive.analyze":
       return config.jarvisArchiveEnabled ? "MANUAL" : "DISABLED";
     case "archive.publish":

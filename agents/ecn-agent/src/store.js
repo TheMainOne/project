@@ -6,6 +6,7 @@ import { createAiBudget } from "./core/ai-budget.js";
 import { commentEntries, commentFingerprints, commentRevision, summarizeComments } from "./comments.js";
 import { createTaskStore } from "./core/task-store.js";
 import { communicationStore } from "./communication/store.js";
+import { observeApprovals } from "./approval-monitor/tracking.js";
 
 const TERMINAL = new Set(["Complete and Closed", "Deleted/Canceled", "Declined"]);
 
@@ -36,7 +37,7 @@ function attachmentFingerprints(row) {
   return new Map((row.attachments || []).map(attachment => [attachment.id, JSON.stringify(attachment)]));
 }
 
-export function openStore(filename, sheetId, { operations, jarvisEnabled = false, jarvisContextVersion = () => "", jarvisNow = Date.now } = {}) {
+export function openStore(filename, sheetId, { operations, jarvisEnabled = false, approvalMonitorEnabled = jarvisEnabled, jarvisContextVersion = () => "", jarvisNow = Date.now } = {}) {
   if (!operations) mkdirSync(dirname(filename), { recursive: true });
   const db = operations?.database("main") ?? new DatabaseSync(filename);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;");
@@ -179,6 +180,13 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
         const commentsBaseline = sheet.commentsLoaded === true && getMeta("commentsInitialized") !== true;
         const attachmentsBaseline = sheet.attachmentsLoaded === true && getMeta("attachmentsInitialized") !== true;
         const previous = new Map(db.prepare("SELECT id, hash, snapshot FROM rows").all().map(row => [row.id, row]));
+        const now = new Date().toISOString();
+        const old=getMeta("approvalTracking");
+        if (approvalMonitorEnabled || old) {
+          const next=observeApprovals(sheet.rows,old,now,getMeta("lastSyncAt"),
+            id=>previous.has(id) ? JSON.parse(previous.get(id).snapshot) : null);
+          if (JSON.stringify(old)!==JSON.stringify(next)) putMeta("approvalTracking",next);
+        }
         let added = 0;
         let changed = 0;
         const commentChanges = { added: 0, edited: 0, removed: 0 };
@@ -244,7 +252,6 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
           db.prepare("DELETE FROM rows WHERE id = ?").run(id);
           db.prepare("DELETE FROM comment_views WHERE row_id = ?").run(id);
         }
-        const now = new Date().toISOString();
         if (jarvis) {
           saveTaskInputs(sheet.rows, taskContext(sheet.commentsLoaded || getMeta("commentsInitialized"), sheet.attachmentsLoaded || getMeta("attachmentsInitialized")));
         } else if (getMeta("jarvisAppliedContext")) {

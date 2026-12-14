@@ -44,8 +44,14 @@ export function createCommentService({ filename, operations, sheetId, store, wri
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL; CREATE TABLE IF NOT EXISTS comment_operations (" +
     "sheet_id TEXT NOT NULL, id TEXT NOT NULL, row_id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(sheet_id,id));");
   db.exec("CREATE INDEX IF NOT EXISTS comment_followups_by_row ON comment_operations(sheet_id,row_id) WHERE json_type(result,'$.followup')='object'");
+  db.exec("CREATE INDEX IF NOT EXISTS approval_reminders_by_row ON comment_operations(sheet_id,row_id) WHERE json_type(result,'$.approvalReminder')='object'");
   const rowFollowups = db.prepare("SELECT result FROM comment_operations WHERE sheet_id=? AND row_id=? " +
     "AND json_type(result,'$.followup')='object' AND json_extract(result,'$.status')<>'rejected'");
+  const approvalHistory = db.prepare("SELECT row_id AS rowId, result FROM comment_operations WHERE sheet_id=? AND row_id=? " +
+    "AND json_type(result,'$.approvalReminder')='object' ORDER BY json_extract(result,'$.createdAt') DESC");
+  function approvalReminders(rowId) {
+    return approvalHistory.all(sheetId,rowId).map(operationFrom);
+  }
   const inFlight = new Map();
   const checks = new Map();
   let stopped = false;
@@ -63,9 +69,19 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     }
     return operation;
   }
-  function forPanel({ expected, followup, ...operation }) { return operation; }
+  function forPanel({ expected, followup, approvalReminder, ...operation }) { return operation; }
   function followupIds(row,ownerEmail) {
     const ids = new Set();
+    // Approval reminders are never new requests for the automatic follow-up agent.
+    for (const operation of approvalReminders(row.id)) {
+      if (operation.status==="rejected") continue;
+      if (operation.commentId) ids.add(operation.commentId);
+      else for (const thread of row.discussions || []) for (const comment of thread.comments) {
+        if (comment.author?.email?.trim().toLowerCase()===ownerEmail &&
+            Math.abs(Date.parse(comment.createdAt)-Date.parse(operation.createdAt))<=5*60_000 &&
+            commentVerification({text:comment.text}).textHash===operation.expected.textHash) ids.add(comment.id);
+      }
+    }
     for (const record of rowFollowups.all(sheetId,row.id)) {
       const operation = JSON.parse(record.result);
       const mark = operation.followup;
@@ -147,7 +163,8 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     get,
     verify,
     followupIds,
-    async submit(value, beforeReply, {followup = false, automatic = false} = {}) {
+    approvalReminders,
+    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder} = {}) {
       const input = validateComment(value);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         rowId: input.rowId, discussionId: input.discussionId, text: input.text,
@@ -162,9 +179,13 @@ export function createCommentService({ filename, operations, sheetId, store, wri
       if (followup && (!input.discussionId || typeof beforeReply!=="function")) {
         throw new CommentRequestError(409,"Для напоминания нужна проверка исходного обсуждения.");
       }
+      if (approvalReminder && (input.discussionId || input.file || automatic || typeof beforeReply!=="function")) {
+        throw new CommentRequestError(409,"Для напоминания по согласованию нужна сверка строки.");
+      }
       const row = checkRow(input);
       const pending = { id: input.operationId, rowId: input.rowId, status: "pending", createdAt: new Date().toISOString(),
         expected: commentVerification(input) };
+      if (approvalReminder) pending.approvalReminder=approvalReminder;
       if (followup) {
         const thread = row.discussions.find(t=>t.id===input.discussionId);
         pending.followup = {threadId:thread.id, automatic, previousMatches:thread.comments.filter(c=>c.text===input.text).map(c=>c.id)};
@@ -204,7 +225,8 @@ export function createCommentService({ filename, operations, sheetId, store, wri
           operation = save({ ...pending, ...receiptIds(error.receipt), status: known && error.code !== "write_uncertain" ? "rejected" : "uncertain",
             error: known ? error.message : "Не удалось подтвердить отправку. Проверь обсуждение в Smartsheet перед повторной отправкой." });
         }
-        if (automatic && operation.status==="sent") recordEvent("followup_auto_sent","Автоматическое напоминание подтверждено чтением Smartsheet.",input.rowId);
+        if (approvalReminder && operation.status==="sent") recordEvent("approval_reminder_sent","Подтверждено напоминание по согласованию · "+approvalReminder.department+".",input.rowId);
+        else if (automatic && operation.status==="sent") recordEvent("followup_auto_sent","Автоматическое напоминание подтверждено чтением Smartsheet.",input.rowId);
         else recordEvent(operation.status === "sent" ? "comment_sent" : "comment_send_error",
           operation.status === "sent" ? "Комментарий" + (input.file ? " с файлом" : "") + " отправлен в Smartsheet." : operation.error, input.rowId);
         if (operation.status !== "rejected") refreshSnapshot();

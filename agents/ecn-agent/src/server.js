@@ -1,5 +1,6 @@
 import { createFollowups } from "./followups.js";
 import { createApprovals } from "./approvals.js";
+import { createApprovalMonitor } from "./approval-monitor/service.js";
 import { createArchiveService } from "./archive/service.js";
 import { connectKnowledge } from "./knowledge/mongo-store.js";
 import { openOperations } from "./operations/runtime.js";
@@ -67,6 +68,7 @@ try {
   }
   store = openStore(config.databasePath, config.sheetId, {
     operations,
+    approvalMonitorEnabled:policyMode("approval.monitor",config)==="AUTO",
     jarvisEnabled: config.jarvisEnabled,
     jarvisContextVersion: () => analysisContextVersion(config),
   });
@@ -116,7 +118,9 @@ try {
     const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
     jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
   }
-  server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, archive,
+  const approvalMonitor=policyMode("approval.monitor",config)==="AUTO" ?
+    createApprovalMonitor({config,store,comments,reader,monitor,approvals}) : null;
+  server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, archive, approvalMonitor,
     telegram:{status:()=>telegram.status()} });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

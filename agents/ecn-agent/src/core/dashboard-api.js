@@ -1,5 +1,6 @@
 import { AiError } from "../ai/attachments.js";
 import { SmartsheetError } from "../smartsheet.js";
+import { CommentRequestError } from "../comment-service.js";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBody = 65536;
 const messages = {
@@ -54,10 +55,21 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area === "approval-monitor") {
+      if (!approvalMonitor || command!==undefined || extra.length) fail(404);
+      if (req.method==="GET" && !id) return sendJson(res,200,await approvalMonitor.overview());
+      if (req.method!=="POST" || !["confirm","verify"].includes(id)) fail(404);
+      const input=await readInput(req,origin);
+      const keys=id==="confirm" ? ["rowId","department","basis","text"] : ["rowId","department","operationId"];
+      if (!fields(input,keys) || !keys.every(k=>typeof input[k]==="string" && input[k].trim()) ||
+          !/^[1-9]\d{0,18}$/.test(input.rowId) || input.department.length>200 ||
+          (id==="verify" ? !validId(input.operationId) : (!/^[a-f0-9]{64}$/.test(input.basis) || input.text.length>10000))) fail(400);
+      return sendJson(res,200,await approvalMonitor[id](input));
+    }
     if (area === "archive") {
       if (!archive || command !== undefined || extra.length) fail(404);
       if (req.method === "GET" && !id) return sendJson(res,200,await archive.list(url.searchParams));
@@ -73,7 +85,9 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     if (extra.length || (id !== undefined && !validId(id))) fail(404);
     if (req.method === "GET") {
       if (area === "status" && !id) {
-        return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled: canPropose,...(telegram ? {telegram:telegram.status()} : {}) });
+        return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
+          ...(approvalMonitor ? {approvalMonitorEnabled:true,approvalSummary:approvalMonitor.summary()} : {}),
+          ...(telegram ? {telegram:telegram.status()} : {}) });
       }
       if (area === "tasks" && !id) return sendJson(res, 200, await jarvis.listTasks());
       if (area === "tasks" && id && (!command || command === "actions")) {
@@ -102,6 +116,8 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     fail(404);
   } catch (error) {
+    if (area==="approval-monitor" && error instanceof CommentRequestError)
+      return sendJson(res,error.status,{error:error.message});
     if (area === "archive" && (error instanceof AiError || error instanceof SmartsheetError))
       return sendJson(res,error instanceof AiError ? error.status : 502,{error:error.message});
     const status = Number.isInteger(error?.status) && Object.hasOwn(messages, error.status) ? error.status : 500;
