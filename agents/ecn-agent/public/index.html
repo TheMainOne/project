@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/grid.css">
   <link rel="stylesheet" href="/row-dialog.css">
   <script src="/app.js" type="module"></script>
+  <link rel="stylesheet" href="/i18n.css">
+  <script type="module" src="/i18n.js"></script>
 </head>
 <body class="sheet-app">
   <aside class="rail" aria-label="Навигация">
@@ -35,7 +37,7 @@
         <a href="/approvals">На согласование</a><a href="/followups">Follow-up <b id="followup-count">0</b></a>
       </nav>
       <div class="sheet-heading"><img src="/sheet-icon.svg" width="20" height="20" alt=""><h1>Engineering Change Form</h1></div>
-      <div class="header-right"><span id="connection" class="connection"><i></i><span>Подключение</span></span><a id="sheet-original" class="sheet-original" target="_blank" rel="noopener noreferrer" hidden>Smartsheet <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h6v6m0-6-10 10M10 5H5v15h15v-5"/></svg></a></div>
+      <div class="header-right"><div id="language-switch" role="group" aria-label="Language"><button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button></div><span id="connection" class="connection"><i></i><span>Подключение</span></span><a id="sheet-original" class="sheet-original" target="_blank" rel="noopener noreferrer" hidden>Smartsheet <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h6v6m0-6-10 10M10 5H5v15h15v-5"/></svg></a></div>
     </header>
     <div class="toolbar">
       <div id="view-switch" class="view-switch" role="group" aria-label="Вид ECN"><button id="view-table" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>Таблица</button><button id="view-cards" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="11" rx="1"/><rect x="3" y="15" width="7" height="5" rx="1"/></svg>Карточки</button></div><strong id="view-name" class="view-label" hidden>Журнал</strong>

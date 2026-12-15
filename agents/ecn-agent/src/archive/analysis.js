@@ -1,3 +1,4 @@
+import { language } from "../i18n.js";
 import { createKnowledgeSearch, digest } from "../ai/knowledge.js";
 import { isSimpleCsd } from "../csd-approvals.js";
 import { csdRule, parseMatrixSection } from "../routing/evidence.js";
@@ -51,9 +52,14 @@ export function createArchiveAnalysis(kb) {
   };
 }
 
-export function observedStatement(row) {
-  const facts = [["approved","согласовали"],["declined","отклонили"],["submitted","получили на согласование"]]
+export function observedStatement(row,outputLanguage=language()) {
+  const english=outputLanguage==="en";
+  const labels=english ? [["approved","approved"],["declined","declined"],["submitted","submitted for approval"]] :
+    [["approved","согласовали"],["declined","отклонили"],["submitted","получили на согласование"]];
+  const facts = labels
     .map(([value,verb]) => {const names=departments(row,value);return names.length ? verb + " — " + names.join(", ") : "";}).filter(Boolean);
+  if (english) return facts.length ? "ECN "+row.number+" · "+facts.join(". ")+"." :
+    "ECN "+row.number+" has no departmental Pre-Approval results.";
   return facts.length ? "В ECN " + row.number + " " + facts.join(". ") + "." :
     "В ECN " + row.number + " результат Pre-Approval по подразделениям не указан.";
 }
@@ -96,8 +102,10 @@ export function archiveDocument(data, revision) {
   const {row,statement,referenceId} = data;
   const id = "archive:" + row.id;
   const reference = data.references.find(r => r.id === referenceId);
+  // Publishing other records must not rewrite this evidence or change the
+  // knowledge fingerprint just because the coordinator switched languages.
   const archive = {id:row.id,number:row.number,description:row.description,site:row.site,ecnType:row.ecnType,
-    itemNumber:row.itemNumber,completed:row.completed,link:row.link,referenceId,statement,observed:observedStatement(row)};
+    itemNumber:row.itemNumber,completed:row.completed,link:row.link,referenceId,statement,observed:observedStatement(row,"ru")};
   // Keep assignment facts separate from searchable prose, UI precedent cards
   // and model inputs. Only current department addresses can resolve these keys.
   const preApproval = {

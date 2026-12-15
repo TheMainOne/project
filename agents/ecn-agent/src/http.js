@@ -8,6 +8,8 @@ import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 import { AiError } from "./ai/reviews.js";
 import { OperationalError } from "./operations/model.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
+import { language, withLanguage } from "./i18n.js";
+import { localizePage, localizeResponse } from "./locales/presentation.js";
 
 function smartsheetErrorStatus(error) {
   return ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
@@ -15,6 +17,8 @@ function smartsheetErrorStatus(error) {
 
 export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor }) {
   const files = new Map([
+    ["/i18n.js", ["i18n.js", "text/javascript; charset=utf-8"]],
+    ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
     ["/followups", ["followups.html", "text/html; charset=utf-8"]],
@@ -53,15 +57,19 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     url, { type, body: readFileSync(join(config.publicDirectory, file)) },
   ]));
 
+  const selectedLanguage=()=>(store?.getMeta?.("language") || config.language)==="en" ? "en" : "ru";
   function sendJson(res, status, body) {
-    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify(body));
+    const lang=res.getHeader("Content-Language") || selectedLanguage();
+    const data=JSON.stringify(localizeResponse(body,lang));
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Language":lang });
+    res.end(data);
   }
 
   function attachmentError(res, status, message) {
-    const escaped = message.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+    const escaped = localizeResponse({error:message},language()).error.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
     res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" });
-    res.end('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вложение ECN</title><h1>Не удалось открыть вложение</h1><p>' + escaped + '</p><p><a href="/">Вернуться к панели ECN</a></p></html>');
+    const page='<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вложение ECN</title><h1>Не удалось открыть вложение</h1><p>{error}</p><p><a href="/">Вернуться к панели ECN</a></p></html>';
+    res.end(localizePage(page,language()).replace("{error}",()=>escaped));
   }
 
   return createServer(async (req, res) => {
@@ -83,14 +91,46 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res, 403, { error: "Запрос разрешён только из локальной панели." });
       }
       const url = new URL(req.url, origin);
-      if (url.pathname.startsWith("/api/") && config.operations) await config.operations.refresh();
+      if (config.operations && url.pathname.startsWith("/api/")) await config.operations.refresh();
+      else if (config.operations && assets.get(url.pathname)?.type.startsWith("text/html")) {
+        // The dashboard must still open to report an outage. Use the local
+        // projection for its language until the next successful API refresh.
+        try { await config.operations.refresh(); } catch (error) { if (!(error instanceof OperationalError)) throw error; }
+      }
+      return await withLanguage(selectedLanguage(),()=>serve(req,res,url,origin));
+    } catch (error) {
+      if (error instanceof CommentRequestError || error instanceof AiError || error instanceof OperationalError) return sendJson(res, error.status, { error: error.message });
+      if (error instanceof SmartsheetError) return sendJson(res, smartsheetErrorStatus(error), { error: error.message });
+      return sendJson(res, 500, { error: "Не удалось выполнить операцию в локальной панели." });
+    }
+  });
+
+  async function serve(req,res,url,origin) {
+      res.setHeader("Content-Language",language());
+      if (url.pathname==="/api/language" && req.method==="POST") {
+        if (req.headers.origin!==origin || req.headers["x-ecn-ui"]!=="1") return sendJson(res,403,{error:"Используй локальную панель."});
+        if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
+        let value="";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          value+=chunk;
+          if (value.length>128) return sendJson(res,413,{error:"Слишком большой запрос."});
+        }
+        let input;
+        try {input=JSON.parse(value);} catch {return sendJson(res,400,{error:"Некорректный JSON."});}
+        if (!input || !["en","ru"].includes(input.language) || Object.keys(input).length!==1)
+          return sendJson(res,400,{error:"Укажи язык en или ru."});
+        store.setLanguage(input.language);
+        res.setHeader("Content-Language",input.language);
+        return sendJson(res,200,{language:input.language});
+      }
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
         return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, archive, approvalMonitor, actionsEnabled: config.jarvisActionsEnabled });
       }
       if (req.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);
         res.writeHead(200, { "Content-Type": asset.type });
-        res.end(asset.body);
+        res.end(asset.type.startsWith("text/html") ? localizePage(asset.body.toString("utf8"),language()) : asset.body);
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/state") {
@@ -302,10 +342,5 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res, 202, { ok: true });
       }
       return sendJson(res, 404, { error: "Маршрут не найден." });
-    } catch (error) {
-      if (error instanceof CommentRequestError || error instanceof AiError || error instanceof OperationalError) return sendJson(res, error.status, { error: error.message });
-      if (error instanceof SmartsheetError) return sendJson(res, smartsheetErrorStatus(error), { error: error.message });
-      return sendJson(res, 500, { error: "Не удалось выполнить операцию в локальной панели." });
-    }
-  });
+  }
 }

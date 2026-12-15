@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { APPROVALS } from "../smartsheet.js";
 
 const weekdays=[
@@ -90,7 +91,7 @@ export function reminderTime(at,{days,weekday},zone) {
   const p=localParts(at,zone);
   const midnight=Date.UTC(p.year,p.month-1,p.day);
   const count=Number.isInteger(weekday) ? (weekday-new Date(midnight).getUTCDay()+7)%7 || 7 : days;
-  if(!Number.isInteger(count) || count<1 || count>365)throw new Error("Invalid reminder interval");
+  if(!Number.isInteger(count) || count<1 || count>365)throw new Error(t("Некорректный интервал напоминания.","Invalid reminder interval"));
   const wall=midnight+count*86400000+9*3600000;
   let instant=wall;
   // Resolve 09:00 in the work timezone across both daylight-saving transitions.

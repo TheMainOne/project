@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { commentEntries } from "../comments.js";
 import { APPROVALS } from "../smartsheet.js";
 import { localDay } from "./clock.js";
@@ -52,15 +53,15 @@ function approvalRequest(text) {
 function delayReason(text) {
   if (/\b(?:no longer (?:waiting|blocked|need)|nothing (?:is )?missing|already approved|no (?:more )?(?:questions|issues)|no need|do(?: not|n't) need)\b/i.test(text)) return "";
   if (/\b(?:out of (?:the )?office|on (?:leave|vacation))\b/i.test(text))
-    return "Возможная причина задержки — отсутствие сотрудника.";
+    return t("Возможная причина задержки — отсутствие сотрудника.","The approver may be out of the office.");
   if (/\b(?:awaiting|waiting (?:for|on))\s+(?!(?:your |the )?approval\b)|\b(?:on hold|blocked|missing|unable to approve|can(?:not|'t) approve|delayed (?:by|due to))\b/i.test(text) ||
       /(?:не могу согласовать|жду (?:ответ|черт[её]ж|данны|информац))/iu.test(text))
-    return "Возможная причина задержки — ожидание данных или другое препятствие.";
+    return t("Возможная причина задержки — ожидание данных или другое препятствие.","Missing information or another issue may be holding up approval.");
   if (/\b(?:clarif(?:y|ication)|before I can approve|need more information)\b/i.test(text) ||
       /(?:уточните|нуж(?:ен|на|ны) (?:черт[её]ж|данные|информация|спецификация))/iu.test(text) ||
       (/\b(?:need|require|please (?:send|provide|confirm|share|attach|check|specify)|can you|could you|would you|what|which|where|how)\b/i.test(text) &&
        /\b(?:drawings?|spec(?:ification)?s?|prints?|revision|versions?|details?|materials?|documentation|attachments?|data|information|BOM|artwork|dimensions?|prices?|cost|samples?|labels?|files?)\b/i.test(text)))
-    return "Возможная причина задержки — нужны уточнения или документы.";
+    return t("Возможная причина задержки — нужны уточнения или документы.","The approver may need clarification or additional documents.");
   return "";
 }
 
@@ -89,7 +90,7 @@ export function approvalComments(row, {email,department,since,ownerEmail,timeZon
   const empty = {comments:[],lastReminderAt:null,replyPending:false};
   if (!start) return empty;
   const entries = commentEntries(row).map(c=>({
-    from:clean(c.author?.email),author:c.author?.name || c.author?.email || "Комментарий",
+    from:clean(c.author?.email),author:c.author?.name || c.author?.email || t("Комментарий","Comment"),
     at:c.createdAt,text:c.text || "",
   })).concat(fieldEntries(row));
   const relevant = [];

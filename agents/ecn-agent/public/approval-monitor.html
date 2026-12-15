@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/jarvis.css">
   <link rel="stylesheet" href="/approval-monitor.css">
   <script type="module" src="/approval-monitor.js"></script>
+  <link rel="stylesheet" href="/i18n.css">
+  <script type="module" src="/i18n.js"></script>
 </head>
 <body>
   <header class="app-header">
@@ -16,7 +18,7 @@
       <a href="/jarvis">Command Center</a><a href="/">Лист ECN</a>
       <a href="/approvals">На согласование</a><a href="/followups">Follow-up</a>
     </nav>
-  </header>
+  <div id="language-switch" role="group" aria-label="Language"><button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button></div></header>
   <main>
     <div class="page-title"><h1>Контроль согласований</h1><button id="refresh">Обновить</button></div>
     <div class="system" id="system">Загрузка согласований…</div>

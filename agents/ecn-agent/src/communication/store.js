@@ -1,8 +1,9 @@
+import { t } from "../i18n.js";
 import { CommentRequestError } from "../comment-service.js";
 import { channels, defaultStyle } from "./topics.js";
 
-const changed=()=>{throw new CommentRequestError(409,"Вопрос или отметка ответа изменились. Обнови список.");};
-const invalid=()=>{throw new CommentRequestError(400,"Проверь канал, текст и версию вопроса.");};
+const changed=()=>{throw new CommentRequestError(409,t("Вопрос или отметка ответа изменились. Обнови список.","The question or its response status changed. Refresh the list."));};
+const invalid=()=>{throw new CommentRequestError(400,t("Проверь канал, текст и версию вопроса.","Check the channel, text and question version."));};
 const keyPattern=/^[a-f0-9]{64}$/;
 
 export function communicationStore(db,transaction) {

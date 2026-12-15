@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 const defaultZone = "America/New_York";
 const dayMs = 86400000;
 const formatters = new Map();
@@ -70,14 +71,14 @@ export function monitorSettings(env={}) {
   const thresholds = values.map(Number);
   if (values.length !== 3 || values.some((value,i)=>!/^[1-9]\d*$/.test(value) ||
       !Number.isSafeInteger(thresholds[i]) || (i>0 && thresholds[i]<=thresholds[i-1]))) {
-    throw new Error("Для JARVIS_APPROVAL_MONITOR_DAYS укажи три возрастающих целых числа рабочих дней, например 3,5,10.");
+    throw new Error(t("Для JARVIS_APPROVAL_MONITOR_DAYS укажи три возрастающих целых числа рабочих дней, например 3,5,10.","Set JARVIS_APPROVAL_MONITOR_DAYS to three increasing whole numbers of business days, such as 3,5,10."));
   }
   const timeZone = String(env.JARVIS_APPROVAL_MONITOR_TZ ?? "").trim() || defaultZone;
-  if (!calendar(timeZone)) throw new Error("Для JARVIS_APPROVAL_MONITOR_TZ укажи часовой пояс IANA, например America/New_York.");
+  if (!calendar(timeZone)) throw new Error(t("Для JARVIS_APPROVAL_MONITOR_TZ укажи часовой пояс IANA, например America/New_York.","Set JARVIS_APPROVAL_MONITOR_TZ to an IANA time zone such as America/New_York."));
   const dates = String(env.JARVIS_APPROVAL_MONITOR_HOLIDAYS ?? "").trim();
   const holidays = dates ? [...new Set(dates.split(",").map(s=>s.trim()))] : [];
   if (holidays.some(date=>dateIndex(date)===null)) {
-    throw new Error("Для JARVIS_APPROVAL_MONITOR_HOLIDAYS укажи даты в формате YYYY-MM-DD через запятую.");
+    throw new Error(t("Для JARVIS_APPROVAL_MONITOR_HOLIDAYS укажи даты в формате YYYY-MM-DD через запятую.","Set JARVIS_APPROVAL_MONITOR_HOLIDAYS to a comma-separated list of dates in YYYY-MM-DD format."));
   }
   return {thresholds,timeZone,holidays};
 }

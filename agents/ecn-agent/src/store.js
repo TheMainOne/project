@@ -135,6 +135,10 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
     },
     refreshJarvisSources,
     readRows,
+    setLanguage(value) {
+      if (!["en","ru"].includes(value)) throw new RangeError("Expected en or ru");
+      putMeta("language",value);
+    },
     followupAnalysis(rowId,email,basis) {
       const match = readAnalysis.get(rowId,email,basis);
       return match ? JSON.parse(match.result) : null;

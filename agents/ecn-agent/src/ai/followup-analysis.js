@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { createHash } from "node:crypto";
 import { AiError } from "./attachments.js";
 import { modelIdentity, requestStructured } from "./openai.js";
@@ -51,8 +52,8 @@ export function buildHistory(row, config, now = Date.now(), followupIds = new Se
   const data = {ecn:row.ecnNumber, owner:config.followupEmail, item:row.itemNumber || "", description:row.description || "", fields, comments};
   const basis = hash([RULE_VERSION,modelIdentity(config),row.id,data,...(config.jarvisCommunicationEnabled ? ["communication-1"] : [])]);
   const inputSize = Buffer.byteLength(JSON.stringify(data));
-  const problem = inputSize > 240_000 ? "История превышает размер одного разбора. Переписка целиком не проверена." :
-    comments.some(c => !Number.isFinite(requestTime(c))) ? "В переписке есть комментарий без достоверной даты." : "";
+  const problem = inputSize > 240_000 ? t("История превышает размер одного разбора. Переписка целиком не проверена.","This conversation exceeds the size limit for a single review. The full history could not be checked.") :
+    comments.some(c => !Number.isFinite(requestTime(c))) ? t("В переписке есть комментарий без достоверной даты.","The discussion contains a comment without a reliable date.") : "";
   return {data,basis,problem};
 }
 
@@ -74,7 +75,7 @@ const instructions = communication => [
     "An existing agent reminder for the latest request should retire that follow-up; a later genuinely new owner request can reopen it. No periodic reminder chains.",
   "Every nonempty own comment with reminder=false must be in requests or nonRequests. Only original own requests go in requests; own statements, FYIs, answers and cancellations go in nonRequests, and can still be evidence. Ignore a generated reminder as an origin. If you cannot determine whether an apparent request needs action, record an uncertain topic.",
   "Explicitly account for every colleague comment and every generated reminder across all threads, even after the last owner request. Cite it as evidence in the topics it affects; put its ID in unrelated only if it truly has no bearing on any topic. This includes separate replies. The same answer can be cited in several topics. Do not treat an acknowledgement as a reason to re-contact someone if their response already covers the issue.",
-  "subject and reason are concise Russian text, say what is pending or who answered what. Every topic must cite real evidence IDs with short, EXACT verbatim quotes from their text. For resolved, cite the actual later answer or relevant field, not merely the original request. For open, cite at least the newest request; if part was answered also cite that answer. For uncertain, cite the ambiguity. A date inside a mixed updates field matters; stale entries are not evidence for a reopened question.",
+  "subject and reason are concise "+t("Russian","English")+" text, say what is pending or who answered what. Every topic must cite real evidence IDs with short, EXACT verbatim quotes from their text. For resolved, cite the actual later answer or relevant field, not merely the original request. For open, cite at least the newest request; if part was answered also cite that answer. For uncertain, cite the ambiguity. A date inside a mixed updates field matters; stale entries are not evidence for a reopened question.",
   "For a relevant empty comment (which may have had a file), use its ID with an empty quote in an uncertain topic when the answer cannot be established. Do not infer its contents.",
   "For open only: write one short, friendly question in everyday professional English, as to a colleague in an existing Smartsheet thread. Start with the specific thing you still need. For example: 'Did the customer notifications go out?' or 'Which drawing revision should we use?' Keep relevant part numbers, revisions, qualifications, timing and who is responsible. If the original asks whether to act, keep it a decision question. If it asks whether something already happened, ask about completion. Omit this row's ECN number, any stock opener ('Following up', 'Just checking in'), greeting, sign-off, urgency or recap. Use an identifier for another ECN only if needed to distinguish it.",
   "The question contains no @mentions, email addresses, links, promises, invented numbers, instructions outside the ECN or claims of actions taken. The recipients array lists only the people still needed, drawn from explicit @email mentions in the grouped requests. Leave out people who are only copied. Use [] if none is appropriate. For resolved/uncertain, question is empty and recipients is []. Do not invent IDs. Return only the requested structure.",
@@ -140,7 +141,7 @@ export function verifyTopics(result,data,communication=false) {
       const emptyReply = source.thread && !source.text.trim() && topic.status==="uncertain" && ref.quote==="";
       if (!emptyReply && (!bounded(ref.quote,700) || !normalize(source.text).includes(normalize(ref.quote)))) invalid();
       cited.add(source.id);
-      return {id:source.id,label:source.label || source.name || source.author || "Комментарий", at:source.createdAt || null, day:source.date || null, quote:normalize(ref.quote)};
+      return {id:source.id,label:source.label || source.name || source.author || t("Комментарий","Comment"), at:source.createdAt || null, day:source.date || null, quote:normalize(ref.quote)};
     });
     if (!Array.isArray(topic.recipients) || topic.recipients.some(e=>typeof e !== "string") || typeof topic.question !== "string") invalid();
     const recipients = [...new Set(topic.recipients.map(e=>e.toLowerCase()))];
@@ -158,7 +159,7 @@ export function verifyTopics(result,data,communication=false) {
         (!communication && source.own && source.reminder && source.thread === latest.thread && Date.parse(source.createdAt) > requestTime(latest));
     })) {
       status = "uncertain";
-      reason = "Приведённое основание не подтверждает ответ после последней просьбы.";
+      reason = t("Приведённое основание не подтверждает ответ после последней просьбы.","The cited evidence does not establish that anyone answered the latest request.");
     }
     return {subject:topic.subject.trim(),status,reason,evidence,sourceId:latest.id.slice(1),discussionId:latest.thread,...(communication ? {requestQuote} : {}),
       requestIds:ids,created:Date.parse(latest.createdAt),requestCount:ids.length,original:latest.text, since:requestTime(latest),recipients,question:topic.question.trim()};

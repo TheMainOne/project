@@ -1,0 +1,38 @@
+#language-switch {
+  display:inline-flex;
+  flex:none;
+  align-items:center;
+  vertical-align:middle;
+  overflow:hidden;
+  border:1px solid #b9c7db;
+  border-radius:5px;
+  background:#fff;
+}
+#language-switch button {
+  appearance:none;
+  border:0;
+  border-radius:0;
+  margin:0;
+  cursor:pointer;
+  padding:6px 9px;
+  font:600 12px/1.25 "Segoe UI",Arial,sans-serif;
+  color:#294562;
+  background:#fff;
+}
+#language-switch button:hover {background:#e5effb}
+#language-switch button[aria-pressed=true] {background:#275da5;color:#fff;cursor:default}
+#language-switch button:focus-visible {outline:2px solid #e69223;outline-offset:-2px}
+#language-switch[aria-busy] {opacity:.6}
+.app-header #language-switch {margin-left:auto}
+.app-header nav {min-width:0}
+.followups-page #language-switch {float:right}
+.sheet-app .sheet-header .sheet-menu {flex-wrap:wrap}
+@media(max-width:680px) {
+  html[lang=en] td:last-child .days[data-single]::after {content:" business day"}
+}
+@media(max-width:800px) {
+  .app-header {flex-wrap:wrap;gap:10px}
+  .app-header nav {order:3;flex-basis:100%}
+  .sheet-app .header-right {flex-wrap:wrap}
+  #language-switch button {padding:5px 7px;font-size:11px}
+}

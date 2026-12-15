@@ -1,3 +1,4 @@
+import { language, withLanguage } from "../i18n.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -11,7 +12,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   if (!config.operations) mkdirSync(dirname(config.reviewDatabasePath), { recursive:true });
   const db = config.operations?.database("reviews") ?? new DatabaseSync(config.reviewDatabasePath);
   db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS ai_reviews (sheet TEXT NOT NULL,row_id TEXT NOT NULL,cache_key TEXT NOT NULL,body TEXT NOT NULL,last_used INTEGER NOT NULL,PRIMARY KEY(sheet,row_id,cache_key));");
-  const latest = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? ORDER BY last_used DESC, rowid DESC LIMIT 1");
+  const latest = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? ORDER BY (json_extract(body,'$.basis')=?) DESC, (COALESCE(json_extract(body,'$.language'),'ru')=?) DESC, last_used DESC, rowid DESC LIMIT 1");
   const cached = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? AND cache_key=?");
   const save = db.prepare("INSERT INTO ai_reviews(sheet,row_id,cache_key,body,last_used) VALUES (?,?,?,?,(SELECT COALESCE(MAX(last_used),0)+1 FROM ai_reviews WHERE sheet=? AND row_id=?)) ON CONFLICT(sheet,row_id,cache_key) DO UPDATE SET last_used=excluded.last_used");
   const inFlight = new Map();
@@ -38,7 +39,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   }
   function status(rowId) {
     const ctx = current(rowId);
-    const hit = latest.get(config.sheetId,rowId);
+    const hit = latest.get(config.sheetId,rowId,ctx.snap.basis,language());
     return summarize(rowId,ctx,hit && JSON.parse(hit.body));
   }
   async function work(rowId, ctx, ids, beforeRequest, analystVersion) {
@@ -56,6 +57,9 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
       ensureCurrent();
       const keyParts = [snap.basis,files.map(f => [f.id,f.hash])];
       if (analystVersion !== undefined) keyParts.push({analystVersion});
+      // Keep existing Russian cache entries and the source basis used by pending
+      // confirmations. A manual English analysis gets its own reusable entry.
+      if (language()!=="ru") keyParts.push({language:language()});
       const key = digest(keyParts);
       stage = "чтение сохранённого разбора";
       const hit = cached.get(config.sheetId,rowId,key);
@@ -70,7 +74,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
         const analysis = await requestReview({ key:config.openaiKey,model:config.openaiModel,endpoint:config.openaiResponsesUrl,files,sources,coverage,fetchImpl,signal });
         if (config.knowledgeSource) await config.knowledgeSource.refresh();
         ensureCurrent();
-        result = { id:key,basis:snap.basis,model:config.openaiModel,knowledgeVersion:kb.version,attachmentIds:ids,
+        result = { id:key,language:language(),basis:snap.basis,model:config.openaiModel,knowledgeVersion:kb.version,attachmentIds:ids,
           ...(analystVersion === undefined ? {} : {analystVersion}), createdAt:new Date().toISOString(),sources,coverage,analysis };
       }
       stage = "сохранение результата в SQLite";
@@ -88,13 +92,13 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     const ids=reviewFileIds(input);
     const ctx = current(rowId);
     if (input.basis !== ctx.snap.basis) throw new AiError(409,"Снимок ECN или версия справочника изменились. Проверь данные и повтори разбор.");
-    const job = digest([input.basis,ids,analystVersion]);
+    const job = digest([input.basis,ids,analystVersion,language()]);
     const running = inFlight.get(rowId);
     if (running) {
       if (running.job === job) return running.promise;
       throw new AiError(409,"Для этого ECN уже выполняется разбор с другим набором данных.");
     }
-    const promise = work(rowId,ctx,ids,beforeRequest,analystVersion).finally(() => inFlight.delete(rowId));
+    const promise = withLanguage(language(),()=>work(rowId,ctx,ids,beforeRequest,analystVersion)).finally(() => inFlight.delete(rowId));
     inFlight.set(rowId,{job,promise});
     return promise;
   }

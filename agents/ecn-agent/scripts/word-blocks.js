@@ -1,9 +1,10 @@
+import { cliText } from "./cli-language.js";
 import { crc32, inflateRawSync } from "node:zlib";
 import sax from "./vendor/sax.cjs";
 
 // A DOCX is a ZIP. Read only its main XML part, without extracting to the filesystem.
 function documentXml(zip) {
-  const invalid = () => { throw new Error("Некорректный или неподдерживаемый DOCX. Сохрани документ в обычном формате Word .docx."); };
+  const invalid = () => { throw new Error(cliText("Некорректный или неподдерживаемый DOCX. Сохрани документ в обычном формате Word .docx.","The DOCX file is invalid or unsupported. Save it as a standard Word .docx file.")); };
   let end = zip.length-22;
   for (; end >= Math.max(0,zip.length-65557); end--) {
     if (zip.readUInt32LE(end) === 0x06054b50 && end+22+zip.readUInt16LE(end+20) === zip.length) break;
@@ -40,7 +41,7 @@ export function wordBlocks(bytes) {
   const blocks=[], stack=[];
   let table=null, row=null, cell=null, paragraph=null;
   const parser=sax.parser(true,{xmlns:true,strictEntities:true});
-  parser.ondoctype=() => { throw new Error("DOCTYPE в исходном документе Word не поддерживается."); };
+  parser.ondoctype=() => { throw new Error(cliText("DOCTYPE в исходном документе Word не поддерживается.","DOCTYPE declarations in Word documents are not supported.")); };
   parser.onopentag=node => {
     const parent=stack.at(-1);
     stack.push(node);

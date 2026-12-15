@@ -1,3 +1,4 @@
+import { t as tr } from "./i18n.js";
 import { CommentRequestError } from "./comment-service.js";
 import { normalizeDiscussions, normalizeSheet } from "./smartsheet.js";
 import { AiError } from "./ai/attachments.js";
@@ -10,7 +11,7 @@ function operationKey(...parts) {
   const h = hash(parts);
   return [h.slice(0,8), h.slice(8,12), "4"+h.slice(13,16), "8"+h.slice(17,20), h.slice(20,32)].join("-");
 }
-const changed = () => new CommentRequestError(409,"Переписка или строка изменилась. Обнови данные и сверь очередь перед подтверждением.");
+const changed = () => new CommentRequestError(409,tr("Переписка или строка изменилась. Обнови данные и сверь очередь перед подтверждением.","The discussion or row changed. Refresh the data and check the queue before confirming."));
 
 // Format at display/confirmation time so existing, reviewed topics do not need another AI call.
 function questionForThread(question, ecnNumber) {
@@ -35,7 +36,7 @@ function draftForThread(topics, ecnNumber,style) {
 }
 
 export function createFollowups({store,comments,config,reader,refresh,canAutoSend=()=>false,onDecision,classify = classifyHistory,now = Date.now}) {
-  let running = null, stopped = false, lastError = "", cooldown = 0;
+  let running = null, stopped = false, lastError = null, cooldown = 0;
   const failures = new Map();
   const shutdown = new AbortController();
   const settings=()=>config.jarvisCommunicationEnabled && config.jarvisCommunicationModel ? {...config,openaiModel:config.jarvisCommunicationModel} : config;
@@ -89,7 +90,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       const saved = !ctx.problem && store.followupAnalysis(row.id,config.followupEmail,ctx.basis);
       if (!saved) {
         const failure = failures.get(row.id);
-        waiting.push({ecn:row.ecnNumber,rowId:row.id,reason:ctx.problem || (failure?.basis===ctx.basis ? failure.message : "")});
+        waiting.push({ecn:row.ecnNumber,rowId:row.id,reason:ctx.problem || (failure?.basis===ctx.basis ? failure.message() : "")});
         continue;
       }
       const topics=config.jarvisCommunicationEnabled || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
@@ -107,16 +108,16 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       ...(config.jarvisCommunicationEnabled ? {communication:true,requests:requests.sort((a,b)=>a.since-b.since),
         answers:answers.sort((a,b)=>b.version-a.version),style:preferences,sendMode:sendMode()} : {}),
       email:config.followupEmail,days:config.followupDays,model:settings().openaiModel,auto:Boolean(config.followupAiAuto && (!config.jarvisCommunicationEnabled || config.jarvisEnabled)),
-      configured:Boolean(config.openaiKey && config.followupEmail),lastSyncAt:store.getMeta("lastSyncAt"),error:lastError};
+      configured:Boolean(config.openaiKey && config.followupEmail),lastSyncAt:store.getMeta("lastSyncAt"),error:lastError?.() || ""};
   }
 
   async function analyze(manual) {
-    lastError = "";
+    lastError = null;
     if (manual && refresh) {
       const result = await refresh();
-      if (!result?.summary) throw new CommentRequestError(503,"Не удалось обновить снимок Smartsheet. Повтори сверку после восстановления доступа.");
+      if (!result?.summary) throw new CommentRequestError(503,tr("Не удалось обновить снимок Smartsheet. Повтори сверку после восстановления доступа.","Could not refresh the Smartsheet snapshot. Retry the review when access is restored."));
     }
-    if (!store.getMeta("commentsInitialized")) throw new CommentRequestError(409,"Сначала дождись полной загрузки обсуждений ECF.");
+    if (!store.getMeta("commentsInitialized")) throw new CommentRequestError(409,tr("Сначала дождись полной загрузки обсуждений ECF.","Wait for all ECF discussions to load first."));
     for (const row of store.readRows()) {
       if (stopped || (!manual && store.getMeta("paused"))) break;
       const ctx = history(store.row(row.id));
@@ -125,7 +126,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       if (!manual && prev?.basis===ctx.basis && now()<prev.retryAt) continue;
       if (!manual && config.jarvisCommunicationEnabled && !store.tasks?.reserveCommunication(row.id,ctx.basis,
         {dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit})) {
-        failures.set(row.id,{basis:ctx.basis,message:"Ожидает доступной квоты фоновой сверки.",retryAt:0});continue;
+        failures.set(row.id,{basis:ctx.basis,message:()=>tr("Ожидает доступной квоты фоновой сверки.","Waiting for background review quota to become available."),retryAt:0});continue;
       }
       try {
         const signal = AbortSignal.any([shutdown.signal,AbortSignal.timeout(120_000)]);
@@ -137,7 +138,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
         }
       } catch (error) {
         if (stopped) break;
-        const message = error instanceof AiError ? error.message : "ИИ-сверка не завершилась. Проверь подключение и повтори попытку.";
+        const message = ()=>error instanceof AiError ? error.message : tr("ИИ-сверка не завершилась. Проверь подключение и повтори попытку.","The AI review did not finish. Check your connection and try again.");
         failures.set(row.id,{basis:ctx.basis,message,retryAt:now()+30*60_000});
         if (!(error instanceof AiError) || error.status !== 422) {
           lastError = message;
@@ -150,7 +151,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
   function start(manual = true) {
     if (running) return {status:"running"};
     if (stopped || !config.followupEmail || (manual && !config.openaiKey)) {
-      if (manual) throw new CommentRequestError(409,"Для сверки укажи ECN_FOLLOWUP_EMAIL и OPENAI_API_KEY в .env.");
+      if (manual) throw new CommentRequestError(409,tr("Для сверки укажи ECN_FOLLOWUP_EMAIL и OPENAI_API_KEY в .env.","Set ECN_FOLLOWUP_EMAIL and OPENAI_API_KEY in .env to run the review."));
       return;
     }
     if (!manual && store.getMeta("paused")) return;
@@ -163,7 +164,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       if (shouldAnalyze) await analyze(manual);
       if (shouldSend) await sendDue();
     }).catch(error=>{
-      lastError = error instanceof CommentRequestError ? error.message : "Сверка прервана. Проверь доступ к сервисам и локальной базе.";
+      lastError = ()=>error instanceof CommentRequestError ? error.message : tr("Сверка прервана. Проверь доступ к сервисам и локальной базе.","The review was interrupted. Check access to the services and local database.");
     }).finally(()=>{running=null;});
     return {status:"running"};
   }
@@ -178,7 +179,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     }
   }
   function communicationAction(action,input) {
-    if (!config.jarvisCommunicationEnabled || !config.followupEmail) throw new CommentRequestError(403,"Учёт ответов выключен.");
+    if (!config.jarvisCommunicationEnabled || !config.followupEmail) throw new CommentRequestError(403,tr("Учёт ответов выключен.","Reply tracking is disabled."));
     const owner=config.followupEmail,at=new Date(now()).toISOString();
     if (action==="preferences") return store.communication.saveStyle(owner,input);
     const row=store.row(input.rowId);
@@ -198,7 +199,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       return {status:"reopened",version:entry.version};
     }
     if (action==="email-draft") {
-      if (!["supplier","colleague"].includes(input.audience)) throw new CommentRequestError(400,"Укажи получателя письма.");
+      if (!["supplier","colleague"].includes(input.audience)) throw new CommentRequestError(400,tr("Укажи получателя письма.","Select an email recipient."));
       const topic=findTopic();
       if (!topic || topic.status!=="open" || topic.basis!==input.basis) throw changed();
       return emailDraft(row,topic,input.audience,questionForThread(topic.question,row.ecnNumber),style());
@@ -219,10 +220,10 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     function checkPolicy() {
       if (action==="automatic" && (sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
       if (config.jarvisCommunicationEnabled && (sendMode()==="DISABLED" || stopped || store.getMeta("paused")))
-        throw new CommentRequestError(403,"Отправка напоминаний отключена или приостановлена.");
+        throw new CommentRequestError(403,tr("Отправка напоминаний отключена или приостановлена.","Reminders are disabled or paused."));
     }
     checkPolicy();
-    if (!config.token || !reader) throw new CommentRequestError(409,"Для отправки нужен доступ к обсуждениям Smartsheet.");
+    if (!config.token || !reader) throw new CommentRequestError(409,tr("Для отправки нужен доступ к обсуждениям Smartsheet.","Access to Smartsheet discussions is required to send a reminder."));
     if (!beforeWrite && input.text !== item.draft) throw changed();
     const expected = history(row).basis;
     function invalidate() {

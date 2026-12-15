@@ -1,3 +1,4 @@
+import { t, calendarDate } from "./i18n.js";
 import { memoryEditor } from "./approval-memory.js";
 
 function node(tag, text = "") { const el = document.createElement(tag); el.textContent = text; return el; }
@@ -18,31 +19,31 @@ function archiveEvidence({total,message,candidates,examples},field,suggestion) {
   function describeSelection() {
     const selected=field.value.trim().toLowerCase();
     summary.textContent=selected && selected!==suggestion ?
-      "Выбран другой контакт. История согласований доступна для сравнения." : message;
+      t("Выбран другой контакт. История согласований доступна для сравнения.", "You selected a different contact. Use the approval history to compare.") : message;
   }
   describeSelection();
   field.addEventListener("input",describeSelection);
   block.append(summary);
   const history=node("details");
-  history.append(node("summary","История согласований · "+total+" ECN"));
+  history.append(node("summary",t("История согласований · ", "Approval history · ")+total+" ECN"));
   if (candidates.length) {
     const counts=node("ul"); counts.className="archive-counts";
     for (const {name,email,count} of candidates) {
       const item=node("li");
-      item.append(node("span",name && name!==email ? name+" · "+email : email),node("strong",count+" из "+total));
+      item.append(node("span",name && name!==email ? name+" · "+email : email),node("strong",count+t(" из ", " of ")+total));
       counts.append(item);
     }
     history.append(counts);
   }
   if (examples.length) {
     const list=node("ul"); list.className="archive-examples";
-    if (examples.length<total) history.append(node("div","Примеры · "+examples.length+" из "+total));
+    if (examples.length<total) history.append(node("div",t("Примеры · ", "Examples · ")+examples.length+t(" из ", " of ")+total));
     for (const example of examples) {
       const item=node("li");
-      const meta=[example.date,example.site && "Площадка "+example.site,example.itemNumber && "Материал "+example.itemNumber];
+      const meta=[calendarDate(example.date),example.site && t("Площадка ", "Site ")+example.site,example.itemNumber && t("Материал ", "Material ")+example.itemNumber];
       item.append(archiveReference(example),node("span",meta.filter(Boolean).join(" · ")));
       if (example.description) item.append(node("div",example.description));
-      item.append(node("div",example.email || "Адрес не установлен"));
+      item.append(node("div",example.email || t("Адрес не установлен", "No email found")));
       list.append(item);
     }
     history.append(list);
@@ -62,26 +63,26 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
   const details=node("div"); details.className="recipient-details";
   const field=node(group.restricted ? "select" : "input");
   field.id="recipient-"+group.id;
-  const label=node("label","Согласующий · "+group.department);
+  const label=node("label",t("Согласующий · ", "Approver · ")+group.department);
   label.htmlFor=field.id;
   const options=[...group.options];
   if (group.current && !options.some(p=>p.email===group.current)) options.push({email:group.current});
   const pick=group.restricted ? field : node("datalist");
-  if (group.restricted) pick.append(new Option("Выбери сотрудника",""));
+  if (group.restricted) pick.append(new Option(t("Выбери сотрудника", "Select an employee"),""));
   else {
-    field.type="email"; field.placeholder="Имя из списка или email";
+    field.type="email"; field.placeholder=t("Имя из списка или email", "Name from the list or email");
     pick.id="contacts-"+group.id; field.setAttribute("list",pick.id); details.append(pick);
   }
   for (const p of options) pick.append(new Option(p.name ? p.name+" · "+p.email : p.email,p.email));
   field.value=editedEmail ?? (group.current || choice?.email || "");
   details.append(label,field);
-  if (group.current) details.append(node("small","В Smartsheet: "+group.current));
+  if (group.current) details.append(node("small",t("В Smartsheet: ", "In Smartsheet · ")+group.current));
   if (choice) {
     if (choice.archiveEvidence) details.append(archiveEvidence(choice.archiveEvidence,field,choice.email));
-    else if (choice.personSource) details.append(node("small","Источник контакта · "+choice.personSource));
-    if (choice.email && group.current && group.current!==choice.email) details.append(node("small","Предложенный контакт: "+choice.email));
+    else if (choice.personSource) details.append(node("small",t("Источник контакта · ", "Contact source · ")+choice.personSource));
+    if (choice.email && group.current && group.current!==choice.email) details.append(node("small",t("Предложенный контакт: ", "Suggested contact · ")+choice.email));
     const evidence=node("details");
-    evidence.append(node("summary","Основание рекомендации"),node("p",choice.reason),node("small",choice.source));
+    evidence.append(node("summary",t("Основание рекомендации", "Why this approver")),node("p",choice.reason),node("small",choice.source));
     details.append(evidence);
   }
   card.append(details);
@@ -100,9 +101,9 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
   const choices = new Map((data.plan?.choices || []).map(choice => [choice.department, choice]));
   const form=node("form"); form.className="approval-form";
   if (data.archiveSetup) {
-    const intro=node("div","Для подбора сотрудников пока нет опубликованных примеров с подтверждённым контактом. ");
+    const intro=node("div",t("Для подбора сотрудников пока нет опубликованных примеров с подтверждённым контактом. ", "No published examples with a verified contact are available yet. "));
     intro.className="recipient-archive";
-    const link=node("a","Проверить примеры в архиве ECN");
+    const link=node("a",t("Проверить примеры в архиве ECN", "Review examples in the ECN archive"));
     link.href="/jarvis/archive"; link.target="_blank"; link.rel="noopener";
     intro.append(link); form.append(intro);
   }
@@ -117,8 +118,8 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
     const ready=Boolean(included.length) && !missing.length;
     send.disabled=!ready || data.memory?.status==="review";
     memory?.update(ready);
-    hint.textContent=missing.length ? "Выбери согласующего для "+missing.map(e=>e.group.department).join(", ")+"."
-      : !included.length ? "Отметь хотя бы одно подразделение." : "";
+    hint.textContent=missing.length ? t("Выбери согласующего для ", "Select an approver for ")+missing.map(e=>e.group.department).join(", ")+"."
+      : !included.length ? t("Отметь хотя бы одно подразделение.", "Select at least one department.") : "";
     hint.hidden=!hint.textContent;
   }
   const remembered=data.memory?.record;
@@ -128,7 +129,7 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
     (edited.has(group.department) ? Boolean(edited.get(group.department)) : Boolean(group.current || choices.has(group.department)));
   const showAll=!data.groups.some(initiallyIncluded);
   const extra=node("details"); extra.className="other-departments";
-  extra.append(node("summary","Добавить подразделение"));
+  extra.append(node("summary",t("Добавить подразделение", "Add department")));
   for (const group of data.groups) {
     const entry=departmentEditor(group,choices.get(group.department),()=>{onEdit();updateSelection();},edited.get(group.department),initiallyIncluded(group));
     entries.push(entry);

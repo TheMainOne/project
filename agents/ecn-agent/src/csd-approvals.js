@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 // Coordinator's routing rule: creating only a customer drawing for an existing item
 // goes to Engineering. Match the whole request so a second change stays in general review.
 const drawingRequest = /^(?:print request\s*#?\s*\d+[.:;,\s-]+)?(?:please\s+)?(?:(?:using|from|based on)\s+(?:the\s+)?(?:attached\s+|bom\s+)?(?:print|drawing)[,;:]?\s+)?(?:please\s+)?(?:create|prepare|generate)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:csd|customer drawing)(?:\s+(?:for|of)\s+(?:(?:this|the)\s+)?item(?:\s+#?[\w-]+)?)?(?:\s+(?:using|from|based on)\s+(?:the\s+)?(?:attached\s+|bom\s+)?(?:print|drawing))?[.!\s]*$/i;
@@ -31,9 +32,9 @@ export function csdProposal(row, groups, history) {
   const email = unique.size === 1 && group.options.some(p => p.email === emails[0]) ? emails[0] : "";
   const example = email ? approved.map(r => r.ecnNumber).sort().at(-1) : "";
   const reason = example
-    ? "Тот же материал и заказчик: в ECN " + example + " этот сотрудник согласовал создание CSD."
-    : "Для создания клиентского чертежа нужен Engineering. Выбери сотрудника этого отдела.";
-  return { note:"Рекомендуемый маршрут: только Engineering. Заявка запрашивает создание CSD для существующего изделия.",
-    choices:[{department:group.department,email,reason,source:example ? "История согласований · ECN " + example : "Правило координатора · создание CSD",
+    ? t("Тот же материал и заказчик: в ECN " + example + " этот сотрудник согласовал создание CSD.","This person approved a CSD for the same material and customer in ECN "+example+".")
+    : t("Для создания клиентского чертежа нужен Engineering. Выбери сотрудника этого отдела.","Creating a customer drawing requires Engineering. Choose an approver from this department.");
+  return { note:t("Рекомендуемый маршрут: только Engineering. Заявка запрашивает создание CSD для существующего изделия.","Engineering is the only recommended department. The request is for a CSD for an existing item."),
+    choices:[{department:group.department,email,reason,source:example ? t("История согласований · ECN ","Approval history · ECN ") + example : t("Правило координатора · создание CSD","Coordinator rule · CSD creation"),
       ...(approved.length && !email ? {historyConflict:true} : {})}] };
 }

@@ -1,3 +1,4 @@
+import { language, t } from "./i18n.js";
 export function createReviewPanel({ root, element, date, activeId, addDraft, specialist }) {
   const choices = new Map(), running = new Set(), messages = new Map();
   let reading = null, generation = 0, displayed = null, signature = "";
@@ -7,7 +8,7 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
       body:input ? JSON.stringify(input) : undefined, signal:AbortSignal.timeout(input ? specialist?.timeout || 195000 : 15000),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Ошибка локальной панели.");
+    if (!response.ok) throw new Error(data.error || t("Ошибка локальной панели.", "Local dashboard error."));
     return data;
   }
   function render(id, state) {
@@ -23,17 +24,17 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
     const wrap = element("div",undefined,"ai-review");
     if (specialist) specialist.header(wrap,state,element);
     else {
-      wrap.append(element("p","В OpenAI уйдут поля и комментарии этой заявки, подходящие выдержки из справочника и отмеченные файлы.","ai-note"));
-      if (!state.enabled) wrap.append(element("p","Для разбора добавь OPENAI_API_KEY в .env и перезапусти агент.","ai-warning"));
+      wrap.append(element("p",t("В OpenAI уйдут поля и комментарии этой заявки, подходящие выдержки из справочника и отмеченные файлы.", "OpenAI will receive this request’s fields and comments, relevant knowledge base excerpts and selected files."),"ai-note"));
+      if (!state.enabled) wrap.append(element("p",t("Для разбора добавь OPENAI_API_KEY в .env и перезапусти агент.", "Add OPENAI_API_KEY to .env and restart the agent to run an analysis."),"ai-warning"));
       const knowledge = element("details"), version = state.knowledge.version;
-      knowledge.append(element("summary",version ? "База знаний · " + version.slice(0,10) : "База знаний не опубликована"));
+      knowledge.append(element("summary",version ? t("База знаний · ", "Knowledge base · ") + version.slice(0,10) : t("База знаний не опубликована", "Knowledge base not published")));
       for (const doc of state.knowledge.documents) knowledge.append(element("p",doc.title + " · " + doc.revision));
-      if (!version) knowledge.append(element("p","Процедуры можно подключить командой npm run kb:publish."));
-      wrap.append(element("p","Модель · " + state.model, "ai-meta"),knowledge);
+      if (!version) knowledge.append(element("p",t("Процедуры можно подключить командой npm run kb:publish.", "Run npm run kb:publish to add procedures.")));
+      wrap.append(element("p",t("Модель · ", "Model · ") + state.model, "ai-meta"),knowledge);
     }
     const files = element("fieldset");
-    files.append(element("legend","Вложения для разбора"));
-    if (!state.files.length) files.append(element("p","В снимке этой заявки вложений нет.","ai-note"));
+    files.append(element("legend",t("Вложения для разбора", "Attachments to analyze")));
+    if (!state.files.length) files.append(element("p",t("В снимке этой заявки вложений нет.", "This snapshot has no attachments."),"ai-note"));
     for (const f of state.files) {
       const label = element("label",undefined,"ai-file"), check = element("input");
       check.type = "checkbox"; check.checked = selected.has(f.id);
@@ -42,19 +43,19 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
         if (check.checked) selected.add(f.id); else selected.delete(f.id);
         messages.delete(id); render(id,state);
       });
-      label.append(check,element("span", f.name + (f.reason ? " · " + f.reason : f.sizeInKb != null ? " · " + f.sizeInKb + " КБ" : "")));
+      label.append(check,element("span", f.name + (f.reason ? " · " + f.reason : f.sizeInKb != null ? " · " + f.sizeInKb + t(" КБ", " KB") : "")));
       files.append(label);
     }
-    if (state.files.length) files.append(element("p","До 5 файлов. До 12 МиБ каждый и до 20 МиБ суммарно.","ai-note"));
+    if (state.files.length) files.append(element("p",t("До 5 файлов. До 12 МиБ каждый и до 20 МиБ суммарно.", "Up to 5 files, 12 MiB per file and 20 MiB total."),"ai-note"));
     wrap.append(files);
-    const run = element("button",busy ? "Выполняется разбор…" : specialist?.button || "Разобрать ECN","button primary");
+    const run = element("button",busy ? t("Выполняется разбор…", "Analyzing…") : specialist?.button || t("Разобрать ECN", "Analyze ECN"),"button primary");
     run.type = "button"; run.disabled = busy || (!state.enabled && !(specialist && !state.knowledgeVersion));
     run.addEventListener("click",async () => {
       if (activeId() !== id || running.has(id)) return;
       running.add(id); messages.delete(id); generation++; render(id,state);
       try {
         const next = await api(id,{basis:state.basis,attachmentIds:[...selected]});
-        messages.set(id,specialist ? "" : next.reused ? "Открыт сохранённый разбор этих данных." : "Разбор сохранён.");
+        messages.set(id,specialist ? "" : next.reused ? t("Открыт сохранённый разбор этих данных.", "Loaded the saved analysis for this request.") : t("Разбор сохранён.", "Analysis saved."));
         state = next;
       } catch (e) { messages.set(id,e.message); }
       finally { generation++;running.delete(id); if (activeId() === id) { render(id,state); void refresh(); } }
@@ -64,15 +65,22 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
       const feedback = element("p",messages.get(id),"ai-feedback");
       feedback.setAttribute("role","status"); wrap.append(feedback);
     }
+    // Records from before the language switch was introduced are in Russian.
+    if (result && (result.language || "ru") !== language && (!specialist || result.plan)) {
+      wrap.append(element("p",t(
+        "Сохранённый результат на английском. Запусти разбор ещё раз, чтобы получить результат на русском.",
+        "This saved result is in Russian. Run the analysis again for an English version."
+      ),"ai-note"));
+    }
     if (result && specialist) {
       specialist.result(wrap,state,selected,element);
     } else if (result) {
-      wrap.append(element("h3","Последний разбор"),element("p",date(result.createdAt) + " · " + result.model + " · база " + (result.knowledgeVersion.slice(0,10) || "не подключена"),"ai-meta"));
-      if (state.stale) wrap.append(element("p","Разбор устарел. Изменились данные, модель или версия базы знаний.","ai-warning"));
+      wrap.append(element("h3",t("Последний разбор", "Latest analysis")),element("p",date(result.createdAt) + " · " + result.model + t(" · база ", " · knowledge base ") + (result.knowledgeVersion.slice(0,10) || t("не подключена", "not connected")),"ai-meta"));
+      if (state.stale) wrap.append(element("p",t("Разбор устарел. Изменились данные, модель или версия базы знаний.", "Analysis outdated. The data, model or knowledge base version changed."),"ai-warning"));
       const sameFiles = JSON.stringify([...selected].sort()) === JSON.stringify([...result.attachmentIds].sort());
-      if (!sameFiles) wrap.append(element("p","Выбран другой набор вложений. Нажми «Разобрать ECN» для этого набора.","ai-warning"));
+      if (!sameFiles) wrap.append(element("p",t("Выбран другой набор вложений. Нажми «Разобрать ECN» для этого набора.", "The attachment selection changed. Select “Analyze ECN” to review these files."),"ai-warning"));
       const citedFiles = result.sources.filter(s => s.kind === "file");
-      wrap.append(element("p","Файлы в этом разборе: " + (citedFiles.map(s => s.label).join(", ") || "без файлов"),"ai-meta"));
+      wrap.append(element("p",t("Файлы в этом разборе: ", "Files in this analysis · ") + (citedFiles.map(s => s.label).join(", ") || t("без файлов", "no files")),"ai-meta"));
       for (const note of result.coverage) wrap.append(element("p",note,"ai-note"));
       const refs = new Map(result.sources.map(s => [s.id,s]));
       function addFinding(group, finding) {
@@ -84,7 +92,7 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
           const node = element("details");
           node.append(element("summary",source.label || source.id),element("p",source.text,"ai-quote"));
           if (source.kind === "file" && !state.stale) {
-            const link = element("a","Открыть исходное вложение");
+            const link = element("a",t("Открыть исходное вложение", "Open original attachment"));
             link.href = "/api/rows/" + encodeURIComponent(id) + "/attachments/" + encodeURIComponent(source.id.slice(5)) + "/open";
             link.target = "_blank"; link.rel = "noopener noreferrer"; node.append(link);
           }
@@ -93,14 +101,14 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
         group.append(block);
       }
       addFinding(wrap,result.analysis.summary);
-      for (const [key,title] of Object.entries({ changes:"Что меняется",approvers:"Предлагаемые согласующие",questions:"Что уточнить",nextSteps:"Следующие действия" })) {
+      for (const [key,title] of Object.entries({ changes:t("Что меняется", "What changes"),approvers:t("Предлагаемые согласующие", "Suggested approvers"),questions:t("Что уточнить", "Questions to clarify"),nextSteps:t("Следующие действия", "Next steps") })) {
         if (!result.analysis[key].length) continue;
         wrap.append(element("h4",title));
         for (const finding of result.analysis[key]) addFinding(wrap,finding);
       }
       if (result.analysis.draftComment) {
-        wrap.append(element("h4","Черновик комментария"),element("p",result.analysis.draftComment,"ai-quote"));
-        const insert = element("button","Добавить в черновик","button");
+        wrap.append(element("h4",t("Черновик комментария", "Comment draft")),element("p",result.analysis.draftComment,"ai-quote"));
+        const insert = element("button",t("Добавить в черновик", "Add to draft"),"button");
         insert.type = "button"; insert.disabled = busy || state.stale || !sameFiles;
         insert.addEventListener("click",async () => {
           insert.disabled = true;
@@ -109,7 +117,7 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
             if (activeId() !== id) return;
             if (now.stale || now.busy || !now.latest || now.latest.id !== result.id || now.latest.createdAt !== result.createdAt ||
                 JSON.stringify([...choices.get(id)].sort()) !== JSON.stringify([...result.attachmentIds].sort()))
-              throw new Error("Данные или выбор вложений изменились. Проверь актуальный разбор.");
+              throw new Error(t("Данные или выбор вложений изменились. Проверь актуальный разбор.", "The data or attachment selection changed. Check the latest analysis."));
             addDraft(id,result.analysis.draftComment);
           } catch (e) { messages.set(id,e.message); if (activeId() === id) void refresh(); }
           finally { insert.disabled = false; }

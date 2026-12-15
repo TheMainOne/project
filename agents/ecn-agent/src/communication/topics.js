@@ -1,7 +1,9 @@
+import { t as tr } from "../i18n.js";
 import { hash, mentions } from "../ai/followup-analysis.js";
 
 export const communicationAgent={id:"communication-agent",taskType:"communication.review"};
-export const channels={email:"Email",teams:"Teams",phone:"Телефон",meeting:"Встреча",other:"Другой канал"};
+export const channels={email:"Email",teams:"Teams",get phone(){return tr("Телефон","Phone");},
+  get meeting(){return tr("Встреча","Meeting");}, get other(){return tr("Другой канал","Other");}};
 export const defaultStyle={tone:"direct",greeting:"Hi,",closing:"Thanks,"};
 const clean=s=>String(s ?? "").replace(/\s+/gu," ").trim();
 const addresses=list=>[...list].sort().join(",");
@@ -22,14 +24,14 @@ export function trackTopics(topics,comments) {
     const tracked={...t,key,anchor:{revision,quote,clause,recipients:t.recipients},
       autoAddressed:addressed.length>0 && addresses(addressed)===addresses(t.recipients)};
     if (t.status==="open" && local.length && t.recipients.some(email=>!local.includes(email))) {
-      tracked.status="uncertain";tracked.reason="Адресат рекомендации отличается от указанного в этой части просьбы.";
+      tracked.status="uncertain";tracked.reason=tr("Адресат рекомендации отличается от указанного в этой части просьбы.","The suggested recipient differs from the one named in this part of the request.");
     }
     return tracked;
   });
   for (const t of tracked) {
     const peers=tracked.filter(p=>p.sourceId===t.sourceId && p.anchor.clause===t.anchor.clause);
     if (peers.some(p=>p!==t && p.key===t.key)) {
-      t.status="uncertain";t.ambiguous=true;t.reason="Две темы ссылаются на одну и ту же часть просьбы. Уточни, какой вопрос имеется в виду.";
+      t.status="uncertain";t.ambiguous=true;t.reason=tr("Две темы ссылаются на одну и ту же часть просьбы. Уточни, какой вопрос имеется в виду.","Two topics refer to the same part of the request. Check which question needs a response.");
     }
   }
   return tracked;
@@ -57,10 +59,10 @@ export function applyAnswers(topics,decisions,basis) {
   return topics.map(t=>{
     const last=decisions.filter(d=>d.sourceId===t.sourceId).reduce((v,d)=>Math.max(v,d.version),0);
     const result={...t,decisionVersion:last,basis:hash([basis,t.key,last])};
-    if (needsCheck.has(t)) return {...result,status:"uncertain",reason:"В этой части просьбы есть отмеченный ответ. Проверь, к какому вопросу он относится."};
+    if (needsCheck.has(t)) return {...result,status:"uncertain",reason:tr("В этой части просьбы есть отмеченный ответ. Проверь, к какому вопросу он относится.","A reply is recorded for this part of the request. Check which question it addresses.")};
     const answer=matched.get(t);
     if (!answer) return result;
-    return {...result,status:"resolved",answer,reason:"Координатор подтвердил получение ответа · "+channels[answer.channel]+"."};
+    return {...result,status:"resolved",answer,reason:tr("Координатор подтвердил получение ответа · ","The coordinator confirmed receipt of a reply · ")+channels[answer.channel]+"."};
   });
 }
 

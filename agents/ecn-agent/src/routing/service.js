@@ -1,3 +1,4 @@
+import { t, language, withLanguage } from "../i18n.js";
 import { randomUUID } from "node:crypto";
 import { AiError, attachmentIdentity, attachmentOption, fileLimits, readSelectedFiles } from "../ai/attachments.js";
 import { digest } from "../ai/knowledge.js";
@@ -51,7 +52,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
     if (context(ctx.row.id).version!==ctx.version) throw stale();
   }
   function generate(ctx,manual,{input={},beforeRequest}) {
-    const id=ctx.row.id, saved=read.get(id), current=view(ctx,saved);
+    const id=ctx.row.id, saved=read.get(id), current=withLanguage("ru",()=>view(ctx,saved));
     if (!input || typeof input!=="object" || Array.isArray(input)) throw new AiError(400,"Проверь параметры разбора.");
     const items=selected(ctx.row,input.attachmentIds ?? current.routing.attachmentIds);
     const ids=items.map(f=>f.id);
@@ -68,7 +69,9 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
     if (sameSelection && previous.plan && !previous.plan.error && previous.plan.review.status!=="PENDING" && (!manual || !items.length)) return;
     if (!manual && previous?.plan?.error && !(previous.retryAfter && previous.retryAfter<=Date.now())) return;
     if (!items.length && current.plan?.review.method==="csd" && !previous?.ids.length) return;
-    const job=run().finally(()=>jobs.delete(id));
+    // Preserve the language of a partially completed independent review.
+    const outputLanguage=sameSelection && previous.work?.draft ? previous.language || "ru" : language();
+    const job=withLanguage(outputLanguage,run).finally(()=>jobs.delete(id));
     jobs.set(id,{key,job}); return job;
 
     async function run() {
@@ -81,6 +84,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
       const reusable=sameSelection && JSON.stringify(previous.hashes)===JSON.stringify(fingerprint);
       if (reusable && previous.plan && !previous.plan.error && previous.plan.review.status!=="PENDING") return;
       const state=reusable ? previous : {ids,hashes:fingerprint,work:{}};
+      state.language=language();
       delete state.retryAfter;
       let revision=saved?.revision;
       function save() {
@@ -92,23 +96,23 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
       }
       const catalog=routingCatalog(ctx.row,ctx.kb,files);
       let plan=!ids.length && (csdRoute(ctx.row,ctx.groups,ctx.history) || localMatrixPlan(ctx,catalog));
-      if (!plan && !catalog.rules.length) plan=unresolved(ctx,"NEEDS_HUMAN_REVIEW","Для этого изменения не найдено опубликованного правила.",
-        ["Какая строка матрицы или процедура определяет согласование для «"+String(ctx.row.description || ctx.row.ecnNumber).slice(0,180)+"»?"]);
-      if (!plan && !config.openaiKey) plan={...unresolved(ctx,"BLOCKED","Для независимого разбора укажи OPENAI_API_KEY в .env и перезапусти агента."),error:true};
+      if (!plan && !catalog.rules.length) plan=unresolved(ctx,"NEEDS_HUMAN_REVIEW",t("Для этого изменения не найдено опубликованного правила.","No published rule was found for this change."),
+        [t("Какая строка матрицы или процедура определяет согласование для «"+String(ctx.row.description || ctx.row.ecnNumber).slice(0,180)+"»?","Which matrix row or procedure governs approval for “"+String(ctx.row.description || ctx.row.ecnNumber).slice(0,180)+"”?")]);
+      if (!plan && !config.openaiKey) plan={...unresolved(ctx,"BLOCKED",t("Для независимого разбора укажи OPENAI_API_KEY в .env и перезапусти агента.","Add OPENAI_API_KEY to .env and restart the agent for independent review.")),error:true};
       if (!plan) {
-        state.plan=unresolved(ctx,"PENDING","Идёт проверка маршрута.");
+        state.plan=unresolved(ctx,"PENDING",t("Идёт проверка маршрута.","Reviewing the approval route."));
         save();
         try {
           plan=await reviewWorkflow({ctx,catalog,files,config,signal:deadline,fetchImpl,request,work:state.work,save,
             onStep(role) {
-              state.plan=unresolved(ctx,"PENDING",role==="analyst" ? "Аналитик изучает ECN и правила." :
-                role==="revision" ? "Аналитик проверяет замечания." : "Идёт независимая проверка исходных материалов.");
+              state.plan=unresolved(ctx,"PENDING",role==="analyst" ? t("Аналитик изучает ECN и правила.","The analyst is reviewing the ECN and rules.") :
+                role==="revision" ? t("Аналитик проверяет замечания.","The analyst is checking review comments.") : t("Идёт независимая проверка исходных материалов.","The independent reviewer is checking source materials."));
               save();
             },
             allow:step=>{ensureCurrent();return !beforeRequest || beforeRequest(digest([key,fingerprint,step]));}});
         } catch (error) {
           if (stop.aborted || error.status===409) throw error;
-          plan={...unresolved(ctx,"BLOCKED",error instanceof AiError ? error.message : "Разбор прерван. Повтори проверку маршрута."),error:true};
+          plan={...unresolved(ctx,"BLOCKED",error instanceof AiError ? error.message : t("Разбор прерван. Повтори проверку маршрута.","Review interrupted. Retry the approval route review.")),error:true};
           if (error.retryable || deadline.aborted) state.retryAfter=Date.now()+15*60000;
         }
       }

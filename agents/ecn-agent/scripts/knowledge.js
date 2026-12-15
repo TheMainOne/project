@@ -1,3 +1,4 @@
+import { cliText, cliError, initializeCliLanguage } from "./cli-language.js";
 import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync, statSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,12 +18,12 @@ function markdownBlocks(text) {
 
 export function sourceDocuments(manifest) {
   const { documents } = JSON.parse(manifest.toString("utf8").replace(/^\uFEFF/, ""));
-  if (!Array.isArray(documents) || !documents.length) throw new Error("В manifest.json нужно указать хотя бы один источник.");
+  if (!Array.isArray(documents) || !documents.length) throw new Error(cliText("В manifest.json нужно указать хотя бы один источник.","Specify at least one source in manifest.json."));
   const ids = new Set();
   for (const doc of documents) {
     const { id, title, revision, kind, file } = doc;
     if (!/^[a-z][a-z0-9-]{0,39}$/.test(id) || ids.has(id) || ![title,revision,file].every(v => typeof v === "string" && v.trim()) ||
-        /[/\\:\0]/.test(file) || !/\.(docx|md|csv)$/i.test(file) || !["handbook","procedure","guidance","precedent"].includes(kind)) throw new Error("Проверь источник в manifest.json: " + id);
+        /[/\\:\0]/.test(file) || !/\.(docx|md|csv)$/i.test(file) || !["handbook","procedure","guidance","precedent"].includes(kind)) throw new Error(cliText("Проверь источник в manifest.json: ","Check this source in manifest.json · ") + id);
     ids.add(id);
   }
   return documents;
@@ -32,8 +33,8 @@ export function readSources(directory) {
   const source = realpathSync(join(directory, "sources"));
   function read(file) {
     const path = join(source,file);
-    if (dirname(realpathSync(path)) !== source) throw new Error("Источник должен находиться в папке sources.");
-    if (statSync(path).size > 20_000_000) throw new Error("Исходный файл превышает 20 МБ: " + file);
+    if (dirname(realpathSync(path)) !== source) throw new Error(cliText("Источник должен находиться в папке sources.","The source file must be in the sources folder."));
+    if (statSync(path).size > 20_000_000) throw new Error(cliText("Исходный файл превышает 20 МБ: ","Source file exceeds 20 MB · ") + file);
     return readFileSync(path);
   }
   const manifest=read("manifest.json"), files=new Map();
@@ -70,7 +71,7 @@ export function compileSources({manifest,files}) {
       }
     }
     flush();
-    if (!counter) throw new Error("В источнике нет текста для публикации: " + file);
+    if (!counter) throw new Error(cliText("В источнике нет текста для публикации: ","No text to publish in this source · ") + file);
     records.push({ id, title, revision, kind, file, sourceHash });
   }
   return { format: 1, documents: records, sections };
@@ -103,6 +104,7 @@ export function publish(directory) {
 }
 async function publishCommand() {
   try {
+    initializeCliLanguage();
     const directory = fileURLToPath(new URL("../data/knowledge/", import.meta.url));
     const {knowledgeSettings}=await import("../src/config.js");
     const settings=knowledgeSettings();
@@ -111,7 +113,7 @@ async function publishCommand() {
       const {publishShared}=await import("./migrate-knowledge.js");
       info=await publishShared(settings,directory,process.argv.slice(2));
     } else info=publish(directory);
-    console.log("База опубликована. Источников: %d, фрагментов: %d. Версия %s", info.documents, info.sections, info.version);
-  } catch (error) { console.error("Публикация не выполнена.",error.name.startsWith("Mongo") ? "Проверь доступ к MongoDB." : error.message); process.exitCode = 1; }
+    console.log(cliText("База опубликована. Источников: %d, фрагментов: %d. Версия %s","Knowledge base published. Sources · %d, sections · %d. Version %s"), info.documents, info.sections, info.version);
+  } catch (error) { console.error(cliText("Публикация не выполнена.","Publication failed."),error.name.startsWith("Mongo") ? cliText("Проверь доступ к MongoDB.","Check access to MongoDB.") : await cliError(error)); process.exitCode = 1; }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void publishCommand();

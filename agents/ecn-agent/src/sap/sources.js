@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { specialistFacts } from "../ai/context.js";
 import { selectKnowledge } from "../ai/knowledge.js";
 
@@ -33,6 +34,6 @@ export function sapCatalog(row,snap,kb,files=[]) {
     remaining-=text.length;
     if (conditions.has(section)) requiredExceptions.push(section.id);
   }
-  if (omitted) coverage.push("В запрос вошла часть опубликованных процедур. Сначала отобраны правила по ECN и исключения из связанных документов.");
+  if (omitted) coverage.push(t("В запрос вошла часть опубликованных процедур. Сначала отобраны правила по ECN и исключения из связанных документов.","The review covers part of the published procedures. It prioritizes relevant ECN rules and exceptions from related documents."));
   return {facts,rules,requiredExceptions,coverage,incomplete};
 }

@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { digest } from "../ai/knowledge.js";
 import { CommentRequestError } from "../comment-service.js";
 import { commentRevision } from "../comments.js";
@@ -9,7 +10,7 @@ import { clean, decision, decisionDay, declinedRow, monitoringRow, observeApprov
 const emailFormat=/^[\w.+%-]+@[\w-]+(?:\.[\w-]+)+$/;
 const order={declined:0,stuck:1,unknown:2,pending:3,approved:4};
 const fail=(status,message)=>{throw new CommentRequestError(status,message);};
-const stale=()=>fail(409,"Данные согласования изменились. Обнови снимок и проверь получателя и текст заново.");
+const stale=()=>fail(409,t("Данные согласования изменились. Обнови снимок и проверь получателя и текст заново.","Approval details changed. Refresh the snapshot and review the recipient and text again."));
 
 // Ignore presentation metadata and row position. A different contact, cell
 // value, decision or discussion invalidates the preview on both laptops.
@@ -50,9 +51,9 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
     const paused=Boolean(store.getMeta("paused"));
     const error=monitor.status().error || "";
     const ready=lastSyncAt && store.getMeta("commentsInitialized") && store.getMeta("commentsSyncAt")===lastSyncAt;
-    const blocked=paused ? "Мониторинг на паузе." : error ? "Дождись успешной проверки Smartsheet." :
-      !ready ? "Дождись полного снимка строк и обсуждений." : !config.token ? "Для отправки нужен токен Smartsheet." :
-      !allowed() ? "Отправка напоминаний на этом компьютере отключена." : "";
+    const blocked=paused ? t("Мониторинг на паузе.","Monitoring is paused.") : error ? t("Дождись успешной проверки Smartsheet.","Wait for the next successful Smartsheet check.") :
+      !ready ? t("Дождись полного снимка строк и обсуждений.","Wait for all rows and discussions to sync.") : !config.token ? t("Для отправки нужен токен Smartsheet.","A Smartsheet token is required to send reminders.") :
+      !allowed() ? t("Отправка напоминаний на этом компьютере отключена.","Reminders are disabled on this computer.") : "";
     return {at:now(),lastSyncAt,paused,error,blocked,tracking:store.getMeta("approvalTracking")};
   }
 
@@ -90,24 +91,25 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
       if (uncertain) {
         item.operationId=uncertain.id;
         item.canVerify=uncertain.status==="uncertain" && Boolean(uncertain.discussionId);
-        item.blocked=uncertain.status==="pending" ? "Напоминание уже отправляется." :
-          item.canVerify ? "Прошлая отправка не подтверждена. Сверь её со Smartsheet." :
-          "Нет номера обсуждения для сверки. Проверь отправку вручную в Smartsheet. Повторная отправка заблокирована.";
+        item.blocked=uncertain.status==="pending" ? t("Напоминание уже отправляется.","The reminder is already being sent.") :
+          item.canVerify ? t("Прошлая отправка не подтверждена. Сверь её со Smartsheet.","The previous reminder is unconfirmed. Verify it in Smartsheet.") :
+          t("Нет номера обсуждения для сверки. Проверь отправку вручную в Smartsheet. Повторная отправка заблокирована.","The discussion ID is missing. Check the reminder manually in Smartsheet. Resending is blocked.");
       } else if (status==="unknown") {
-        item.blocked="Проверь статус и контакт отдела в Smartsheet.";
+        item.blocked=t("Проверь статус и контакт отдела в Smartsheet.","Check the department's status and contact in Smartsheet.");
       } else if (status==="pending") {
-        if (declined) item.blocked="По ECN есть отказ. Проверь его перед дальнейшим согласованием.";
-        else if (!/^\d{8}-\d{2,}$/.test(item.number)) item.blocked="Проверь номер ECN в Smartsheet.";
-        else if (dispatch?.state==="unconfirmed") item.blocked="Сначала сверь отправку ECN на согласование.";
-        else if (list.some(other=>decision(other)==="unknown")) item.blocked="Уточни неизвестный статус другого отдела.";
-        else if (evidence.replyPending) item.blocked="Согласующий сообщил о препятствии или запросил уточнение. Проверь обсуждение.";
-        else if (days===null) item.blocked="Не удалось определить начало ожидания.";
-        else if (!level) item.blocked="Первое напоминание доступно после "+thresholds[0]+" раб. дн.";
+        if (declined) item.blocked=t("По ECN есть отказ. Проверь его перед дальнейшим согласованием.","An approver declined this ECN. Review the decision before proceeding.");
+        else if (!/^\d{8}-\d{2,}$/.test(item.number)) item.blocked=t("Проверь номер ECN в Smartsheet.","Check the ECN number in Smartsheet.");
+        else if (dispatch?.state==="unconfirmed") item.blocked=t("Сначала сверь отправку ECN на согласование.","First verify that the ECN was sent for approval.");
+        else if (list.some(other=>decision(other)==="unknown")) item.blocked=t("Уточни неизвестный статус другого отдела.","Check the unknown approval status of another department.");
+        else if (evidence.replyPending) item.blocked=t("Согласующий сообщил о препятствии или запросил уточнение. Проверь обсуждение.","The approver raised an issue or requested clarification. Review the discussion.");
+        else if (days===null) item.blocked=t("Не удалось определить начало ожидания.","The start of the waiting period is unknown.");
+        else if (!level) item.blocked=t("Первое напоминание доступно после "+thresholds[0]+" раб. дн.",
+          "The first reminder is available after "+thresholds[0]+" business day"+(thresholds[0]===1 ? "." : "s."));
         else if (sent.some(op=>op.approvalReminder.level>=level) ||
             (item.lastReminderAt && elapsed(since,item.lastReminderAt)>=thresholds[level-1]))
-          item.blocked="На этом этапе уже было напоминание.";
+          item.blocked=t("На этом этапе уже было напоминание.","A reminder was already sent at this stage.");
         else if (item.lastReminderAt && elapsed(item.lastReminderAt,ctx.at)<2)
-          item.blocked="С последнего напоминания прошло меньше двух рабочих дней.";
+          item.blocked=t("С последнего напоминания прошло меньше двух рабочих дней.","Fewer than two business days have passed since the last reminder.");
         else {
           const id=operationId(key,level,attempts.filter(op=>op.status==="rejected" && op.approvalReminder.level===level).length);
           item.basis=digest([revisionId,id,since,days,level,item.lastReminderAt]);
@@ -119,8 +121,8 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
       return {item};
     });
     if (declinedRow(row) && !items.some(({item})=>item.status==="declined"))
-      items.push({item:{...base,status:"declined",blocked:"ECN отклонена. Уточни причину отказа в Smartsheet."}});
-    else if (!items.length) items.push({item:{...base,status:"unknown",blocked:"Нет назначенных согласующих."}});
+      items.push({item:{...base,status:"declined",blocked:t("ECN отклонена. Уточни причину отказа в Smartsheet.","This ECN was declined. Check the reason in Smartsheet.")}});
+    else if (!items.length) items.push({item:{...base,status:"unknown",blocked:t("Нет назначенных согласующих.","No approvers assigned.")}});
     else if (!declined && items.every(({item})=>item.status==="approved")) items.push({item:{...base,status:"stuck"}});
     return items;
   }
@@ -150,7 +152,7 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
   }
 
   function check(input,ownId) {
-    if (!allowed()) fail(403,"Отправка напоминаний отключена.");
+    if (!allowed()) fail(403,t("Отправка напоминаний отключена.","Reminders are disabled."));
     const row=store.row(input.rowId);
     const entry=inspect(row,context(),ownId).find(({item})=>item.department===input.department);
     if (!entry?.id || entry.item.blocked || entry.item.basis!==input.basis) stale();
@@ -160,7 +162,7 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
   async function confirm(input) {
     const {item,id,mark}=check(input);
     const text=input.text.trim();
-    if (!singleRecipient(text,item.email)) fail(400,"Оставь в тексте только одного адресата @"+item.email+".");
+    if (!singleRecipient(text,item.email)) fail(400,t("Оставь в тексте только одного адресата @","Keep only one recipient in the message, @")+item.email+".");
     const rowId=input.rowId;
     return comments.submit({operationId:id,rowId,text},async()=>{
       let live;
@@ -168,7 +170,7 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
         live=await reader.readApprovalRow(rowId);
         await config.operations?.refresh();
       } catch {
-        fail(409,"Не удалось сверить согласование со Smartsheet. Напоминание не отправлено.");
+        fail(409,t("Не удалось сверить согласование со Smartsheet. Напоминание не отправлено.","Could not verify the approval in Smartsheet. The reminder was not sent."));
       }
       const current=check(input,id);
       if (current.id!==id || !live || revision(live)!==revision(current.row)) stale();
@@ -177,7 +179,7 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
 
   async function verify({rowId,department,operationId}) {
     const receipt=comments.approvalReminders(rowId).find(op=>op.id===operationId && op.approvalReminder.department===department);
-    if (!receipt) fail(404,"Не найдено напоминание для этого отдела и ECN.");
+    if (!receipt) fail(404,t("Не найдено напоминание для этого отдела и ECN.","No reminder found for this department and ECN."));
     return comments.verify(rowId,operationId);
   }
   return {overview,summary,confirm,verify};

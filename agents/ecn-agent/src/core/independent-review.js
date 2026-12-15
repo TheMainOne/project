@@ -1,3 +1,5 @@
+import { t } from "../i18n.js";
+
 // The first reviewer call receives no prior opinion. Rechecks can compare to
 // the blind result only after both specialists have examined the same inputs.
 export async function independentReview({work,assess,compare,sources,allow,save,onStep,signal,simple,question}) {
@@ -34,8 +36,8 @@ export async function independentReview({work,assess,compare,sources,allow,save,
     const findings=compare(work.draft,work.independent);
     if (!findings.length && work.rounds && compare(work.draft,work.blind).length &&
         !compare(work.draft,work.history[work.rounds-1].draft).length) {
-      findings.push({message:"Спорный вариант остался прежним, а проверяющий изменил свой вывод.",
-        severity:"существенная",correction:"Уточнить применимое правило у координатора.",
+      findings.push({message:t("Спорный вариант остался прежним, а проверяющий изменил свой вывод.","The proposal did not change, but the reviewer changed their conclusion."),
+        severity:t("существенная","major"),correction:t("Уточнить применимое правило у координатора.","Ask the coordinator which rule applies."),
         sources:[...new Set([...sources(work.draft),...sources(work.blind)])]});
     }
     const issues=findings.map(f=>f.message);

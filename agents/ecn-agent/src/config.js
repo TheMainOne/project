@@ -113,6 +113,7 @@ export function loadConfig() {
   try {telegram=telegramSettings(env);} catch(error){telegram={enabled:false,error:error.message};}
   return {
     ...jarvisSettings(env),
+    language:env.ECN_LANGUAGE?.trim().toLowerCase()==="en" ? "en" : "ru",
     telegram,
     openaiResponsesUrl: responsesEndpoint(env.OPENAI_RESPONSES_URL),
     followupAiAuto: followupAuto === "true",

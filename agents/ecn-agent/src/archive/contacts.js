@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { digest } from "../ai/knowledge.js";
 import { isSimpleCsd } from "../csd-approvals.js";
 import { contactQuestion, csdRule, parseMatrixSection } from "../routing/evidence.js";
@@ -77,21 +78,21 @@ function suggest(choice, group, matches) {
     number:a.number,link:a.link,site:a.site,itemNumber:a.itemNumber,description:a.description,date,email:person?.email || "",
   }));
   let email = group.current || "", message;
-  if (group.current) message = "Сохранён контакт из Smartsheet.";
-  else if (choice.historyConflict) message = "В рабочем листе есть расхождения. Выбери сотрудника вручную.";
-  else if (matches.some(m=>!m.person)) message = "Не все контакты есть в справочнике отдела. Выбери сотрудника вручную.";
+  if (group.current) message = t("Сохранён контакт из Smartsheet.","The current Smartsheet contact has been retained.");
+  else if (choice.historyConflict) message = t("В рабочем листе есть расхождения. Выбери сотрудника вручную.","Assignments in the active sheet differ. Choose an approver manually.");
+  else if (matches.some(m=>!m.person)) message = t("Не все контакты есть в справочнике отдела. Выбери сотрудника вручную.","Some contacts are missing from the department directory. Choose an approver manually.");
   else if ((candidates.length>1 && best.count<minimum) || best.count/total<minimumShare || matches.some(m=>
     m.person.email!==best.email && (!m.date || m.date===matches[0].date))) {
-    message = "Согласующие в архиве различаются. Выбери сотрудника вручную.";
+    message = t("Согласующие в архиве различаются. Выбери сотрудника вручную.","The archive shows different approvers. Choose an approver manually.");
   } else if (choice.email && choice.email!==best.email) {
-    message = "Архив и текущая рекомендация расходятся. Выбери сотрудника вручную.";
+    message = t("Архив и текущая рекомендация расходятся. Выбери сотрудника вручную.","The archive and the current recommendation differ. Choose an approver manually.");
   } else if (best.count<minimum) {
     email = choice.email || "";
-    message = "Для рекомендации по архиву нужно хотя бы "+minimum+" согласования одного сотрудника.";
+    message = t("Для рекомендации по архиву нужно хотя бы "+minimum+" согласования одного сотрудника.","An archive recommendation requires at least "+minimum+" approvals by the same person.");
   } else {
     email = best.email;
-    message = (best.name || email)+" · "+best.count+" из "+total+" одобренных ECN "+
-      (sameItem ? "по этому материалу." : "с таким изменением на этой площадке.");
+    message = (best.name || email)+" · "+best.count+t(" из "," of ")+total+t(" одобренных ECN "," approved ECNs ")+
+      (sameItem ? t("по этому материалу.","for this material.") : t("с таким изменением на этой площадке.","with this change at this site."));
   }
   const version = digest(matches.map(m=>[m.a.id,m.revision]));
   return {...choice,email,archiveEvidence:{total,message,candidates,examples,version}};
@@ -115,8 +116,8 @@ export function withArchiveContacts(plan, row, groups, kb) {
     if (result.email) questions.delete(question);
     else if (choice.email) questions.add(question);
     if (csd && choice.email!==result.email) {
-      result.reason = "Запрошено создание клиентского чертежа для существующего изделия.";
-      if (!plan.review || plan.review.method==="csd") result.source=csdRule.label;
+      result.reason = t("Запрошено создание клиентского чертежа для существующего изделия.","This request is for a customer drawing for an existing item.");
+      if (!plan.review || plan.review.method==="csd") result.source=t(csdRule.label,"Coordinator rule · CSD creation");
     }
     return result;
   });

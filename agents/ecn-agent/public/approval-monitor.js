@@ -1,11 +1,12 @@
+import { t, locale, calendarDate, switchingLanguage } from "./i18n.js";
 const el = id => document.getElementById(id);
 const endpoint = "/api/jarvis/approval-monitor";
 const filters = {
-  all:"Все", pending:"Ожидают", declined:"Отклонены", stuck:"Статус не обновлён",
-  unknown:"Нужна сверка", approved:"Согласованы",
+  all:t("Все", "All"), pending:t("Ожидают", "Pending"), declined:t("Отклонены", "Declined"), stuck:t("Статус не обновлён", "Status unchanged"),
+  unknown:t("Нужна сверка", "Needs review"), approved:t("Согласованы", "Approved"),
 };
 const labels = {
-  pending:"Ожидание", declined:"Отклонено", stuck:"Статус завис", unknown:"Сверить", approved:"Согласовано",
+  pending:t("Ожидание", "Pending"), declined:t("Отклонено", "Declined"), stuck:t("Статус завис", "Stalled"), unknown:t("Сверить", "Check"), approved:t("Согласовано", "Approved"),
 };
 let report, selected, edit, busy=false, filter="all", displayed;
 const key = item => JSON.stringify([item.rowId,item.department,item.status==="stuck"]);
@@ -23,8 +24,8 @@ function button(text,click,cls) {
 }
 function when(value) {
   if (!value || !Number.isFinite(Date.parse(value))) return "—";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split("-").reverse().join(".");
-  return new Date(value).toLocaleString("ru-RU",{dateStyle:"short",timeStyle:"short",timeZone:report.timeZone});
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return calendarDate(value);
+  return new Date(value).toLocaleString(locale,{dateStyle:"short",timeStyle:"short",timeZone:report.timeZone});
 }
 function badge(status) {
   return node("span",labels[status] || labels.unknown,"tag "+(labels[status] ? status : "unknown"));
@@ -34,7 +35,7 @@ async function api(path="",body) {
     method:"POST",headers:{"Content-Type":"application/json","X-ECN-UI":"1"},body:JSON.stringify(body),
   });
   const data=await response.json();
-  if (!response.ok) throw new Error(data.error || "Не удалось получить данные о согласованиях.");
+  if (!response.ok) throw new Error(data.error || t("Не удалось получить данные о согласованиях.", "Could not load approval data."));
   return data;
 }
 
@@ -72,22 +73,23 @@ function select(item) {
 function tableRow(item) {
   const tr=node("tr"), ecn=node("td"), person=node("td"), decision=node("td"), days=node("td");
   tr.dataset.key=key(item);
-  const open=node("button",item.number || "Без номера");
-  open.setAttribute("aria-label","Открыть ECN "+item.number+" · "+(item.department || labels[item.status]));
+  const open=node("button",item.number || t("Без номера", "Unnumbered"));
+  open.setAttribute("aria-label",t("Открыть ECN ", "Open ECN ")+item.number+" · "+(item.department || labels[item.status]));
   const chosen=tr.dataset.key===selected;
   tr.classList.toggle("chosen",chosen);
   open.setAttribute("aria-current",String(chosen));
   tr.onclick=()=>select(item);
   ecn.append(open);
   if (item.site) ecn.append(node("small",item.site));
-  person.append(node("strong",item.department || "Все отделы"));
+  person.append(node("strong",item.department || t("Все отделы", "All departments")));
   if (item.name || item.email) person.append(node("small",item.name || item.email));
   decision.append(badge(item.status));
-  if (item.canVerify) decision.append(node("small","Проверить отправку"));
+  if (item.canVerify) decision.append(node("small",t("Проверить отправку", "Verify delivery")));
   if (Number.isFinite(item.days)) {
     const age=node("span",String(item.days),"days");
+    if (item.days===1) age.dataset.single="";
     if (item.status==="pending") age.dataset.level=item.level;
-    if (item.sinceSource==="observed") age.title="С момента первого наблюдения";
+    if (item.sinceSource==="observed") age.title=t("С момента первого наблюдения", "Since first observed");
     days.append(age);
   } else days.textContent="—";
   tr.append(ecn,person,decision,days);
@@ -108,12 +110,12 @@ function render() {
     [item.number,item.site,item.department,item.email,item.name,item.description].join(" ").toLowerCase().includes(query));
   const current=items.find(item=>key(item)===selected) || items[0];
   selected=current && key(current);
-  el("count").textContent="ECN · "+new Set(items.map(i=>i.rowId)).size+"   /   Строк · "+items.length;
+  el("count").textContent="ECN · "+new Set(items.map(i=>i.rowId)).size+t("   /   Строк · ", "   /   Rows · ")+items.length;
   el("reset").hidden=filter==="all" && !query && !min;
   el("rows").replaceChildren(...items.map(tableRow));
   el("empty").hidden=Boolean(items.length);
-  el("empty").textContent=report.items.length ? "Нет совпадений. Попробуй изменить фильтры." :
-    report.lastSyncAt ? "Сейчас нет заявок на согласовании." : "Дождись первого снимка Smartsheet.";
+  el("empty").textContent=report.items.length ? t("Нет совпадений. Попробуй изменить фильтры.", "No matches. Try changing the filters.") :
+    report.lastSyncAt ? t("Сейчас нет заявок на согласовании.", "No ECNs are awaiting approval.") : t("Дождись первого снимка Smartsheet.", "Waiting for the first Smartsheet snapshot.");
   if (!edit) renderDetail(current);
 }
 
@@ -129,7 +131,7 @@ function renderDetail(item) {
   box.scrollTop=0;
   if (!item) return;
   const heading=node("div","","queue-heading");
-  const link=node("a","ECN "+(item.number || "без номера")+" ↗");
+  const link=node("a","ECN "+(item.number || t("без номера", "without a number"))+" ↗");
   link.href="/?row="+encodeURIComponent(item.rowId);
   link.target="_blank";link.rel="noopener";
   const title=node("h2");
@@ -139,41 +141,41 @@ function renderDetail(item) {
   function field(name,value) {
     if (value) fields.append(node("dt",name),node("dd",value));
   }
-  field("Площадка",item.site);
-  field("Подразделение",item.department);
-  field("Согласующий",[item.name,item.email].filter(Boolean).join(" · "));
-  field("В Smartsheet",item.rawStatus);
-  const sinceLabels={observed:"Впервые замечено",dispatch:"Отправлено",log:"По журналу ECN"};
-  if (item.since) field(sinceLabels[item.sinceSource] || "Начало",when(item.since));
-  if (Number.isFinite(item.days)) field("Рабочих дней",String(item.days));
-  if (item.lastReminderAt) field("Напоминание",when(item.lastReminderAt));
+  field(t("Площадка", "Site"),item.site);
+  field(t("Подразделение", "Department"),item.department);
+  field(t("Согласующий", "Approver"),[item.name,item.email].filter(Boolean).join(" · "));
+  field(t("В Smartsheet", "In Smartsheet"),item.rawStatus);
+  const sinceLabels={observed:t("Впервые замечено", "First observed"),dispatch:t("Отправлено", "Sent"),log:t("По журналу ECN", "ECN log")};
+  if (item.since) field(sinceLabels[item.sinceSource] || t("Начало", "Start"),when(item.since));
+  if (Number.isFinite(item.days)) field(t("Рабочих дней", "Business days"),String(item.days));
+  if (item.lastReminderAt) field(t("Напоминание", "Reminder"),when(item.lastReminderAt));
   box.append(fields);
-  if (item.sinceSource==="observed") box.append(node("p","Срок отсчитан с момента первого наблюдения. Фактическое ожидание может быть дольше.","muted"));
-  if (item.status==="stuck") box.append(node("p","Все назначенные отделы согласовали ECN. Проверь смену статуса в Smartsheet.","notice"));
+  if (item.sinceSource==="observed") box.append(node("p",t("Срок отсчитан с момента первого наблюдения. Фактическое ожидание может быть дольше.", "Counted from when the agent first observed this assignment. The actual wait may be longer."),"muted"));
+  if (item.status==="stuck") box.append(node("p",t("Все назначенные отделы согласовали ECN. Проверь смену статуса в Smartsheet.", "All assigned departments have approved this ECN. Check the status change in Smartsheet."),"notice"));
   if (item.blocked) box.append(node("p",item.blocked,"notice"));
   if (item.canVerify && item.operationId) {
-    box.append(button("Проверить отправку",()=>submit("verify",{
+    box.append(button(t("Проверить отправку", "Verify delivery"),()=>submit("verify",{
       rowId:item.rowId,department:item.department,operationId:item.operationId,
     })));
   }
   if (item.status==="pending" && item.draft && item.level>0) {
     if (item.blocked) {
       const draft=node("details"), text=node("textarea");
-      text.value=item.draft;text.readOnly=true;text.lang="en";text.setAttribute("aria-label","Черновик напоминания");
-      const copy=button("Копировать текст",async()=>{
-        try { await navigator.clipboard.writeText(text.value);copy.textContent="Скопировано"; }
-        catch { text.focus();text.select();copy.textContent="Текст выделен. Нажми Ctrl+C"; }
+      text.value=item.draft;text.readOnly=true;text.lang="en";text.setAttribute("aria-label",t("Черновик напоминания", "Reminder draft"));
+      const copy=button(t("Копировать текст", "Copy text"),async()=>{
+        try { await navigator.clipboard.writeText(text.value);copy.textContent=t("Скопировано", "Copied"); }
+        catch { text.focus();text.select();copy.textContent=t("Текст выделен. Нажми Ctrl+C", "Text selected. Press Ctrl+C"); }
       });
-      draft.append(node("summary","Показать черновик"),text,copy);
+      draft.append(node("summary",t("Показать черновик", "Show draft")),text,copy);
       box.append(draft);
     } else if (!item.canVerify) {
-      const start=button("Подготовить напоминание",()=>compose(item,start),"primary");
+      const start=button(t("Подготовить напоминание", "Draft reminder"),()=>compose(item,start),"primary");
       box.append(start);
     }
   }
   const history=node("section","","section");
-  history.append(node("h3","Комментарии и возможные причины"));
-  if (!item.comments?.length) history.append(node("p","Пояснений по этому согласованию пока нет.","muted"));
+  history.append(node("h3",t("Комментарии и возможные причины", "Comments and possible causes")));
+  if (!item.comments?.length) history.append(node("p",t("Пояснений по этому согласованию пока нет.", "No explanations for this approval yet."),"muted"));
   for (const comment of item.comments || []) {
     const entry=node("article","","comment");
     if (comment.reason) entry.append(node("p",comment.reason,"reason"));
@@ -190,13 +192,13 @@ function lock() {
   el("detail").inert=busy;
 }
 function compose(item,start) {
-  const form=node("form","","compose"), label=node("label","Комментарий в Smartsheet","field");
+  const form=node("form","","compose"), label=node("label",t("Комментарий в Smartsheet", "Smartsheet comment"),"field");
   const text=node("textarea");
   text.lang="en";text.required=true;text.maxLength=10000;text.value=item.draft;
   label.append(text);
-  const hint=node("small"), review=node("button","Проверить текст","primary");
-  const back=button("Закрыть черновик",()=>{
-    if (text.value!==item.draft && !confirm("Закрыть черновик без сохранения правок?")) return;
+  const hint=node("small"), review=node("button",t("Проверить текст", "Review text"),"primary");
+  const back=button(t("Закрыть черновик", "Close draft"),()=>{
+    if (text.value!==item.draft && !confirm(t("Закрыть черновик без сохранения правок?", "Close the draft and discard your changes?"))) return;
     edit=null;
     lock();
     render();
@@ -206,8 +208,8 @@ function compose(item,start) {
     const words=text.value.toLowerCase().split(/[\s,;:!?()[\]<>]+/).filter(word=>word.includes("@"));
     const present=words.length===1 && words[0].replace(/\.$/,"")===mention;
     review.disabled=edit.stale || !present;
-    hint.textContent=edit.stale ? "Данные изменились. Скопируй нужный текст и закрой черновик для сверки." :
-      !present ? "Оставь в тексте только одного адресата "+mention+"." : "Публикация только после подтверждения.";
+    hint.textContent=edit.stale ? t("Данные изменились. Скопируй нужный текст и закрой черновик для сверки.", "The data changed. Copy any text you need and close the draft to review the changes.") :
+      !present ? t("Оставь в тексте только одного адресата ", "Keep only one recipient in the text · ")+mention+"." : t("Публикация только после подтверждения.", "You must confirm before posting.");
   }
   text.oninput=validate;
   const buttons=node("div","","buttons");
@@ -244,14 +246,14 @@ async function submit(action,body) {
   try {
     const result=await api("/"+action,body);
     if (result.status==="sent") {
-      el("result").textContent="Отправка комментария подтверждена в Smartsheet.";
+      el("result").textContent=t("Отправка комментария подтверждена в Smartsheet.", "Smartsheet confirmed that the comment was posted.");
       edit=null;
     } else {
-      warning=result.error || "Отправка не подтверждена. Проверь обсуждение в Smartsheet.";
+      warning=result.error || t("Отправка не подтверждена. Проверь обсуждение в Smartsheet.", "Delivery unconfirmed. Check the conversation in Smartsheet.");
       if (result.status==="uncertain") edit=null;
     }
   } catch (error) {
-    warning=error.message+" Проверь обсуждение перед повторной отправкой.";
+    warning=error.message+t(" Проверь обсуждение перед повторной отправкой.", " Check the conversation before retrying.");
     if (edit) { edit.stale=true;edit.validate(); }
   } finally {
     busy=false;
@@ -268,12 +270,12 @@ async function refresh(warning="") {
   try {
     report=await api();
     const previous=el("urgency").value;
-    el("urgency").replaceChildren(new Option("Все сроки",""),
-      ...report.thresholds.map(d=>new Option("Ожидание от "+d+" раб. дн.",d)));
+    el("urgency").replaceChildren(new Option(t("Все сроки", "All wait times"),""),
+      ...report.thresholds.map(d=>new Option(t("Ожидание от ", "Waiting at least ")+d+(d===1 ? t(" раб. дн.", " business day") : t(" раб. дн.", " business days")),d)));
     if (report.thresholds.includes(Number(previous))) el("urgency").value=previous;
-    el("system").textContent=[report.lastSyncAt ? "Снимок от "+when(report.lastSyncAt) : "Ожидание снимка",
-      report.timeZone,report.paused && "Мониторинг на паузе",
-      report.remindersEnabled ? "Напоминания только после подтверждения" : "Отправка отключена"].filter(Boolean).join(" · ");
+    el("system").textContent=[report.lastSyncAt ? t("Снимок от ", "Snapshot from ")+when(report.lastSyncAt) : t("Ожидание снимка", "Waiting for snapshot"),
+      report.timeZone,report.paused && t("Мониторинг на паузе", "Monitoring paused"),
+      report.remindersEnabled ? t("Напоминания только после подтверждения", "Reminders require confirmation") : t("Отправка отключена", "Sending disabled")].filter(Boolean).join(" · ");
     el("feedback").textContent=[warning,report.error].filter(Boolean).join(" ");
     if (edit) {
       const current=report.items.find(i=>key(i)===key(edit.item));
@@ -283,8 +285,8 @@ async function refresh(warning="") {
     el("dashboard").hidden=false;
     render();
   } catch (error) {
-    if (!report) el("system").textContent="Список пока недоступен.";
-    el("feedback").textContent=[warning,"Не удалось обновить список.",error.message].filter(Boolean).join(" ");
+    if (!report) el("system").textContent=t("Список пока недоступен.", "List unavailable.");
+    el("feedback").textContent=[warning,t("Не удалось обновить список.", "Could not refresh the list."),error.message].filter(Boolean).join(" ");
     if (edit) { edit.stale=true;edit.validate(); }
   } finally {
     busy=false;
@@ -293,7 +295,7 @@ async function refresh(warning="") {
 }
 el("refresh").onclick=()=>refresh();
 window.addEventListener("beforeunload",e=>{
-  if (edit && edit.text.value!==edit.item.draft) {e.preventDefault();e.returnValue=true;}
+  if (!switchingLanguage && edit && edit.text.value!==edit.item.draft) {e.preventDefault();e.returnValue=true;}
 });
 void refresh();
 setInterval(()=>{if (!document.hidden && !edit) void refresh();},30000);

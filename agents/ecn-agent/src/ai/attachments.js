@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import { createHash } from "node:crypto";
 import { SmartsheetError } from "../smartsheet.js";
 import { extname } from "node:path";
@@ -28,9 +29,9 @@ const formats = new Map(Object.entries({
 export function attachmentOption(item) {
   const mime = formats.get(extname(item.name || "").toLowerCase());
   let reason = "";
-  if (item.attachmentType !== "FILE" || !["ROW","COMMENT"].includes(item.parentType)) reason = "Доступны только файлы строки или её комментария";
-  else if (!mime) reason = "Формат не поддерживается";
-  else if (item.sizeInKb * 1024 > fileLimits.perFile) reason = "Больше 12 МиБ";
+  if (item.attachmentType !== "FILE" || !["ROW","COMMENT"].includes(item.parentType)) reason = t("Доступны только файлы строки или её комментария","Only files attached to the row or its comments are available");
+  else if (!mime) reason = t("Формат не поддерживается","Unsupported file type");
+  else if (item.sizeInKb * 1024 > fileLimits.perFile) reason = t("Больше 12 МиБ","Larger than 12 MiB");
   return { id:item.id, name:item.name, sizeInKb:item.sizeInKb ?? null, mime: mime || "", reason };
 }
 export function attachmentIdentity(item) {

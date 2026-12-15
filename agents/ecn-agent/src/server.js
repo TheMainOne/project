@@ -23,6 +23,8 @@ import { analysisContextVersion } from "./core/agent-registry.js";
 import { createOrchestrator } from "./core/orchestrator.js";
 import { createActionExecutor } from "./core/action-executor.js";
 import { createTelegramService } from "./telegram/service.js";
+import { language, setLanguageSource, t } from "./i18n.js";
+import { messageText } from "./locales/presentation.js";
 
 if (Number(process.versions.node.split(".")[0]) < 24) {
   console.error("Для этого комплекта нужен Node.js 24 LTS или новее.");
@@ -53,6 +55,7 @@ async function closeKnowledge() {
 }
 try {
   const config = loadConfig();
+  setLanguageSource(()=>config.language);
   if (config.operationsMongo) {
     operations = await openOperations(config.operationsMongo,config.sheetId);
     config.operations = operations;
@@ -62,7 +65,7 @@ try {
     knowledge = createKnowledgeRuntime(knowledgeConnection.store);
     config.knowledgeSource = knowledge;
     try { await knowledge.refresh(); }
-    catch (error) { console.error(error.status === 503 ? error.message : "Не удалось прочитать базу знаний MongoDB."); }
+    catch (error) { console.error(messageText(error.status === 503 ? error.message : "Не удалось прочитать базу знаний MongoDB.",language())); }
     knowledgeTimer = setInterval(() => { void knowledge.refresh().catch(()=>{}); }, 15000);
     knowledgeTimer.unref();
   }
@@ -73,6 +76,7 @@ try {
     jarvisContextVersion: () => analysisContextVersion(config),
   });
   const reader = createSmartsheetReader({ sheetId: config.sheetId, token: config.token });
+  setLanguageSource(()=>store.getMeta("language") || config.language);
   const runExclusive = createWriteQueue();
   let numberer;
   if (config.autoNumber && config.token) {
@@ -132,15 +136,17 @@ try {
   } catch {
     telegram={status:()=>({enabled:false,error:"Не удалось открыть очередь Telegram."}),async close(){}};
   }
-  if (telegram.status().error) console.error(telegram.status().error);
+  if (telegram.status().error) console.error(messageText(telegram.status().error,language()));
   monitor.start();
   jarvis?.start();
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
-  console.log("ECF " + config.sheetId + " · " + (numberer ? "автонумерация Initial Review по дате создания" : "наблюдение") + " · интервал " + config.pollSeconds + " с");
-  console.log("Состояние и журнал: " + (operations ? "MongoDB / "+config.operationsMongo.database : config.databasePath));
-  console.log("Хранилище знаний: " + (knowledge ? "MongoDB / " + config.knowledgeMongo.database : "локальное"));
-  if (!config.token) console.log("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.");
+  console.log("ECF " + config.sheetId + " · " + (numberer ? t("автонумерация Initial Review по дате создания","Initial Review numbering by creation date") : t("наблюдение","monitoring")) + t(" · интервал "," · interval ") + config.pollSeconds + t(" с"," s"));
+  console.log(t("Состояние и журнал · ","State and activity log · ") + (operations ? "MongoDB / "+config.operationsMongo.database : config.databasePath));
+  console.log(t("Хранилище знаний · ","Knowledge storage · ") + (knowledge ? "MongoDB / " + config.knowledgeMongo.database : t("локальное","local")));
+  if (!config.token) console.log(messageText("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.",language()));
 } catch (error) {
+  const initialLanguage=language();
+  setLanguageSource(()=>initialLanguage);
   await archive?.close();
   await telegram?.close();
   await jarvis?.close();
@@ -156,7 +162,7 @@ try {
   const message = error.code === "EADDRINUSE"
     ? "Порт занят. Проверь, запущен ли уже ECN Agent, или измени ECN_PORT в .env."
     : "Запуск не удался. " + (error.message || "Проверь Node.js, .env и доступ к папке data.");
-  console.error(message);
+  console.error(messageText(message,initialLanguage));
   process.exitCode = 1;
 }
 
@@ -165,7 +171,7 @@ if (server?.listening) {
   async function shutdown() {
     if (closing) return;
     closing = true;
-    console.log("Завершаю текущую проверку и закрываю журнал…");
+    console.log(messageText("Завершаю текущую проверку и закрываю журнал…",language()));
     server.close();
     await telegram.close();
     await archive?.close();

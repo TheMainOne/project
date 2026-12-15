@@ -1,5 +1,6 @@
 import { SmartsheetError } from "./smartsheet.js";
 import { OperationalError } from "./operations/model.js";
+import { usePreferredLanguage } from "./i18n.js";
 
 export function createMonitor({ reader, store, pollSeconds, tokenConfigured, numberer, onSnapshotSaved, operations }) {
   let timer = null;
@@ -15,7 +16,7 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
     nextCheckAt = null;
     if (stopped || !tokenConfigured || (!operations && store.getMeta("paused"))) return;
     nextCheckAt = new Date(Date.now() + pollSeconds * 1000).toISOString();
-    timer = setTimeout(poll, pollSeconds * 1000);
+    timer = usePreferredLanguage(()=>setTimeout(poll, pollSeconds * 1000));
   }
 
   function poll() {

@@ -1,7 +1,10 @@
+import { t } from "../i18n.js";
 // All Telegram traffic uses the official HTTPS endpoint. Provider errors can contain the bot URL.
+export const telegramErrorMessage = status => status ? "Telegram API · HTTP " + status : t("Ответ Telegram не получен.","Telegram did not respond.");
+
 export class TelegramError extends Error {
   constructor(status, retryAfter = 0) {
-    super(status ? "Telegram API · HTTP " + status : "Ответ Telegram не получен.");
+    super(telegramErrorMessage(status));
     this.status = status;
     this.retryAfter = retryAfter;
   }

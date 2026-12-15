@@ -60,6 +60,7 @@ dialog > * + * { margin-top:14px; }
   td:nth-child(3) { grid-column:2; grid-row:1; text-align:right; max-width:130px; }
   td:last-child { align-self:end; }
   td:last-child .days::after { content:" раб. дн."; font-size:12px; }
+  html[lang=en] td:last-child .days::after { content:" business days"; }
   tbody tr.chosen { box-shadow:inset 3px 0 #16699f; }
   tbody tr.chosen td:first-child { box-shadow:none; }
 }

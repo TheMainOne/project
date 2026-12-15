@@ -1,15 +1,16 @@
+import { t as ui, locale, calendarDate } from "./i18n.js";
 import { approvalForm } from "./approval-form.js";
 import { routingPanel } from "./approval-routing.js";
 
 const el = id => document.getElementById(id);
 const labels = {
-  QUEUED:"В очереди", ANALYZING:"Идёт анализ", WAITING_FOR_USER:"Ожидает решения",
-  WAITING_FOR_EXTERNAL_RESPONSE:"Ожидает ответа", COMPLETED:"Завершено", STALE:"Устарело",
-  VERIFYING:"Ожидает сверки", BLOCKED:"Заблокировано", FAILED:"Ошибка", CANCELLED:"Отменено",
-  EXECUTING:"Выполняется", NEW:"Новая",
+  QUEUED:ui("В очереди", "Queued"), ANALYZING:ui("Идёт анализ", "Analyzing"), WAITING_FOR_USER:ui("Ожидает решения", "Awaiting decision"),
+  WAITING_FOR_EXTERNAL_RESPONSE:ui("Ожидает ответа", "Awaiting reply"), COMPLETED:ui("Завершено", "Completed"), STALE:ui("Устарело", "Outdated"),
+  VERIFYING:ui("Ожидает сверки", "Awaiting verification"), BLOCKED:ui("Заблокировано", "Blocked"), FAILED:ui("Ошибка", "Error"), CANCELLED:ui("Отменено", "Canceled"),
+  EXECUTING:ui("Выполняется", "In progress"), NEW:ui("Новая", "New"),
 };
 const statusText = status => labels[status] || status;
-const when = value => value ? new Date(value).toLocaleString("ru-RU") : "—";
+const when = value => value ? new Date(value).toLocaleString(locale) : "—";
 const taskPath = id => "/api/jarvis/tasks/" + encodeURIComponent(id);
 let tasks = [], selected = null, current = null, system = {}, editing = false, busy = false;
 let listTicket = 0, detailTicket = 0;
@@ -52,7 +53,7 @@ async function api(path, body) {
     method:"POST", headers:{"Content-Type":"application/json","X-ECN-UI":"1"}, body:JSON.stringify(body),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
+  if (!response.ok) throw new Error(data.error || ui("Не удалось выполнить запрос.", "Request failed."));
   return data;
 }
 function notify(message = "") { el("feedback").textContent = message; }
@@ -66,45 +67,46 @@ function queue() {
   el("count").textContent = String(rows.length);
   const items = rows.map(task => {
     const button = btn("", () => {
-      if (!busy && (!editing || confirm("Закрыть черновик и открыть задачу?"))) void openTask(task.id);
+      if (!busy && (!editing || confirm(ui("Закрыть черновик и открыть задачу?", "Close the draft and open the task?")))) void openTask(task.id);
     });
     button.className = "task-button";
     button.setAttribute("aria-current",String(task.id === selected));
     button.append(node("strong", task.description || "ECN " + task.ecnNumber),
-      node("small", [(task.priority > 1 ? "Срочно" : ""), statusText(task.status),
-        task.dueDate ? "Срок "+task.dueDate : "", task.needsConfirmation ? "Ждёт подтверждения" : "",
-        task.needsVerification ? "Нужна сверка" : ""].filter(Boolean).join(" · ")));
+      node("small", [(task.priority > 1 ? ui("Срочно", "Urgent") : ""), statusText(task.status),
+        task.dueDate ? ui("Срок ", "Due ")+calendarDate(task.dueDate) : "", task.needsConfirmation ? ui("Ждёт подтверждения", "Awaiting confirmation") : "",
+        task.needsVerification ? ui("Нужна сверка", "Needs review") : ""].filter(Boolean).join(" · ")));
     return button;
   });
-  el("tasks").replaceChildren(...(items.length ? items : [node("p", el("filter").value ? "Подходящих задач нет." : "Задач пока нет.")]));
+  el("tasks").replaceChildren(...(items.length ? items : [node("p", el("filter").value ? ui("Подходящих задач нет.", "No matching tasks.") : ui("Задач пока нет.", "No tasks yet."))]));
 }
 function showSystem(status) {
   el("archive-link").hidden=!status.archiveEnabled;
   el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
-  const monitor = {needs_token:"нужен токен", error:"ошибка", syncing:"синхронизация", paused:"пауза", watching:"наблюдение"};
+  const monitor = {needs_token:ui("нужен токен", "token required"), error:ui("ошибка", "error"), syncing:ui("синхронизация", "syncing"), paused:ui("пауза", "paused"), watching:ui("наблюдение", "monitoring")};
   const items = [
-    "Smartsheet · " + (monitor[status.monitorState] || status.monitorState || "нет данных"),
-    "Последний снимок · " + when(status.lastSyncAt),
-    "Автоанализ · " + (status.autoAnalyze ? (status.aiConfigured ? "включён" : "нужен ключ AI") : "выключен"),
-    "Подбор для всех Initial Review · " + (status.autoApprovals ? "включён" : "выключен"),
-    "Запись из задач · " + (status.actionsEnabled ? "после подтверждения" : "выключена"),
+    "Smartsheet · " + (monitor[status.monitorState] || status.monitorState || ui("нет данных", "no data")),
+    ui("Последний снимок · ", "Latest snapshot · ") + when(status.lastSyncAt),
+    ui("Автоанализ · ", "Automatic analysis · ") + (status.autoAnalyze ? (status.aiConfigured ? ui("включён", "on") : ui("нужен ключ AI", "AI key required")) : ui("выключен", "off")),
+    ui("Подбор для всех Initial Review · ", "Approver suggestions for all Initial Review ECNs · ") + (status.autoApprovals ? ui("включён", "on") : ui("выключен", "off")),
+    ui("Запись из задач · ", "Task submissions · ") + (status.actionsEnabled ? ui("после подтверждения", "after confirmation") : ui("выключена", "off")),
   ];
   const approvals=status.approvalSummary;
   if (approvals) {
-    items.push("Напоминания по согласованию · "+(approvals.remindersEnabled ? "после подтверждения" : "выключены"));
-    items.push("Ждём решений · "+approvals.pending+"   /   от "+approvals.firstThreshold+" раб. дн. · "+approvals.delayed);
-    if (approvals.declined) items.push("ECN с отказом · "+approvals.declined);
-    if (approvals.stuck) items.push("Статус не обновлён · "+approvals.stuck);
+    items.push(ui("Напоминания по согласованию · ", "Approval reminders · ")+(approvals.remindersEnabled ? ui("после подтверждения", "after confirmation") : ui("выключены", "off")));
+    const unit=approvals.firstThreshold===1 ? ui(" раб. дн. · ", " business day · ") : ui(" раб. дн. · ", " business days · ");
+    items.push(ui("Ждём решений · ", "Pending decisions · ")+approvals.pending+ui("   /   от ", "   /   at least ")+approvals.firstThreshold+unit+approvals.delayed);
+    if (approvals.declined) items.push(ui("ECN с отказом · ", "ECNs with a decline · ")+approvals.declined);
+    if (approvals.stuck) items.push(ui("Статус не обновлён · ", "Status unchanged · ")+approvals.stuck);
   }
-  if (status.running && status.activeTaskId) items.push("Анализируется задача " + status.activeTaskId);
-  if (status.usage) items.push("AI-запросы UTC · день " + status.usage.daily + "/" + status.dailyLimit +
-    ", месяц " + status.usage.monthly + "/" + status.monthlyLimit);
+  if (status.running && status.activeTaskId) items.push(ui("Анализируется задача ", "Analyzing task ") + status.activeTaskId);
+  if (status.usage) items.push(ui("AI-запросы UTC · день ", "AI requests (UTC) · today ") + status.usage.daily + "/" + status.dailyLimit +
+    ui(", месяц ", ", this month ") + status.usage.monthly + "/" + status.monthlyLimit);
   if (status.lastError) items.push(status.lastError);
   if (status.telegram) {
     const channel=status.telegram;
-    items.push("Telegram · "+(channel.error || (channel.enabled ? (channel.lastPollAt ? "подключён" : "подключается") : "выключен")));
-    if (channel.deliveries?.unknown) items.push("Telegram · доставка не подтверждена: "+channel.deliveries.unknown);
-    if (channel.deliveries?.failed) items.push("Telegram · отклонено сообщений: "+channel.deliveries.failed);
+    items.push("Telegram · "+(channel.error || (channel.enabled ? (channel.lastPollAt ? ui("подключён", "connected") : ui("подключается", "connecting")) : ui("выключен", "off"))));
+    if (channel.deliveries?.unknown) items.push(ui("Telegram · доставка не подтверждена: ", "Telegram · unconfirmed deliveries · ")+channel.deliveries.unknown);
+    if (channel.deliveries?.failed) items.push(ui("Telegram · отклонено сообщений: ", "Telegram · rejected messages · ")+channel.deliveries.failed);
   }
   el("system").replaceChildren(...items.map(text => node("span", text)));
 }
@@ -120,8 +122,8 @@ async function refresh(force = false) {
     const filter = el("filter");
     const previous = filter.value;
     const states = [...new Set(list.map(task => task.status))];
-    filter.replaceChildren(new Option("Все состояния",""),new Option("Действия к подтверждению","approval"),
-      new Option("Действия к сверке","verify"),...states.map(s=>new Option(statusText(s),s)));
+    filter.replaceChildren(new Option(ui("Все состояния", "All statuses"),""),new Option(ui("Действия к подтверждению", "Actions to confirm"),"approval"),
+      new Option(ui("Действия к сверке", "Actions to verify"),"verify"),...states.map(s=>new Option(statusText(s),s)));
     if (["approval","verify",...states].includes(previous)) filter.value = previous;
     lastFilter = filter.value;
     queue();
@@ -148,7 +150,7 @@ async function openTask(id) {
   selected = id; editing = false;
   if (changed) {
     current = null; notify(); queue();
-    el("task").replaceChildren(node("p","Загрузка задачи…"));
+    el("task").replaceChildren(node("p",ui("Загрузка задачи…", "Loading task…")));
   }
   try {
     const [task, actions] = await Promise.all([api(taskPath(id)),api(taskPath(id)+"/actions")]);
@@ -158,12 +160,12 @@ async function openTask(id) {
   } catch (error) {
     if (ticket !== detailTicket) return;
     current = null;
-    el("task").replaceChildren(node("p","Не удалось загрузить задачу."),btn("Повторить",()=>openTask(id)));
+    el("task").replaceChildren(node("p",ui("Не удалось загрузить задачу.", "Could not load the task.")),btn(ui("Повторить", "Retry"),()=>openTask(id)));
     notify(error.message);
   }
 }
 function showAnalysis(result,reviewedRouting) {
-  const block = section("Результат анализа");
+  const block = section(ui("Результат анализа", "Analysis results"));
   block.id="analysis";
   const sources = result.sources || [];
   const names = new Map(sources.map(s=>[s.id,s.label || s.id]));
@@ -175,17 +177,17 @@ function showAnalysis(result,reviewedRouting) {
     return entry;
   }
   if (review?.summary) block.append(finding(review.summary));
-  for (const [key,title] of [["changes","Изменения"],["approvers",reviewedRouting ? "Предварительное мнение аналитика о согласующих" : "Рекомендованные согласующие"],
-    ["questions","Требуют уточнения"],["nextSteps","Предлагаемые шаги"]]) {
+  for (const [key,title] of [["changes",ui("Изменения", "Changes")],["approvers",reviewedRouting ? ui("Предварительное мнение аналитика о согласующих", "Analyst’s initial assessment of approvers") : ui("Рекомендованные согласующие", "Recommended approvers")],
+    ["questions",ui("Требуют уточнения", "Needs clarification")],["nextSteps",ui("Предлагаемые шаги", "Suggested steps")]]) {
     if (review?.[key]?.length) block.append(node("h4",title),...review[key].map(finding));
   }
   if (result.coverage?.length) {
     const list = node("ul");
     list.append(...result.coverage.map(text=>node("li",text)));
-    block.append(node("h4","Охват анализа"),list);
+    block.append(node("h4",ui("Охват анализа", "Analysis coverage")),list);
   }
   if (sources.length) {
-    const refs = details("Использованные источники (" + sources.length + ")");
+    const refs = details(ui("Использованные источники (", "Sources used (") + sources.length + ")");
     refs.id="analysis-sources";
     for (const source of sources) refs.append(node("strong",source.label || source.id),node("p",source.text,"text"));
     block.append(refs);
@@ -217,48 +219,48 @@ function proposal(action, task, onEdit) {
   const box = node("article",null,"proposal");
   box.id="action-"+action.id;
   const comment = action.type === "comment.send";
-  box.append(node("h4", comment ? "Комментарий в Smartsheet" : "Отправка на согласование"),tag(action.status));
+  box.append(node("h4", comment ? ui("Комментарий в Smartsheet", "Smartsheet comment") : ui("Отправка на согласование", "Submit for approval")),tag(action.status));
   if (comment) {
     box.append(node("p",action.payload.text,"text"));
-    if (action.payload.discussionId) box.append(node("small","Ответ в обсуждение " + action.payload.discussionId));
+    if (action.payload.discussionId) box.append(node("small",ui("Ответ в обсуждение ", "Reply in conversation ") + action.payload.discussionId));
   } else {
-    box.append(node("p","Новый статус ECN · Sent for Approvals"));
+    box.append(node("p",ui("Новый статус ECN · Sent for Approvals", "New ECN status · Sent for Approvals")));
     const list = node("ul");
-    for (const c of action.payload.contacts) list.append(node("li",c.department + " · " + (c.email || "Без согласующего")));
+    for (const c of action.payload.contacts) list.append(node("li",c.department + " · " + (c.email || ui("Без согласующего", "No approver"))));
     box.append(list);
   }
   if (action.message) box.append(node("p",action.message));
   const buttons = node("div",null,"buttons");
   const apply = cmd => mutate(()=>api("/api/jarvis/actions/"+encodeURIComponent(action.id)+"/"+cmd,{version:action.version}));
   if (action.status === "WAITING_FOR_USER") {
-    box.append(node("small","Подтверждение действует до " + when(action.expiresAt)));
-    const confirmBtn = btn("Подтвердить и отправить",()=>{
-      if (confirm("Отправить показанный " + (comment ? "комментарий" : "список согласующих") + " в Smartsheet для ECN " + task.ecnNumber + "?")) void apply("confirm");
+    box.append(node("small",ui("Подтверждение действует до ", "Confirmation valid until ") + when(action.expiresAt)));
+    const confirmBtn = btn(ui("Подтвердить и отправить", "Confirm and send"),()=>{
+      if (confirm(ui("Отправить показанный ", "Send this ") + (comment ? ui("комментарий", "comment") : ui("список согласующих", "list of approvers")) + ui(" в Smartsheet для ECN ", " to Smartsheet for ECN ") + task.ecnNumber + "?")) void apply("confirm");
     },true);
     confirmBtn.disabled = !system.actionsEnabled || system.paused || task.status !== "COMPLETED" ||
       task.sourceVersion !== action.sourceVersion || new Date(action.expiresAt).getTime() <= Date.now();
     buttons.append(confirmBtn);
-    if (!confirmBtn.disabled) buttons.append(btn("Изменить",onEdit));
-    buttons.append(btn("Отклонить",()=>apply("reject")));
+    if (!confirmBtn.disabled) buttons.append(btn(ui("Изменить", "Edit"),onEdit));
+    buttons.append(btn(ui("Отклонить", "Reject"),()=>apply("reject")));
   }
-  if (["EXECUTING","VERIFYING"].includes(action.status)) buttons.append(btn("Сверить с Smartsheet",()=>apply("verify")));
+  if (["EXECUTING","VERIFYING"].includes(action.status)) buttons.append(btn(ui("Сверить с Smartsheet", "Verify in Smartsheet"),()=>apply("verify")));
   if (buttons.childElementCount) box.append(buttons);
-  if (action.history?.length) box.append(audit(action.history,"История действия"));
+  if (action.history?.length) box.append(audit(action.history,ui("История действия", "Action history")));
   return box;
 }
 function composer(task,existing,prepare,departmentIndex) {
-  const box = section(existing ? "Изменить предложение" : "Подготовить действие");
+  const box = section(existing ? ui("Изменить предложение", "Edit proposal") : ui("Подготовить действие", "Prepare action"));
   box.id="action-editor";
   const toolbar = node("div",null,"buttons"), editor = node("div");
   const stage = (type,payload)=>mutate(()=>api(taskPath(task.id)+"/actions",{sourceVersion:task.sourceVersion,type,payload,
     ...(existing ? {replaces:{id:existing.id,version:existing.version}} : {})}));
-  const cancel = btn("Закрыть черновик",()=>{ editing=false;if(existing)void openTask(task.id);else {editor.replaceChildren();toolbar.hidden=false;} });
+  const cancel = btn(ui("Закрыть черновик", "Close draft"),()=>{ editing=false;if(existing)void openTask(task.id);else {editor.replaceChildren();toolbar.hidden=false;} });
   function edit() { editing=true;toolbar.hidden=true;notify();editor.replaceChildren(); }
   function editComment(){
     edit();
-    const form=node("form",null,"compose"),label=node("label","Текст комментария","field"),text=node("textarea");
+    const form=node("form",null,"compose"),label=node("label",ui("Текст комментария", "Comment text"),"field"),text=node("textarea");
     text.required=true;text.maxLength=10000;text.value=existing?.payload?.text ?? (task.result?.analysis?.draftComment || "");
-    label.append(text);const save=node("button","Подготовить к подтверждению","primary");
+    label.append(text);const save=node("button",ui("Подготовить к подтверждению", "Prepare for confirmation"),"primary");
     form.append(label,save);form.addEventListener("submit",e=>{ e.preventDefault(); if (text.value.trim()) void stage("comment.send",{text:text.value.trim(),
       ...(existing?.payload.discussionId ? {discussionId:existing.payload.discussionId} : {})}); });
     editor.append(form,cancel);text.focus();
@@ -270,23 +272,23 @@ function composer(task,existing,prepare,departmentIndex) {
       const path="/api/approvals/"+encodeURIComponent(task.rowId);
       const data=await api(path);
       if (ticket!==detailTicket || !editing) return;
-      if(existing && data.basis!==existing.payload.basis)throw new Error("Заявка или справочник изменились. Подготовь новое предложение.");
+      if(existing && data.basis!==existing.payload.basis)throw new Error(ui("Заявка или справочник изменились. Подготовь новое предложение.", "The request or directory changed. Prepare a new proposal."));
       function show(version) {
         let changed=false;
         editor.replaceChildren();
         if (version.routing) editor.append(routingPanel(version,{onAnalyze:existing ? undefined : async input=>{
-          if(changed && !confirm("Заменить изменённых получателей новым предложением?"))return;
+          if(changed && !confirm(ui("Заменить изменённых получателей новым предложением?", "Replace the edited recipients with the new suggestion?")))return;
           editor.inert=true;
           try {const next=await api(path+"/analyze",input);if(ticket===detailTicket && editing)show(next);}
           catch(error){if(ticket===detailTicket)notify(error.message);}
           finally{editor.inert=false;}
         }}));
-        editor.append(approvalForm(version,{submitLabel:"Подготовить к подтверждению",initialContacts:existing?.payload.contacts,
+        editor.append(approvalForm(version,{submitLabel:ui("Подготовить к подтверждению", "Prepare for confirmation"),initialContacts:existing?.payload.contacts,
           onMemory:existing ? undefined : async input=>{
             editor.inert=true;
             try {
               const next=await api(path+"/memory",{...input,revision:version.memory.revision});
-              if(ticket===detailTicket && editing){departmentIndex=undefined;show(next);notify("Память согласований обновлена.");}
+              if(ticket===detailTicket && editing){departmentIndex=undefined;show(next);notify(ui("Память согласований обновлена.", "Approval memory updated."));}
             } catch(error){if(ticket===detailTicket)notify(error.message);}
             finally{editor.inert=false;}
           },
@@ -296,21 +298,21 @@ function composer(task,existing,prepare,departmentIndex) {
       show(data);
     } catch(error) { if (ticket===detailTicket) {editor.append(cancel);notify(error.message);} }
   }
-  toolbar.append(btn("Комментарий",editComment));
-  if(task.canPrepareApproval)toolbar.append(btn("Согласование",editApproval));
+  toolbar.append(btn(ui("Комментарий", "Comment"),editComment));
+  if(task.canPrepareApproval)toolbar.append(btn(ui("Согласование", "Approval"),editApproval));
   box.append(toolbar,editor);
   if(existing?.type==="comment.send")editComment();
   if(existing?.type==="approval.dispatch" || (prepare==="approval" && task.canPrepareApproval))void editApproval();
   return box;
 }
 function editDeadline(task) {
-  const dialog=node("dialog"), heading=node("h2","Срок работы с ECN "+task.ecnNumber);
+  const dialog=node("dialog"), heading=node("h2",ui("Срок работы с ECN ", "Due date for ECN ")+task.ecnNumber);
   heading.id="deadline-title";dialog.setAttribute("aria-labelledby",heading.id);
-  const form=node("form"), label=node("label","Дата","field"), date=node("input");
+  const form=node("form"), label=node("label",ui("Дата", "Date"),"field"), date=node("input");
   date.type="date";date.value=task.dueDate || "";label.append(date);
   const buttons=node("div",null,"buttons");
-  const save=node("button","Сохранить","primary");save.type="submit";
-  buttons.append(save,btn("Отмена",()=>dialog.close()));form.append(label,buttons);
+  const save=node("button",ui("Сохранить", "Save"),"primary");save.type="submit";
+  buttons.append(save,btn(ui("Отмена", "Cancel"),()=>dialog.close()));form.append(label,buttons);
   form.addEventListener("submit",event=>{
     event.preventDefault();
     const dueDate=date.value || null;
@@ -324,54 +326,54 @@ function editDeadline(task) {
 }
 function drawTask(task, actions) {
   displayedActions = JSON.stringify(actions);
-  const row=node("a","Открыть строку ECN");row.href="/?row="+encodeURIComponent(task.rowId);
+  const row=node("a",ui("Открыть строку ECN", "Open ECN row"));row.href="/?row="+encodeURIComponent(task.rowId);
   const content=[node("h2",task.description || "ECN "+task.ecnNumber),tag(task.status),
-    node("p",[task.agent,"Обновлено "+when(task.updatedAt),"Попыток "+task.attempts].join(" · "),"muted"),row];
-  if (task.dueDate) content.push(node("p","Срок по задаче · "+task.dueDate));
-  if (task.status!=="STALE") content.push(btn(task.dueDate ? "Изменить срок" : "Назначить срок",()=>editDeadline(task)));
+    node("p",[task.agent,ui("Обновлено ", "Updated ")+when(task.updatedAt),ui("Попыток ", "Attempts · ")+task.attempts].join(" · "),"muted"),row];
+  if (task.dueDate) content.push(node("p",ui("Срок по задаче · ", "Task due date · ")+calendarDate(task.dueDate)));
+  if (task.status!=="STALE") content.push(btn(task.dueDate ? ui("Изменить срок", "Change due date") : ui("Назначить срок", "Set due date"),()=>editDeadline(task)));
   if (task.reason) content.push(node("p",task.reason));
-  if (task.availableAt > Date.now()) content.push(node("p","Следующая попытка · "+when(task.availableAt)));
+  if (task.availableAt > Date.now()) content.push(node("p",ui("Следующая попытка · ", "Next attempt · ")+when(task.availableAt)));
   if (task.dependencies?.length) {
-    const deps=section("Зависимости");
+    const deps=section(ui("Зависимости", "Dependencies"));
     for (const id of task.dependencies) deps.append(btn(tasks.find(t=>t.id===id)?.description || id,()=>openTask(id)));
     content.push(deps);
   }
   if (["BLOCKED","FAILED","WAITING_FOR_USER"].includes(task.status)) {
-    if (!system.autoAnalyze) content.push(node("p","Для ручного разбора открой строку ECN, выполни ИИ-разбор и верни задачу в очередь."));
-    content.push(btn("Вернуть в очередь",()=>mutate(()=>api(taskPath(task.id)+"/retry",{version:task.sourceVersion}))));
+    if (!system.autoAnalyze) content.push(node("p",ui("Для ручного разбора открой строку ECN, выполни ИИ-разбор и верни задачу в очередь.", "For manual analysis, open the ECN row, run an AI review and requeue the task.")));
+    content.push(btn(ui("Вернуть в очередь", "Requeue"),()=>mutate(()=>api(taskPath(task.id)+"/retry",{version:task.sourceVersion}))));
   }
   const reviewedRouting=task.canPrepareApproval && system.approvalReviewEnabled;
   if (task.result) content.push(showAnalysis(task.result,reviewedRouting));
   if (system.sapPlanEnabled && task.status!=="STALE") {
-    const sap=node("a","План действий в SAP");
+    const sap=node("a",ui("План действий в SAP", "SAP action plan"));
     sap.href="/?row="+encodeURIComponent(task.rowId)+"&tab=sap";content.push(sap);
   }
   if (system.communicationEnabled && task.status!=="STALE") {
-    const link=node("a","Переписка и ожидаемые ответы");
+    const link=node("a",ui("Переписка и ожидаемые ответы", "Conversations and pending replies"));
     link.href="/followups?row="+encodeURIComponent(task.rowId);content.push(link);
   }
   if (actions.length) {
-    const staged=section("Действия по задаче");
+    const staged=section(ui("Действия по задаче", "Task actions"));
     staged.append(...actions.map(action=>proposal(action,task,()=>{linkedEdit=action.id;drawTask(task,actions);})));content.push(staged);
   }
   const canEdit=task.status==="COMPLETED" && system.actionsEnabled && !system.paused;
   if (reviewedRouting || (system.approvalMemoryEnabled && task.canPrepareApproval)) {
-    const link=node("a","Открыть маршрут согласования");
+    const link=node("a",ui("Открыть маршрут согласования", "Open approval route"));
     link.href="/approvals?row="+encodeURIComponent(task.rowId);content.push(link);
   }
   const existing=canEdit && linkedEdit && actions.find(a=>a.id===linkedEdit && a.status==="WAITING_FOR_USER" &&
     a.sourceVersion===task.sourceVersion && Date.parse(a.expiresAt)>Date.now());
-  if(linkedEdit && !existing)notify("Эта версия черновика уже недоступна для изменения.");
+  if(linkedEdit && !existing)notify(ui("Эта версия черновика уже недоступна для изменения.", "This draft version is no longer editable."));
   const prepare=linkedPrepare==="approval" && canEdit && task.canPrepareApproval;
-  if(linkedPrepare==="approval" && !prepare)notify("Редактор согласования доступен для разобранного ECN в Initial Review при включённой записи.");
+  if(linkedPrepare==="approval" && !prepare)notify(ui("Редактор согласования доступен для разобранного ECN в Initial Review при включённой записи.", "To edit approvals, enable task submissions and select an analyzed ECN in Initial Review."));
   if (canEdit) content.push(composer(task,existing || null,prepare ? "approval" : null,linkedDepartment));
-  content.push(audit(task.history,"История задачи"));
+  content.push(audit(task.history,ui("История задачи", "Task history")));
   el("task").replaceChildren(...content);
   if(existing || prepare)el("action-editor")?.scrollIntoView({block:"center"});
   else if(linkedAction){
     const proposal=el("action-"+linkedAction);
     if(proposal)proposal.scrollIntoView({block:"center"});
-    else notify("Указанное предложение отсутствует в этой задаче.");
+    else notify(ui("Указанное предложение отсутствует в этой задаче.", "This proposal does not belong to the task."));
   } else if(linkedSources){
     const sources=el("analysis-sources");
     if(sources)sources.open=true;
@@ -382,7 +384,7 @@ function drawTask(task, actions) {
 
 el("filter").addEventListener("change",()=>{
   const rows = filteredTasks();
-  if (editing && !rows.some(task=>task.id===selected) && !confirm("Закрыть черновик и изменить фильтр?")) {
+  if (editing && !rows.some(task=>task.id===selected) && !confirm(ui("Закрыть черновик и изменить фильтр?", "Close the draft and change the filter?"))) {
     el("filter").value=lastFilter;
     return;
   }
@@ -392,11 +394,11 @@ el("filter").addEventListener("change",()=>{
   if (rows.length) void openTask(rows[0].id);
   else {
     ++detailTicket;selected=null;current=null;editing=false;notify();
-    el("task").replaceChildren(node("p","Подходящих задач нет."));
+    el("task").replaceChildren(node("p",ui("Подходящих задач нет.", "No matching tasks.")));
   }
 });
 el("refresh").addEventListener("click",()=>{
-  if (!editing || confirm("Обновить задачу и закрыть черновик?")) { notify();void refresh(true); }
+  if (!editing || confirm(ui("Обновить задачу и закрыть черновик?", "Refresh the task and close the draft?"))) { notify();void refresh(true); }
 });
 void refresh();
 setInterval(()=>{ if (!document.hidden) void refresh(); },10000);

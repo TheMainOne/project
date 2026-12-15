@@ -1,3 +1,4 @@
+import { t, language, withLanguage } from "../i18n.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -15,8 +16,8 @@ import { assessSap, compareSapPlans, planSources } from "./planner.js";
 const leaseMs=180000;
 const stale=()=>new AiError(409,"Исходные данные SAP-плана изменились. Открой актуальный ECN.");
 const eligible=row=>Boolean(row?.ecnNumber && isActiveRow(row));
-const paused="Подготовка приостановлена. Проверенные шаги сохранены.";
-const quota="Достигнут лимит фоновых AI-запросов. Подготовка продолжится при доступной квоте.";
+const paused=()=>t("Подготовка приостановлена. Проверенные шаги сохранены.","Preparation paused. Verified steps have been saved.");
+const quota=()=>t("Достигнут лимит фоновых AI-запросов. Подготовка продолжится при доступной квоте.","The background AI request limit has been reached. Preparation will resume when quota becomes available.");
 const lookup=/^(?:please\s+)?(?:check|verify|display|проверь(?:те)?|сверить|показать)(?:\s|$)/iu;
 const change=/\b(?:and|then|replace|change|remove|extend|update|set|create|except|unless)\b|изменить|за исключением/iu;
 
@@ -31,6 +32,8 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
   const sheet=config.sheetId, stop=new AbortController(),jobs=new Map(),instance=randomUUID();
   const source=config.knowledgeSource || config.knowledgeDirectory;
   const latest=db.prepare("SELECT * FROM sap_plans WHERE sheet=? AND row_id=? ORDER BY (basis=?) DESC,touched DESC,rowid DESC LIMIT 1");
+  const preferred=db.prepare(`SELECT * FROM sap_plans WHERE sheet=? AND row_id=?
+    ORDER BY (basis=?) DESC,(COALESCE(json_extract(body,'$.language'),'ru')=?) DESC,touched DESC,rowid DESC LIMIT 1`);
   const get=db.prepare("SELECT * FROM sap_plans WHERE sheet=? AND row_id=? AND cache_key=?");
   const claim=db.prepare(`INSERT INTO sap_plans VALUES (?,?,?,?,?,?,?,?)
     ON CONFLICT(sheet,row_id,cache_key) DO UPDATE SET owner=excluded.owner,lease_until=excluded.lease_until
@@ -56,11 +59,11 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     return {row,kb,snap:snapshot(row,kb,identity)};
   }
   function status(id,ctx=context(id)) {
-    const saved=latest.get(sheet,id,ctx.snap.basis),state=saved && JSON.parse(saved.body);
+    const saved=preferred.get(sheet,id,ctx.snap.basis,language()),state=saved && JSON.parse(saved.body);
     return {basis:ctx.snap.basis,material:ctx.row.itemNumber || "",plant:ctx.row.site || "",model,reviewer,
       knowledgeVersion:ctx.kb.version,enabled:Boolean(config.openaiKey),smartsheetConfigured:Boolean(config.token),
       files:ctx.snap.files.map(attachmentOption),limits:fileLimits,busy:jobs.has(id) || Boolean(saved?.owner && saved.lease_until>now()),
-      latest:state ? {status:state.status,note:state.note,attachmentIds:state.ids,plan:state.plan || null,
+      latest:state ? {language:state.language || 'ru',status:state.status,note:state.note,attachmentIds:state.ids,plan:state.plan || null,
         coverage:state.coverage || [],updatedAt:state.updatedAt,model:state.model,reviewer:state.reviewer} : null,
       stale:Boolean(saved && saved.basis!==ctx.snap.basis)};
   }
@@ -69,12 +72,12 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     const ids=reviewFileIds(input),ctx=context(id);
     if (ctx.snap.basis!==input.basis) throw stale();
     if (automatic && ids.length) throw new AiError(400,"Вложения для SAP-плана выбирает координатор.");
-    const key=digest([input.basis,ids]),active=jobs.get(id);
+    const key=digest([input.basis,ids,language()]),active=jobs.get(id);
     if (active) {
       if (active.key!==key) throw new AiError(409,"Для заявки уже готовится план с другими источниками.");
       return active.promise;
     }
-    const promise=run(id,ctx,ids,automatic).finally(()=>jobs.delete(id)).then(()=>status(id));
+    const promise=withLanguage(language(),()=>run(id,ctx,ids,automatic).finally(()=>jobs.delete(id)).then(()=>status(id)));
     jobs.set(id,{key,promise});return promise;
   }
   async function run(id,{row,kb,snap},ids,automatic) {
@@ -88,8 +91,8 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     const files=await readSelectedFiles(items,{reader,fetchImpl,signal,ensureCurrent});
     if (config.knowledgeSource) await config.knowledgeSource.refresh();
     signal.throwIfAborted();ensureCurrent();
-    const key=digest([snap.basis,files.map(f=>[f.id,f.hash])]),owner=randomUUID();
-    const blank={ids,model,reviewer,status:"PENDING",note:"",work:{},failures:0};
+    const key=digest([snap.basis,files.map(f=>[f.id,f.hash]),...(language()==="ru" ? [] : [language()])]),owner=randomUUID();
+    const blank={ids,model,reviewer,language:language(),status:"PENDING",note:"",work:{},failures:0};
     if (!claim.run(sheet,id,key,snap.basis,0,JSON.stringify(blank),owner,now()+leaseMs,now()).changes)
       throw new AiError(409,"Этот SAP-план уже готовит другой экземпляр агента.");
     const state=JSON.parse(get.get(sheet,id,key).body);
@@ -104,23 +107,23 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
       const catalog=sapCatalog(row,snap,kb,files);
       state.coverage=catalog.coverage;
       if (!catalog.rules.length) {
-        state.status="NEEDS_HUMAN_REVIEW";state.note="Для этой заявки нет опубликованной процедуры SAP.";
-        state.plan={steps:[],questions:["Какая утверждённая процедура применяется к «"+String(row.description || row.ecnNumber || "изменению").slice(0,160)+"»?"],exceptions:[],review:{status:state.status}};
+        state.status="NEEDS_HUMAN_REVIEW";state.note=t("Для этой заявки нет опубликованной процедуры SAP.","No published SAP procedure applies to this request.");
+        state.plan={steps:[],questions:[t("Какая утверждённая процедура применяется к «"+String(row.description || row.ecnNumber || "изменению").slice(0,160)+"»?","Which approved procedure applies to “"+String(row.description || row.ecnNumber || "this change").slice(0,160)+"”?")],exceptions:[],review:{status:state.status}};
         save();return;
       }
       if (!config.openaiKey) {
         state.status="BLOCKED";state.needsKey=true;state.blockedInstance=instance;
-        state.note="Добавь OPENAI_API_KEY в .env и перезапусти агент для подготовки SAP-плана.";
+        state.note=t("Добавь OPENAI_API_KEY в .env и перезапусти агент для подготовки SAP-плана.","Add OPENAI_API_KEY to .env and restart the agent to prepare the SAP plan.");
         save();return;
       }
       delete state.needsKey;delete state.blockedInstance;
-      let pendingReason=paused;
+      let pendingReason=paused();
       const review=await independentReview({work:state.work,signal,save,
         allow(step) {
           ensureCurrent();
           if (!automatic) return true;
-          if (store.getMeta("paused") || policyMode("sap.plan",config)!=="AUTO") {pendingReason=paused;return false;}
-          pendingReason=quota;
+          if (store.getMeta("paused") || policyMode("sap.plan",config)!=="AUTO") {pendingReason=paused();return false;}
+          pendingReason=quota();
           return store.tasks.reserveSap(id,digest([key,step]),{dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit});
         },
         onStep(role) {state.status=role==="independent" || role==="recheck" ? "UNDER_REVIEW" : role==="revision" ? "NEEDS_REVISION" : "ANALYZING";state.note="";save();},
@@ -129,7 +132,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
         simple:draft=>lookup.test(row.description) && !change.test(row.description) && row.commentsLoaded && row.attachmentsLoaded && !snap.comments.length &&
           !snap.files.length && draft.decision==="steps" && draft.steps.length===1 && draft.steps[0].operation==="check" &&
           !catalog.requiredExceptions.length && !draft.exceptions.length && !draft.problems.length && !draft.questions.length,
-        compare:compareSapPlans,sources:planSources,question:"Какое правило и какие действия применимы с учётом расхождений проверки SAP-плана?"});
+        compare:compareSapPlans,sources:planSources,question:t("Какое правило и какие действия применимы с учётом расхождений проверки SAP-плана?","Given the discrepancies in the SAP review, which rule and actions apply?")});
       if (config.knowledgeSource) await config.knowledgeSource.refresh();
       state.status=review.status;state.note=review.status==="PENDING" ? pendingReason : "";
       if (review.status!=="PENDING") {
@@ -140,7 +143,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
       save();
     } catch (err) {
       if (stop.signal.aborted || err.status===409) throw err;
-      state.status="BLOCKED";state.note=err instanceof AiError ? err.message : "Подготовка SAP-плана прервалась. Повтори запрос.";
+      state.status="BLOCKED";state.note=err instanceof AiError ? err.message : t("Подготовка SAP-плана прервалась. Повтори запрос.","SAP plan preparation was interrupted. Try again.");
       state.failures++;
       if ([401,403].includes(err.providerStatus)) {state.needsKey=true;state.blockedInstance=instance;}
       state.retryAfter=(err.retryable || err.name==="TimeoutError") && state.failures<3 ? now()+15*60000 : null;
@@ -162,11 +165,15 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
         if (stop.signal.aborted || store.getMeta("paused")) break;
         try {
           const ctx=context(row.id), saved=latest.get(sheet,row.id,ctx.snap.basis);
+          // Resume unfinished work in its original language. Switching the UI
+          // never schedules an extra automatic analysis.
+          let outputLanguage=language();
           if (saved?.basis===ctx.snap.basis) {
             const state=JSON.parse(saved.body);
             if (state.plan || state.ids.length || blocked(state)) continue;
+            outputLanguage=state.language || 'ru';
           }
-          const result=await analyze(row.id,{basis:ctx.snap.basis,attachmentIds:[]},{automatic:true});
+          const result=await withLanguage(outputLanguage,()=>analyze(row.id,{basis:ctx.snap.basis,attachmentIds:[]},{automatic:true}));
           if (result.latest?.status==="PENDING") {
             const usage=store.tasks.budgetUsage();
             if (usage.daily>=config.jarvisDailyLimit || usage.monthly>=config.jarvisMonthlyLimit) break;

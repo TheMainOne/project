@@ -1,3 +1,4 @@
+import { t, locale } from "./i18n.js";
 import { createReviewPanel } from "./review.js";
 import { sapPanel } from "./sap-plan.js";
 const $ = id => document.getElementById(id);
@@ -38,7 +39,7 @@ function element(tag, text, className) {
 function date(value) {
   if (!value) return "—";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.valueOf()) ? String(value) : parsed.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
+  return Number.isNaN(parsed.valueOf()) ? String(value) : parsed.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 function report(message) {
   $("alert").textContent = message || "";
@@ -49,11 +50,11 @@ async function request(path, method = "GET", body) {
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(15_000) });
   const data = await response.json();
-  if (!response.ok) { const error = new Error(data.error || "Ошибка запроса."); error.status = response.status; throw error; }
+  if (!response.ok) { const error = new Error(data.error || t("Ошибка запроса.", "Request failed.")); error.status = response.status; throw error; }
   return data;
 }
 function visibleRows() {
-  const search = $("search").value.toLocaleLowerCase().trim();
+  const search = $("search").value.toLocaleLowerCase(locale).trim();
   const filter = $("filter").value;
   const rows = (current?.rows || []).filter(row => {
     if (filter === "active" && !row.active) return false;
@@ -63,7 +64,7 @@ function visibleRows() {
     if (filter === "unread" && !row.unreadCommentCount) return false;
     if (!["active", "without-number", "all", "with-comments", "with-attachments", "unread"].includes(filter) && row.status !== filter) return false;
     return !search || [row.ecnNumber, row.site, row.itemNumber, row.itemDescription, row.status, row.requestedBy, ...Object.values(row.gridValues || {})]
-      .some(value => String(value || "").toLocaleLowerCase().includes(search));
+      .some(value => String(value || "").toLocaleLowerCase(locale).includes(search));
   });
   const order = $("sort").value;
   return rows.sort((a, b) => {
@@ -84,9 +85,9 @@ function renderRows() {
   const displayed = rows.slice(page * perPage, (page + 1) * perPage);
   if (sheetView === "table") renderGrid(displayed);
   $("empty").hidden = rows.length > 0;
-  $("empty").replaceChildren(element("strong", current?.lastSyncAt ? "Строк не найдено" : "Ожидание ECF"), element("span", current?.lastSyncAt ? "Попробуй другой фильтр или поисковый запрос." : "После подключения здесь появятся строки таблицы."));
-  $("result-count").textContent = "Строк: " + rows.length;
-  $("page-info").textContent = rows.length ? (page * perPage + 1) + "–" + Math.min((page + 1) * perPage, rows.length) + " из " + rows.length : "";
+  $("empty").replaceChildren(element("strong", current?.lastSyncAt ? t("Строк не найдено", "No matching rows") : t("Ожидание ECF", "Waiting for ECF")), element("span", current?.lastSyncAt ? t("Попробуй другой фильтр или поисковый запрос.", "Try another filter or search term.") : t("После подключения здесь появятся строки таблицы.", "Sheet rows will appear here once connected.")));
+  $("result-count").textContent = t("Строк: ", "Rows · ") + rows.length;
+  $("page-info").textContent = rows.length ? (page * perPage + 1) + "–" + Math.min((page + 1) * perPage, rows.length) + t(" из ", " of ") + rows.length : "";
   $("previous").disabled = page === 0;
   $("next").disabled = (page + 1) * perPage >= rows.length;
   document.querySelectorAll("[data-filter]").forEach(button => button.classList.toggle("active", button.dataset.filter === $("filter").value));
@@ -119,7 +120,7 @@ function gridHeader(columns) {
   const pinnedWidth = gridColumnKind(first) === "number" ? (first.width || 132) : 0;
   $("grid-scroll").style.setProperty("--pinned-number-width", pinnedWidth + "px");
   const gutter = element("th",undefined,"grid-gutter");
-  gutter.scope = "col"; gutter.setAttribute("aria-label","Строка, вложения и обсуждения");
+  gutter.scope = "col"; gutter.setAttribute("aria-label",t("Строка, вложения и обсуждения", "Row, attachments and conversations"));
   const icons = element("span",undefined,"grid-gutter-icons"); icons.setAttribute("aria-hidden","true");
   icons.append($("attachment-icon").content.cloneNode(true),$("message-icon").content.cloneNode(true));
   gutter.append(icons);
@@ -130,7 +131,7 @@ function gridHeader(columns) {
     const body = element("div",undefined,"grid-cell grid-heading");
     body.append(element("span",column.title));
     if (column.locked) {
-      const lock = element("span",undefined,"grid-lock"); lock.title = "Колонка заблокирована в Smartsheet";
+      const lock = element("span",undefined,"grid-lock"); lock.title = t("Колонка заблокирована в Smartsheet", "Column locked in Smartsheet");
       lock.setAttribute("role","img"); lock.setAttribute("aria-label",lock.title); body.append(lock);
     }
     th.append(body); fragment.append(th);
@@ -149,7 +150,7 @@ function drawGridCell(row,column) {
   td.dataset.columnId = column.columnId;
   const content = element("div",undefined,"grid-cell");
   if (kind === "number") {
-    const link = element("button",value || "Без номера","row-link"); link.type = "button";
+    const link = element("button",value || t("Без номера", "Unnumbered"),"row-link"); link.type = "button";
     link.dataset.rowId = row.id; link.dataset.target = "details";
     link.addEventListener("click",() => openRow(row.id,"details")); content.append(link);
   } else if (kind === "person" && value) {
@@ -228,12 +229,12 @@ function rowAction(row, kind) {
   const button = element("button", undefined, (isComments ? "comment-button" : "attachment-button") + (count ? " has-" + kind : "") + (isComments && row.unreadCommentCount ? " unread" : ""));
   button.type = "button";
   button.dataset.rowId = row.id; button.dataset.target = kind;
-  const name = isComments ? "Комментарии" : "Вложения";
+  const name = isComments ? t("Комментарии", "Comments") : t("Вложения", "Attachments");
   const loaded = isComments ? current.commentsLoaded : current.attachmentsLoaded;
-  const unread = isComments && row.unreadCommentCount ? " · Новых или изменённых: " + row.unreadCommentCount : "";
-  const summary = loaded ? String(count || 0) + unread : "ещё не загружены";
+  const unread = isComments && row.unreadCommentCount ? t(" · Новых или изменённых: ", " · New or updated · ") + row.unreadCommentCount : "";
+  const summary = loaded ? String(count || 0) + unread : t("ещё не загружены", "not yet loaded");
   button.title = name + ": " + summary;
-  button.setAttribute("aria-label", name + " ECN " + (row.ecnNumber || "без номера") + ": " + summary);
+  button.setAttribute("aria-label", name + " ECN " + (row.ecnNumber || t("без номера", "without a number")) + ": " + summary);
   button.append($(isComments ? "message-icon" : "attachment-icon").content.cloneNode(true), element("span", String(count || 0)));
   button.addEventListener("click", () => openRow(row.id, kind));
   return button;
@@ -253,36 +254,36 @@ function renderBoard(rows) {
   const fragment = document.createDocumentFragment();
   if (!rows.length) {
     const empty = element("div", undefined, "board-empty");
-    empty.append(element("strong", current?.lastSyncAt ? "Карточек не найдено" : "Ожидание ECF"), element("p", current?.lastSyncAt ? "Попробуй другой фильтр или поисковый запрос." : "После подключения здесь появятся ECN по статусам."));
+    empty.append(element("strong", current?.lastSyncAt ? t("Карточек не найдено", "No matching cards") : t("Ожидание ECF", "Waiting for ECF")), element("p", current?.lastSyncAt ? t("Попробуй другой фильтр или поисковый запрос.", "Try another filter or search term.") : t("После подключения здесь появятся ECN по статусам.", "ECNs will appear by status once connected.")));
     fragment.append(empty);
   } else for (const status of statuses) {
     const group = rows.filter(row => (row.status || "") === status);
     const lane = element("section", undefined, "card-lane");
-    const heading = element("h2"); heading.title = status || "Без статуса";
-    heading.append(element("span", status || "Без статуса"), element("b", String(group.length)));
+    const heading = element("h2"); heading.title = status || t("Без статуса", "Uncategorized");
+    heading.append(element("span", status || t("Без статуса", "Uncategorized")), element("b", String(group.length)));
     lane.append(heading);
     const list = element("div", undefined, "card-lane-rows"); list.dataset.status = status;
-    if (!group.length) list.append(element("p", "Нет ECN", "empty-lane"));
+    if (!group.length) list.append(element("p", t("Нет ECN", "No ECNs"), "empty-lane"));
     for (const row of group) {
       const card = element("article", undefined, "ecn-card" + (row.id === selectedId ? " selected" : "") + (/urgent/i.test(row.priority || "") ? " urgent" : ""));
       const main = element("button", undefined, "card-main"); main.type = "button";
       main.dataset.rowId = row.id; main.dataset.target = "details";
-      main.setAttribute("aria-label", "Открыть ECN " + (row.ecnNumber || "без номера") + ", строка " + row.rowNumber);
-      main.append(element("strong", row.ecnNumber || "Без номера", "card-number"));
+      main.setAttribute("aria-label", t("Открыть ECN ", "Open ECN ") + (row.ecnNumber || t("без номера", "without a number")) + t(", строка ", ", row ") + row.rowNumber);
+      main.append(element("strong", row.ecnNumber || t("Без номера", "Unnumbered"), "card-number"));
       if (row.ecnType) main.append(element("span", row.ecnType, "card-line"));
       if (row.requestedBy) {
         const requester = element("span", undefined, "card-requester");
         requester.append(element("span", initials(row.requestedBy), "avatar"), element("span", row.requestedBy));
         requester.title = row.requestedBy; main.append(requester);
       }
-      for (const [value, label] of [[row.itemNumber, "Item Number"], [row.itemDescription, "Item Description"], [row.description, "Описание изменения"], [row.implementation, "Effective When"]]) {
+      for (const [value, label] of [[row.itemNumber, "Item Number"], [row.itemDescription, "Item Description"], [row.description, t("Описание изменения", "Change description")], [row.implementation, "Effective When"]]) {
         if (!value) continue;
         const line = element("span", value, "card-line"); line.title = label + ": " + value; main.append(line);
       }
       if (/urgent/i.test(row.priority || "")) main.append(element("span", row.priority, "card-priority"));
       main.addEventListener("click", () => openRow(row.id, "details"));
       const footer = element("div", undefined, "card-actions");
-      footer.append(rowAction(row, "attachments"), rowAction(row, "comments"), element("span", "Строка " + row.rowNumber, "card-row-number"));
+      footer.append(rowAction(row, "attachments"), rowAction(row, "comments"), element("span", t("Строка ", "Row ") + row.rowNumber, "card-row-number"));
       card.append(main, footer); list.append(card);
     }
     lane.append(list); fragment.append(lane);
@@ -317,41 +318,41 @@ function render() {
   $("tab-sap").hidden=!current?.sapPlanEnabled;
   if (selectedTab==="sap" && !current?.sapPlanEnabled) setTab("comments");
   const numberingEnabled = current.numbering?.enabled ?? current.mode === "auto_number";
-  const labels = { needs_token: "Нужен токен", error: "Ошибка проверки", syncing: "Загрузка ECF", paused: "На паузе", watching: numberingEnabled ? "Агент активен" : "Наблюдение активно" };
-  $("connection").lastElementChild.textContent = labels[current.monitor.state] || "Подключение";
+  const labels = { needs_token: t("Нужен токен", "Token required"), error: t("Ошибка проверки", "Sync failed"), syncing: t("Загрузка ECF", "Loading ECF"), paused: t("На паузе", "Paused"), watching: numberingEnabled ? t("Агент активен", "Agent active") : t("Наблюдение активно", "Monitoring active") };
+  $("connection").lastElementChild.textContent = labels[current.monitor.state] || t("Подключение", "Connecting");
   $("connection").dataset.state = current.monitor.state;
   const permalink = current.sheet?.permalink;
   $("sheet-original").hidden = !/^https:\/\/app\.smartsheet\.com\//i.test(permalink || "");
   if (!$("sheet-original").hidden) $("sheet-original").href = permalink;
-  $("agent-mode").textContent = numberingEnabled ? "Автонумерация" : "Наблюдение";
+  $("agent-mode").textContent = numberingEnabled ? t("Автонумерация", "Auto-numbering") : t("Наблюдение", "Monitoring");
   $("numbering-status").hidden = !numberingEnabled;
-  $("numbering-status").textContent = numberingEnabled ? "Номера: Initial Review + пустой ECN Number · дата создания" : "";
-  $("last-sync").textContent = current.lastSyncAt ? "Проверено " + date(current.lastSyncAt) + " · " + current.counts.all + " строк" : "Первый снимок ещё не получен";
-  $("pause").textContent = current.paused ? "Продолжить" : "Пауза";
+  $("numbering-status").textContent = numberingEnabled ? t("Номера: Initial Review + пустой ECN Number · дата создания", "Auto-numbering · Initial Review with an empty ECN Number · creation date") : "";
+  $("last-sync").textContent = current.lastSyncAt ? t("Проверено ", "Last checked ") + date(current.lastSyncAt) + t(" · Строк: ", " · Rows · ") + current.counts.all : t("Первый снимок ещё не получен", "Waiting for the first snapshot");
+  $("pause").textContent = current.paused ? t("Продолжить", "Resume") : t("Пауза", "Pause");
   $("pause").disabled = !current.tokenConfigured || controlBusy;
   $("sync").disabled = !current.tokenConfigured || current.monitor.running || controlBusy;
-  $("sync").textContent = current.monitor.running ? "Загрузка…" : "Проверить сейчас";
+  $("sync").textContent = current.monitor.running ? t("Загрузка…", "Loading…") : t("Проверить сейчас", "Check now");
   const numberingError = current.numbering?.error;
   const errors = [];
   if (current.monitor.error && current.monitor.error !== numberingError) errors.push(current.monitor.error);
-  if (numberingError) errors.push("Автонумерация: " + numberingError);
+  if (numberingError) errors.push(t("Автонумерация: ", "Auto-numbering · ") + numberingError);
   report(errors.join(" "));
   const notices = [];
-  if (!current.tokenConfigured) notices.push("Добавь SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти npm start.");
-  if (current.paused) notices.push(numberingEnabled ? "Автопроверка на паузе. «Проверить сейчас» обновит данные и заполнит пустой ECN Number у строк Initial Review." : "Автопроверка на паузе. Кнопка «Проверить сейчас» загрузит строки, комментарии и вложения один раз.");
-  if (current.sheet?.unavailableApprovals?.length) notices.push("Поля согласования требуют сверки: " + current.sheet.unavailableApprovals.join(", ") + ".");
-  if (current.monitor.error && current.lastSyncAt) notices.push("Показан сохранённый снимок от " + date(current.lastSyncAt) + ".");
-  if (current.lastSyncAt && !current.commentsLoaded) notices.push("Комментарии ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».");
-  if (current.lastSyncAt && !current.attachmentsLoaded) notices.push("Вложения ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».");
-  if (current.counts.unavailableCommentAttachments) notices.push("Вложения с недоступным исходным комментарием (" + current.counts.unavailableCommentAttachments + ") пока не привязаны к ECN. Агент проверит их снова.");
+  if (!current.tokenConfigured) notices.push(t("Добавь SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти npm start.", "Add SMARTSHEET_API_TOKEN to agents/ecn-agent/.env and restart the agent with npm start."));
+  if (current.paused) notices.push(numberingEnabled ? t("Автопроверка на паузе. «Проверить сейчас» обновит данные и заполнит пустой ECN Number у строк Initial Review.", "Automatic checks are paused. “Check now” will refresh the data and assign missing ECN numbers to rows in Initial Review.") : t("Автопроверка на паузе. Кнопка «Проверить сейчас» загрузит строки, комментарии и вложения один раз.", "Automatic checks are paused. “Check now” will fetch rows, comments and attachments once."));
+  if (current.sheet?.unavailableApprovals?.length) notices.push(t("Поля согласования требуют сверки: ", "Check approval fields for ") + current.sheet.unavailableApprovals.join(", ") + ".");
+  if (current.monitor.error && current.lastSyncAt) notices.push(t("Показан сохранённый снимок от ", "Showing the saved snapshot from ") + date(current.lastSyncAt) + ".");
+  if (current.lastSyncAt && !current.commentsLoaded) notices.push(t("Комментарии ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».", "Comments have not loaded yet. Wait for the next successful sync or select “Check now”."));
+  if (current.lastSyncAt && !current.attachmentsLoaded) notices.push(t("Вложения ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».", "Attachments have not loaded yet. Wait for the next successful sync or select “Check now”."));
+  if (current.counts.unavailableCommentAttachments) notices.push(t("Вложения с недоступным исходным комментарием (", "Attachments with unavailable source comments (") + current.counts.unavailableCommentAttachments + t(") пока не привязаны к ECN. Агент проверит их снова.", ") are still unlinked. The agent will check again."));
   $("notice").textContent = notices.join(" "); $("notice").hidden = !notices.length;
   for (const key of ["active", "withoutNumber", "initialReview", "awaitingApprovals", "unreadComments"]) $("count-" + key).textContent = current.lastSyncAt ? String(current.counts[key] || 0) : "—";
   $("followup-count").textContent = String(current.followupCount || 0);
   $("rail-unread").textContent = current.counts.unreadComments > 99 ? "99+" : String(current.counts.unreadComments || 0);
   $("rail-unread").hidden = !current.counts.unreadComments;
-  $("comment-total").textContent = current.commentsLoaded ? "Комментариев: " + current.counts.comments + " · Проверены " + date(current.commentsSyncAt) : "Комментарии ещё не загружены";
-  $("attachment-total").textContent = current.attachmentsLoaded ? "Вложений: " + (current.counts.attachments || 0) + " · Проверены " + date(current.attachmentsSyncAt) : "Вложения ещё не загружены";
-  $("poll-interval").textContent = "Интервал · " + current.pollSeconds + " с";
+  $("comment-total").textContent = current.commentsLoaded ? t("Комментариев: ", "Comments · ") + current.counts.comments + t(" · Проверены ", " · Checked ") + date(current.commentsSyncAt) : t("Комментарии ещё не загружены", "Comments have not loaded yet");
+  $("attachment-total").textContent = current.attachmentsLoaded ? t("Вложений: ", "Attachments · ") + (current.counts.attachments || 0) + t(" · Проверены ", " · Checked ") + date(current.attachmentsSyncAt) : t("Вложения ещё не загружены", "Attachments have not loaded yet");
+  $("poll-interval").textContent = t("Интервал · ", "Interval · ") + current.pollSeconds + t(" с", " s");
   renderRows(); renderEvents(); refreshComposerState();
 }
 function dialogAvatar(name) {
@@ -364,7 +365,7 @@ function dialogAvatar(name) {
 function rowFact(label, value, type) {
   const part = element("div", undefined, "fact");
   const content = element("dd", value || "");
-  if (!value) content.setAttribute("aria-label", "Пусто");
+  if (!value) content.setAttribute("aria-label", t("Пусто", "Empty"));
   if (value && ["CONTACT_LIST","MULTI_CONTACT_LIST"].includes(type)) {
     const person = element("span", undefined, "field-contact");
     person.append(dialogAvatar(value), element("span", value));
@@ -378,21 +379,21 @@ function renderDetails(row) {
   if (row.fields?.length) {
     for (const field of row.fields) {
       const fact = rowFact(field.title, field.value, field.type);
-      if (field.locked) { const lock = element("span", undefined, "field-lock"); lock.title = "Заблокировано в Smartsheet"; lock.setAttribute("role", "img"); lock.setAttribute("aria-label", lock.title); fact.firstElementChild.append(lock); }
+      if (field.locked) { const lock = element("span", undefined, "field-lock"); lock.title = t("Заблокировано в Smartsheet", "Locked in Smartsheet"); lock.setAttribute("role", "img"); lock.setAttribute("aria-label", lock.title); fact.firstElementChild.append(lock); }
       facts.append(fact);
     }
     $("detail-content").replaceChildren(facts);
     return;
   }
-  facts.append(rowFact("ECN Status", row.status), rowFact("Site", row.site), rowFact("Item Number", row.itemNumber), rowFact("Item Description", row.itemDescription), rowFact("Requested By", row.requestedBy), rowFact("Создана строка", date(row.createdAt)), rowFact("Изменена строка", date(row.modifiedAt)));
+  facts.append(rowFact("ECN Status", row.status), rowFact("Site", row.site), rowFact("Item Number", row.itemNumber), rowFact("Item Description", row.itemDescription), rowFact("Requested By", row.requestedBy), rowFact(t("Создана строка", "Row created"), date(row.createdAt)), rowFact(t("Изменена строка", "Row modified"), date(row.modifiedAt)));
   const approvals = element("div", undefined, "approvals");
   for (const approval of row.approvals || []) {
     const block = element("div", undefined, "approval");
     const contacts = approval.contacts.map(contact => [contact.name, contact.email].filter(Boolean).join(" · ")).join("\n");
-    block.append(element("strong", approval.department), element("span", contacts || "Контакт не указан", "approval-person"), element("span", approval.available ? approval.status || "Поле ответа пусто" : "Колонка недоступна", "approval-status"));
+    block.append(element("strong", approval.department), element("span", contacts || t("Контакт не указан", "No contact specified"), "approval-person"), element("span", approval.available ? approval.status || t("Поле ответа пусто", "No response recorded") : t("Колонка недоступна", "Column unavailable"), "approval-status"));
     approvals.append(block);
   }
-  $("detail-content").replaceChildren(facts, element("h3", "Описание изменения"), element("p", row.description || "Описание отсутствует.", "change-description"), element("h3", "Текущие согласующие"), approvals);
+  $("detail-content").replaceChildren(facts, element("h3", t("Описание изменения", "Change description")), element("p", row.description || t("Описание отсутствует.", "No description provided."), "change-description"), element("h3", t("Текущие согласующие", "Current approvers")), approvals);
 }
 function byCommentCreation(a, b) {
   const createdA = Date.parse(a.createdAt) || 0;
@@ -430,9 +431,9 @@ function restoreCommentPosition() {
 function renderComments(row) {
   const fragment = document.createDocumentFragment();
   if (!row.commentsLoaded) {
-    fragment.append(element("p", "Комментарии ещё не загружены. Нажми «Проверить сейчас».", "empty"));
+    fragment.append(element("p", t("Комментарии ещё не загружены. Нажми «Проверить сейчас».", "Comments have not loaded yet. Select “Check now”."), "empty"));
   } else if (!row.commentCount) {
-    fragment.append(element("p", "В этой строке пока нет комментариев.", "empty"));
+    fragment.append(element("p", t("В этой строке пока нет комментариев.", "No comments on this row yet."), "empty"));
   } else {
     const threads = row.discussions
       .filter(thread => thread.comments.length)
@@ -440,24 +441,24 @@ function renderComments(row) {
       .sort((a, b) => byCommentCreation(a.comments.at(-1), b.comments.at(-1)));
     const unread = new Set(row.unreadCommentIds);
     for (const thread of threads) {
-      const section = element("section", undefined, "thread"); section.setAttribute("aria-label", "Обсуждение");
+      const section = element("section", undefined, "thread"); section.setAttribute("aria-label", t("Обсуждение", "Conversation"));
       thread.comments.forEach((comment, index) => {
         const item = element("article", undefined, "comment" + (index ? " reply" : "") + (unread.has(comment.id) ? " new" : ""));
         item.id = "comment-" + comment.id;
         const head = element("div", undefined, "comment-head");
-        const name = comment.author.name || comment.author.email || "Автор не указан";
+        const name = comment.author.name || comment.author.email || t("Автор не указан", "Unknown author");
         const label = element("span", name, "comment-author"); label.title = comment.author.email || name;
-        const timestamp = element("time", date(comment.createdAt) + (comment.modifiedAt && comment.modifiedAt !== comment.createdAt ? " · изменён " + date(comment.modifiedAt) : ""), "comment-date");
+        const timestamp = element("time", date(comment.createdAt) + (comment.modifiedAt && comment.modifiedAt !== comment.createdAt ? t(" · изменён ", " · edited ") + date(comment.modifiedAt) : ""), "comment-date");
         if (comment.createdAt) timestamp.dateTime = comment.createdAt;
         head.append(dialogAvatar(name), label);
-        if (unread.has(comment.id)) head.append(element("span", "Новое / изменено", "new-label"));
-        item.append(head, element("p", comment.text || "Комментарий без текста.", "comment-text"));
+        if (unread.has(comment.id)) head.append(element("span", t("Новое / изменено", "New / edited"), "new-label"));
+        item.append(head, element("p", comment.text || t("Комментарий без текста.", "Comment without text."), "comment-text"));
         const attached = (row.attachments || []).filter(attachment => attachment.parentType === "COMMENT" && attachment.parentId === comment.id);
         if (attached.length) {
           const links = element("div", undefined, "comment-attachments");
           for (const attachment of attached) {
             const link = element("a", undefined, "comment-file-link");
-            link.append($("attachment-icon").content.cloneNode(true), element("span", attachment.name || "Вложение"));
+            link.append($("attachment-icon").content.cloneNode(true), element("span", attachment.name || t("Вложение", "Attachment")));
             link.href = "/api/rows/" + encodeURIComponent(row.id) + "/attachments/" + encodeURIComponent(attachment.id) + "/open";
             link.target = "_blank"; link.rel = "noopener noreferrer"; links.append(link);
           }
@@ -466,13 +467,13 @@ function renderComments(row) {
         item.append(timestamp);
         section.append(item);
       });
-      const reply = element("button", "↳ Ответить", "reply-button");
+      const reply = element("button", t("↳ Ответить", "↳ Reply"), "reply-button");
       reply.type = "button";
       reply.addEventListener("click", () => {
         const draft = draftFor(row.id);
         if (draft.busy || draft.operationId) return;
         draft.discussionId = thread.id;
-        draft.replyName = thread.comments[0]?.author?.name || thread.comments[0]?.author?.email || "обсуждение";
+        draft.replyName = thread.comments[0]?.author?.name || thread.comments[0]?.author?.email || t("обсуждение", "conversation");
         saveDrafts(); restoreComposer(); $("comment-text").focus();
       });
       section.append(reply);
@@ -482,41 +483,41 @@ function renderComments(row) {
   $("comments-content").replaceChildren(fragment);
 }
 function attachmentSize(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value)) || Number(value) < 0) return "Размер не указан";
+  if (value === null || value === undefined || !Number.isFinite(Number(value)) || Number(value) < 0) return t("Размер не указан", "Size unknown");
   const size = Number(value);
-  const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
-  return size >= 1024 ? formatter.format(size / 1024) + " МБ" : formatter.format(size) + " КБ";
+  const formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  return size >= 1024 ? formatter.format(size / 1024) + t(" МБ", " MB") : formatter.format(size) + t(" КБ", " KB");
 }
 function renderAttachments(row) {
   const fragment = document.createDocumentFragment();
-  fragment.append(element("p", "Файлы и ссылки, прикреплённые к строке ECN и её комментариям. Файлы для ИИ можно выбрать на вкладке «ИИ-разбор».", "conversation-note"));
+  fragment.append(element("p", t("Файлы и ссылки, прикреплённые к строке ECN и её комментариям. Файлы для ИИ можно выбрать на вкладке «ИИ-разбор».", "Files and links attached to this ECN row and its comments. Select files for analysis in the AI review tab."), "conversation-note"));
   if (!row.attachmentsLoaded) {
-    fragment.append(element("p", "Вложения ещё не загружены. Нажми «Проверить сейчас».", "empty"));
+    fragment.append(element("p", t("Вложения ещё не загружены. Нажми «Проверить сейчас».", "Attachments have not loaded yet. Select “Check now”."), "empty"));
   } else if (!row.attachments?.length) {
-    fragment.append(element("p", "У этой строки и её комментариев пока нет вложений.", "empty"));
+    fragment.append(element("p", t("У этой строки и её комментариев пока нет вложений.", "No attachments on this row or its comments yet."), "empty"));
   } else {
     const list = element("ul", undefined, "attachment-list");
-    const attachments = [...row.attachments].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(a.name || "").localeCompare(String(b.name || ""), "ru"));
+    const attachments = [...row.attachments].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(a.name || "").localeCompare(String(b.name || ""), locale));
     for (const attachment of attachments) {
       const isFile = attachment.attachmentType === "FILE";
-      const name = attachment.name || "Вложение без названия";
+      const name = attachment.name || t("Вложение без названия", "Untitled attachment");
       const item = element("li", undefined, "attachment-card");
       const head = element("div", undefined, "attachment-head");
       const icon = element("span", undefined, "attachment-symbol");
       icon.append($("attachment-icon").content.cloneNode(true));
       head.append(icon, element("p", name, "attachment-name"));
       const labels = element("div", undefined, "attachment-labels");
-      labels.append(element("span", isFile ? "Файл · " + attachmentSize(attachment.sizeInKb) : "Внешняя ссылка", "attachment-type"));
-      labels.append(element("span", attachment.parentType === "COMMENT" ? "К комментарию" : "К строке ECN"));
-      const author = element("p", attachment.author?.name || attachment.author?.email || "Автор не указан", "attachment-author");
+      labels.append(element("span", isFile ? t("Файл · ", "File · ") + attachmentSize(attachment.sizeInKb) : t("Внешняя ссылка", "External link"), "attachment-type"));
+      labels.append(element("span", attachment.parentType === "COMMENT" ? t("К комментарию", "On a comment") : t("К строке ECN", "On the ECN row")));
+      const author = element("p", attachment.author?.name || attachment.author?.email || t("Автор не указан", "Unknown author"), "attachment-author");
       author.title = attachment.author?.email || "";
-      const created = element("time", "Добавлено · " + date(attachment.createdAt), "attachment-date");
+      const created = element("time", t("Добавлено · ", "Added · ") + date(attachment.createdAt), "attachment-date");
       if (attachment.createdAt && !Number.isNaN(new Date(attachment.createdAt).valueOf())) created.dateTime = new Date(attachment.createdAt).toISOString();
-      const link = element("a", isFile ? "Открыть файл ↗" : "Открыть ссылку ↗", "attachment-open");
+      const link = element("a", isFile ? t("Открыть файл ↗", "Open file ↗") : t("Открыть ссылку ↗", "Open link ↗"), "attachment-open");
       link.href = "/api/rows/" + encodeURIComponent(row.id) + "/attachments/" + encodeURIComponent(attachment.id) + "/open";
       link.target = "_blank"; link.rel = "noopener noreferrer";
       link.dataset.attachmentId = attachment.id;
-      link.setAttribute("aria-label", (isFile ? "Открыть файл " : "Открыть ссылку ") + name + " в новой вкладке");
+      link.setAttribute("aria-label", (isFile ? t("Открыть файл ", "Open file ") : t("Открыть ссылку ", "Open link ")) + name + t(" в новой вкладке", " in a new tab"));
       item.append(head, labels, author, created, link);
       list.append(item);
     }
@@ -530,9 +531,9 @@ const reviewPanel = createReviewPanel({
   addDraft(id, text) {
     if (id !== selectedId || !selectedRow) return false;
     const draft = draftFor(id);
-    if (draft.busy || draft.operationId) throw new Error("Сначала проверь результат предыдущей отправки.");
+    if (draft.busy || draft.operationId) throw new Error(t("Сначала проверь результат предыдущей отправки.", "Check the previous submission first."));
     const combined = draft.text.trim() ? draft.text + "\n\n" + text : text;
-    if (combined.length > 10000) throw new Error("Черновик превышает лимит в 10 000 символов.");
+    if (combined.length > 10000) throw new Error(t("Черновик превышает лимит в 10 000 символов.", "Your draft exceeds the 10,000-character limit."));
     draft.text = combined; draft.message = ""; draft.operationStatus = null;
     saveDrafts(); $("comment-text").value = combined;
     setTab("comments"); refreshComposerState(); $("comment-text").focus();
@@ -587,9 +588,9 @@ function refreshComposerState() {
   $("remove-comment-file").disabled = locked;
   $("cancel-reply").disabled = locked;
   $("comment-file-summary").hidden = !draft.fileMeta;
-  $("comment-file-name").textContent = draft.fileMeta ? draft.fileMeta.name + (draft.file ? "" : " · выбери файл повторно") : "";
+  $("comment-file-name").textContent = draft.fileMeta ? draft.fileMeta.name + (draft.file ? "" : t(" · выбери файл повторно", " · select the file again")) : "";
   $("comment-reply-target").hidden = !draft.discussionId;
-  $("comment-reply-target").firstElementChild.textContent = draft.discussionId ? "Ответ: " + draft.replyName : "";
+  $("comment-reply-target").firstElementChild.textContent = draft.discussionId ? t("Ответ: ", "Reply to ") + draft.replyName : "";
   const status = $("comment-send-status");
   status.textContent = draft.message || "";
   status.hidden = !draft.message;
@@ -597,9 +598,9 @@ function refreshComposerState() {
   $("retry-uncertain-comment").hidden = draft.operationStatus !== "uncertain";
   $("retry-uncertain-comment").disabled = draft.busy;
   const send = $("send-comment");
-  send.textContent = draft.busy ? "Выполняется…" : draft.operationStatus === "not_found" ? "Повторить запрос" : draft.operationId ? "Проверить результат" : "Отправить";
+  send.textContent = draft.busy ? t("Выполняется…", "Working…") : draft.operationStatus === "not_found" ? t("Повторить запрос", "Retry request") : draft.operationId ? t("Проверить результат", "Check result") : t("Отправить", "Send");
   send.disabled = draft.busy || !current?.tokenConfigured || !selectedRow || (!draft.operationId && (!draft.text.trim() || Boolean(draft.fileMeta && !draft.file)));
-  if (!current?.tokenConfigured && !draft.message) { status.textContent = "Для отправки нужен токен Smartsheet в настройках агента."; status.hidden = false; }
+  if (!current?.tokenConfigured && !draft.message) { status.textContent = t("Для отправки нужен токен Smartsheet в настройках агента.", "Add a Smartsheet token to the agent settings to send comments."); status.hidden = false; }
 }
 async function operationResponse(id, data, responseStatus = 200) {
   const draft = draftFor(id);
@@ -608,7 +609,7 @@ async function operationResponse(id, data, responseStatus = 200) {
     draft.text = ""; draft.file = null; draft.fileMeta = null;
     draft.operationId = null; draft.operationStatus = "sent"; draft.discussionId = null; draft.replyName = "";
     draft.sentCommentId = operation.commentId;
-    draft.message = "Комментарий" + (operation.attachmentIds?.length ? " и файл" : "") + " отправлен в Smartsheet. Обновляем обсуждение…";
+    draft.message = t("Комментарий", "Comment") + (operation.attachmentIds?.length ? t(" и файл", " and file") : "") + t(" отправлен в Smartsheet. Обновляем обсуждение…", " sent to Smartsheet. Refreshing the conversation…");
     saveDrafts();
     if (selectedId === id) { $("comment-text").value = ""; $("comment-file").value = ""; }
     void update();
@@ -616,19 +617,19 @@ async function operationResponse(id, data, responseStatus = 200) {
   }
   if (operation?.status === "pending") {
     draft.operationStatus = "pending";
-    draft.message = "Smartsheet обрабатывает комментарий. Проверяем результат…";
+    draft.message = t("Smartsheet обрабатывает комментарий. Проверяем результат…", "Smartsheet is processing the comment. Checking the result…");
     setTimeout(() => { if (!draft.busy && draft.operationStatus === "pending") void checkOperation(id); }, 2500);
   } else if (operation?.status === "uncertain") {
     draft.operationStatus = "uncertain";
-    draft.message = operation.error || "Результат не подтверждён. Нажми «Проверить результат».";
-    if (operation.discussionId) draft.message += " ID обсуждения " + operation.discussionId + ".";
-    if (operation.commentId) draft.message += " ID комментария " + operation.commentId + ".";
+    draft.message = operation.error || t("Результат не подтверждён. Нажми «Проверить результат».", "Delivery unconfirmed. Select “Check result”.");
+    if (operation.discussionId) draft.message += t(" ID обсуждения ", " Conversation ID ") + operation.discussionId + ".";
+    if (operation.commentId) draft.message += t(" ID комментария ", " Comment ID ") + operation.commentId + ".";
   } else if (operation?.status === "rejected" || (responseStatus >= 400 && responseStatus < 500)) {
     draft.operationId = null; draft.operationStatus = "rejected";
-    draft.message = data.error || operation?.error || "Комментарий не отправлен. Проверь данные и попробуй снова.";
+    draft.message = data.error || operation?.error || t("Комментарий не отправлен. Проверь данные и попробуй снова.", "Comment not sent. Check your input and try again.");
   } else {
     draft.operationStatus = "uncertain";
-    draft.message = "Не удалось подтвердить отправку. Нажми «Проверить результат».";
+    draft.message = t("Не удалось подтвердить отправку. Нажми «Проверить результат».", "Could not confirm delivery. Select “Check result”.");
   }
   saveDrafts();
 }
@@ -644,15 +645,15 @@ async function checkOperation(id, verify = false) {
     const data = await response.json();
     if (response.status === 404) {
       draft.operationStatus = "not_found";
-      draft.message = "Агент ещё не зарегистрировал отправку. Можно повторить запрос с тем же идентификатором.";
+      draft.message = t("Агент ещё не зарегистрировал отправку. Можно повторить запрос с тем же идентификатором.", "The agent has not recorded this submission yet. You can retry with the same ID.");
       // Keep the same operation ID: a delayed original request must not create another comment.
     } else if (response.ok && data.operation) {
       await operationResponse(id, data, response.status);
     } else {
-      draft.message = data.error || "Проверка не завершена. Повтори проверку результата.";
+      draft.message = data.error || t("Проверка не завершена. Повтори проверку результата.", "Verification incomplete. Check the result again.");
     }
   } catch {
-    draft.message = "Нет ответа от агента. Черновик сохранён. Нажми «Проверить результат» после восстановления связи.";
+    draft.message = t("Нет ответа от агента. Черновик сохранён. Нажми «Проверить результат» после восстановления связи.", "Agent unavailable. Your draft is saved. Select “Check result” when the connection returns.");
   } finally {
     draft.busy = false; saveDrafts();
     if (selectedId === id) refreshComposerState();
@@ -666,9 +667,9 @@ async function sendComment(event) {
   if (draft.busy) return;
   if (draft.operationId && draft.operationStatus !== "not_found") { await checkOperation(id, true); return; }
   if (!draft.text.trim() || !selectedRow || !current?.tokenConfigured) return;
-  if (draft.fileMeta && !draft.file) { draft.message = "Выбери файл повторно перед отправкой."; refreshComposerState(); return; }
+  if (draft.fileMeta && !draft.file) { draft.message = t("Выбери файл повторно перед отправкой.", "Select the file again before sending."); refreshComposerState(); return; }
   draft.operationId ||= crypto.randomUUID();
-  draft.operationStatus = "pending"; draft.busy = true; draft.message = "Отправляем в Smartsheet…";
+  draft.operationStatus = "pending"; draft.busy = true; draft.message = t("Отправляем в Smartsheet…", "Sending to Smartsheet…");
   saveDrafts(); refreshComposerState();
   const body = new FormData();
   body.append("operationId", draft.operationId); body.append("text", draft.text);
@@ -679,7 +680,7 @@ async function sendComment(event) {
     const data = await response.json();
     await operationResponse(id, data, response.status);
   } catch {
-    draft.message = "Связь прервалась. Проверяем, был ли комментарий отправлен…";
+    draft.message = t("Связь прервалась. Проверяем, был ли комментарий отправлен…", "Connection interrupted. Checking whether the comment was sent…");
     draft.operationStatus = "pending";
     setTimeout(() => void checkOperation(id), 500);
   } finally {
@@ -707,7 +708,7 @@ async function markVisibleComments() {
     }
   } catch (error) {
     if (error.status === 409 && selectedId === row.id) void refreshDetail();
-    else if (selectedId === row.id) $("detail-source").textContent = "Не удалось отметить комментарии прочитанными. " + error.message;
+    else if (selectedId === row.id) $("detail-source").textContent = t("Не удалось отметить комментарии прочитанными. ", "Could not mark comments as read. ") + error.message;
   } finally { seenPending.delete(key); }
 }
 async function refreshDetail() {
@@ -724,18 +725,18 @@ async function refreshDetail() {
     const ownCommentArrived = draft.operationStatus === "sent" && draft.sentCommentId &&
       row.discussions?.some(thread => thread.comments.some(comment => comment.id === draft.sentCommentId));
     if (ownCommentArrived) {
-      draft.message = "Отправлено в Smartsheet. Обсуждение обновлено.";
+      draft.message = t("Отправлено в Smartsheet. Обсуждение обновлено.", "Sent to Smartsheet. Conversation updated.");
       draft.sentCommentId = null;
       commentReadingPosition = null;
     }
     refreshComposerState();
-    $("detail-ecn-number").textContent = row.ecnNumber || "ECN без номера";
+    $("detail-ecn-number").textContent = row.ecnNumber || t("ECN без номера", "Unnumbered ECN");
     $("detail-row-number").textContent = row.rowNumber;
     $("composer-row-label").textContent = $("detail-title").textContent;
     $("detail-comment-count").textContent = row.commentCount;
     $("detail-attachment-count").textContent = row.attachmentsLoaded ? row.attachments?.length || 0 : "—";
     $("field-file-count").textContent = $("detail-attachment-count").textContent;
-    $("detail-source").textContent = "Последний снимок · " + date(current?.lastSyncAt);
+    $("detail-source").textContent = t("Последний снимок · ", "Latest snapshot · ") + date(current?.lastSyncAt);
     if (changed) {
       const detailScroll = $("detail-content").scrollTop;
       const attachmentScroll = $("attachments-content").scrollTop;
@@ -753,9 +754,9 @@ async function refreshDetail() {
     if (ticket !== detailTicket) return;
     selectedRow = null;
     refreshComposerState();
-    const text = error.status === 404 ? "Строка больше не присутствует в ECF. Последние события доступны в журнале." : error.message;
+    const text = error.status === 404 ? t("Строка больше не присутствует в ECF. Последние события доступны в журнале.", "This row is no longer in ECF. See the activity log for recent events.") : error.message;
     for (const target of detailPanels) $(target).replaceChildren(element("p", text, "empty"));
-    $("detail-source").textContent = "Карточка недоступна";
+    $("detail-source").textContent = t("Карточка недоступна", "Card unavailable");
   }
 }
 async function openRow(id, tab) {
@@ -765,14 +766,14 @@ async function openRow(id, tab) {
   if (isNew) {
     selectedRow = null;
     commentReadingPosition = null;
-    $("detail-ecn-number").textContent = "Загрузка…";
-    $("composer-row-label").textContent = "Новый комментарий";
+    $("detail-ecn-number").textContent = t("Загрузка…", "Loading…");
+    $("composer-row-label").textContent = t("Новый комментарий", "New comment");
     $("field-file-count").textContent = "—";
     $("detail-row-number").textContent = "—";
     $("detail-comment-count").textContent = "—";
     $("detail-attachment-count").textContent = "—";
-    $("detail-source").textContent = "Загрузка карточки…";
-    for (const target of detailPanels) { $(target).replaceChildren(element("p", "Загрузка…", "empty")); $(target).scrollTop = 0; }
+    $("detail-source").textContent = t("Загрузка карточки…", "Loading card…");
+    for (const target of detailPanels) { $(target).replaceChildren(element("p", t("Загрузка…", "Loading…"), "empty")); $(target).scrollTop = 0; }
   }
   $("drawer").hidden = false;
   $("detail-backdrop").hidden = false;
@@ -828,9 +829,9 @@ async function update() {
     else if (selectedRow && selectedTab === "ai") void reviewPanel.refresh();
     else if (selectedRow && selectedTab === "sap") void sapReviewPanel.refresh();
   } catch (error) {
-    report(error.status ? error.message : "Нет связи с локальным агентом. Проверь окно терминала и запусти npm start.");
+    report(error.status ? error.message : t("Нет связи с локальным агентом. Проверь окно терминала и запусти npm start.", "Cannot reach the local agent. Check the terminal and run npm start."));
     $("connection").dataset.state = "error";
-    $("connection").lastElementChild.textContent = error.status ? "Ошибка обновления" : "Агент недоступен";
+    $("connection").lastElementChild.textContent = error.status ? t("Ошибка обновления", "Refresh failed") : t("Агент недоступен", "Agent unavailable");
     $("sync").disabled = true; $("pause").disabled = true;
   } finally { loading = false; }
 }
@@ -859,10 +860,10 @@ $("comment-file").addEventListener("change", () => {
   if (!file) return;
   const draft = draftFor(selectedId);
   if (file.size > 30_000_000) {
-    draft.message = "Размер файла не должен превышать 30 МБ.";
+    draft.message = t("Размер файла не должен превышать 30 МБ.", "Choose a file of 30 MB or less.");
     $("comment-file").value = "";
   } else if (draft.operationId && draft.fileMeta && (file.name !== draft.fileMeta.name || file.size !== draft.fileMeta.size || file.type !== draft.fileMeta.type)) {
-    draft.message = "Для повтора запроса выбери исходный файл: " + draft.fileMeta.name;
+    draft.message = t("Для повтора запроса выбери исходный файл: ", "To retry, select the original file · ") + draft.fileMeta.name;
     $("comment-file").value = "";
   } else {
     draft.file = file; draft.fileMeta = { name: file.name, size: file.size, type: file.type }; draft.message = "";
@@ -887,9 +888,9 @@ $("retry-uncertain-comment").addEventListener("click", () => {
   if (!selectedId) return;
   const draft = draftFor(selectedId);
   if (draft.busy || draft.operationStatus !== "uncertain") return;
-  if (!window.confirm("Повторить можно, только если комментария нет в Smartsheet. Иначе появится дубликат. Ты проверил обсуждение?")) return;
+  if (!window.confirm(t("Повторить можно, только если комментария нет в Smartsheet. Иначе появится дубликат. Ты проверил обсуждение?", "Only retry if the comment is missing from Smartsheet. Otherwise you will create a duplicate. Have you checked the conversation?"))) return;
   draft.operationId = null; draft.operationStatus = null;
-  draft.message = "Черновик готов к повторной отправке.";
+  draft.message = t("Черновик готов к повторной отправке.", "Draft ready to resend.");
   saveDrafts(); refreshComposerState();
 });
 $("pause").addEventListener("click", () => control(current?.paused ? "/api/resume" : "/api/pause"));
@@ -923,10 +924,10 @@ document.addEventListener("keydown", e => {
 $("expand-sheet").hidden = !document.fullscreenEnabled;
 $("expand-sheet").addEventListener("click", async () => {
   try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
-  catch { report("Браузер не смог изменить полноэкранный режим."); }
+  catch { report(t("Браузер не смог изменить полноэкранный режим.", "Could not switch full-screen mode.")); }
 });
 document.addEventListener("fullscreenchange", () => {
-  const label = document.fullscreenElement ? "Выйти из полного экрана" : "Полный экран";
+  const label = document.fullscreenElement ? t("Выйти из полного экрана", "Exit full screen") : t("Полный экран", "Full screen");
   $("expand-sheet").setAttribute("aria-pressed", String(Boolean(document.fullscreenElement)));
   $("expand-sheet").setAttribute("aria-label", label); $("expand-sheet").title = label;
 });
