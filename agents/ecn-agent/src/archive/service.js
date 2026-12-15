@@ -132,10 +132,11 @@ export function createArchiveService(config, reader = createArchiveReader(config
     const base = officialKnowledgeVersion(directory);
     const effective = "CASE WHEN base<>? AND state NOT IN ('rejected','revoked') THEN 'stale' ELSE state END";
     const records = db.prepare("SELECT id,revision," + effective + " AS displayState, json_extract(data,'$.row.number') AS number,"+
-      "json_extract(data,'$.row.site') AS site,json_extract(data,'$.row.completed') AS completed,json_extract(data,'$.row.description') AS description "+
+      "json_extract(data,'$.row.site') AS site,json_extract(data,'$.row.completed') AS completed,json_extract(data,'$.row.description') AS description,"+
+      "json_extract(data,'$.row.itemNumber') AS itemNumber "+
       "FROM archive_cases ORDER BY completed DESC, number DESC, id").all(base);
     const filtered=records.filter(r => inScope(r,filter) && (!state || r.displayState===state) &&
-      (!search || [r.number,r.site,r.description].some(v=>v.toLowerCase().includes(search))));
+      (!search || [r.number,r.site,r.description,r.itemNumber].some(v=>String(v ?? "").toLowerCase().includes(search))));
     const pages=Math.max(1,Math.ceil(filtered.length/pageSize)), current=Math.min(page,pages);
     const previous=last.get();
     return {items:filtered.slice((current-1)*pageSize,current*pageSize),page:current,pages,total:filtered.length,

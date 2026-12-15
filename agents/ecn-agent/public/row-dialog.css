@@ -21,7 +21,8 @@
 }
 .drawer .detail-layout { height: 100%; }
 .drawer .detail-fields { border-right: 1px solid var(--row-line); }
-.drawer .detail-section-heading { padding: 25px 30px 17px; min-height: 65px; }
+.drawer .detail-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 25px 30px 17px; min-height: 65px; }
+.drawer #row-chat { color: var(--row-link); }
 .drawer .detail-section-heading h3 { font-size: 20px; color: var(--row-ink); }
 .drawer .detail-fields .drawer-body { padding: 10px 30px 16px; scrollbar-gutter: stable; }
 .drawer .detail-fields .fact { margin: 0 0 18px; }

@@ -34,6 +34,7 @@
           <button data-filter="unread">Новые комментарии <b id="count-unreadComments">—</b></button>
         </div></details>
         <a id="jarvis-link" href="/jarvis" hidden>Command Center</a>
+        <a id="chat-link" href="/jarvis/chat" hidden>JARVIS Chat</a>
         <a href="/approvals">На согласование</a><a href="/followups">Follow-up <b id="followup-count">0</b></a>
       </nav>
       <div class="sheet-heading"><img src="/sheet-icon.svg" width="20" height="20" alt=""><h1>Engineering Change Form</h1></div>
@@ -72,7 +73,7 @@
       <section id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1" hidden>
         <div class="detail-layout">
           <section class="detail-fields" aria-label="Поля строки">
-            <div class="detail-section-heading"><h3>Данные ECN</h3></div>
+            <div class="detail-section-heading"><h3>Данные ECN</h3><a id="row-chat" target="_blank" rel="noopener" hidden>JARVIS Chat ↗</a></div>
             <div id="detail-content" class="drawer-body" tabindex="0" aria-label="Поля ECN"></div>
             <div class="field-actions">
               <button id="detail-show-files" type="button" class="field-files" aria-controls="attachments-content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11v6a5 5 0 0 0 10 0V7a3 3 0 0 0-6 0v9a1 1 0 0 0 2 0V8"/></svg>Вложения (<span id="field-file-count">—</span>)</button>

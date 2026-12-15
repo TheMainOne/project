@@ -80,6 +80,7 @@ function queue() {
   el("tasks").replaceChildren(...(items.length ? items : [node("p", el("filter").value ? ui("Подходящих задач нет.", "No matching tasks.") : ui("Задач пока нет.", "No tasks yet."))]));
 }
 function showSystem(status) {
+  el("chat-link").hidden=!status.chatEnabled;
   el("archive-link").hidden=!status.archiveEnabled;
   el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
   const monitor = {needs_token:ui("нужен токен", "token required"), error:ui("ошибка", "error"), syncing:ui("синхронизация", "syncing"), paused:ui("пауза", "paused"), watching:ui("наблюдение", "monitoring")};
@@ -329,6 +330,12 @@ function drawTask(task, actions) {
   const row=node("a",ui("Открыть строку ECN", "Open ECN row"));row.href="/?row="+encodeURIComponent(task.rowId);
   const content=[node("h2",task.description || "ECN "+task.ecnNumber),tag(task.status),
     node("p",[task.agent,ui("Обновлено ", "Updated ")+when(task.updatedAt),ui("Попыток ", "Attempts · ")+task.attempts].join(" · "),"muted"),row];
+  if (system.chatEnabled && task.status!=="STALE") {
+    const chat=node("a",ui("Спросить JARVIS об этой ECN", "Ask JARVIS about this ECN"));
+    chat.href="/jarvis/chat?rowId="+encodeURIComponent(task.rowId);
+    chat.target="_blank";chat.rel="noopener";
+    content.push(node("span"," · "),chat);
+  }
   if (task.dueDate) content.push(node("p",ui("Срок по задаче · ", "Task due date · ")+calendarDate(task.dueDate)));
   if (task.status!=="STALE") content.push(btn(task.dueDate ? ui("Изменить срок", "Change due date") : ui("Назначить срок", "Set due date"),()=>editDeadline(task)));
   if (task.reason) content.push(node("p",task.reason));

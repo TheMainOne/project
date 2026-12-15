@@ -8,6 +8,7 @@ import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 import { AiError } from "./ai/reviews.js";
 import { OperationalError } from "./operations/model.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
+import { createChat } from "./chat/service.js";
 import { language, withLanguage } from "./i18n.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
 
@@ -16,6 +17,8 @@ function smartsheetErrorStatus(error) {
 }
 
 export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor }) {
+  const chat = jarvis && store?.chat && config.jarvisChatEnabled !== false
+    ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive}) : null;
   const files = new Map([
     ["/i18n.js", ["i18n.js", "text/javascript; charset=utf-8"]],
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
@@ -39,6 +42,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
+    if (chat) {
+      files.set("/jarvis/chat", ["chat.html", "text/html; charset=utf-8"]);
+      files.set("/chat.js", ["chat.js", "text/javascript; charset=utf-8"]);
+      files.set("/chat.css", ["chat.css", "text/css; charset=utf-8"]);
+    }
     files.set("/jarvis", ["jarvis.html", "text/html; charset=utf-8"]);
     files.set("/jarvis.js", ["jarvis.js", "text/javascript; charset=utf-8"]);
     files.set("/jarvis.css", ["jarvis.css", "text/css; charset=utf-8"]);
@@ -125,7 +133,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res,200,{language:input.language});
       }
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
-        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, archive, approvalMonitor, actionsEnabled: config.jarvisActionsEnabled });
+        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, archive, approvalMonitor, chat, actionsEnabled: config.jarvisActionsEnabled });
       }
       if (req.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);
@@ -144,6 +152,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
           jarvisEnabled: Boolean(jarvis),
+          chatEnabled: Boolean(chat),
           sapPlanEnabled: Boolean(sap),
           ...store.state(followups),
           monitor: status,

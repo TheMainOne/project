@@ -7,6 +7,7 @@ import { commentEntries, commentFingerprints, commentRevision, summarizeComments
 import { createTaskStore } from "./core/task-store.js";
 import { communicationStore } from "./communication/store.js";
 import { observeApprovals } from "./approval-monitor/tracking.js";
+import { chatHistory } from "./chat/history.js";
 
 const TERMINAL = new Set(["Complete and Closed", "Deleted/Canceled", "Declined"]);
 
@@ -128,6 +129,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
   catch (error) { db.close(); throw error; }
   return {
     communication:communicationStore(db,transaction),
+    chat: chatHistory({db, transaction, getMeta, putMeta}),
     tasks: jarvis?.api || null,
     reserveNumberedApproval(id,basis,limits) {
       numberingBudget ??= createAiBudget(db,transaction,jarvisNow);

@@ -22,7 +22,11 @@ if (control) {
     button.setAttribute("aria-pressed", String(value === language));
     button.addEventListener("click", async () => {
       if (value === language || control.hasAttribute("aria-busy")) return;
-      const dirty = [...document.querySelectorAll(editable)].some(field=>edits.has(field));
+      const dirty = [...document.querySelectorAll(editable)].some(field=>{
+        if (field.hasAttribute("data-immediate")) return false;
+        if (field.hasAttribute("data-draft")) return Boolean(field.value.trim());
+        return edits.has(field);
+      });
       if (dirty && !confirm(t("Страница перезагрузится. Несохранённые правки могут пропасть. Переключить язык?",
         "Switching languages reloads the page. Unsaved edits may be lost. Continue?"))) return;
       control.setAttribute("aria-busy", "true");

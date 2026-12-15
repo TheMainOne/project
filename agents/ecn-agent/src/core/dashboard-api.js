@@ -1,6 +1,7 @@
 import { AiError } from "../ai/attachments.js";
 import { SmartsheetError } from "../smartsheet.js";
 import { CommentRequestError } from "../comment-service.js";
+import { t } from "../i18n.js";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBody = 65536;
 const messages = {
@@ -55,10 +56,39 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area === "chat") {
+      if (!chat || extra.length || (id !== undefined && !validId(id))) fail(404);
+      const validRow = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
+      if (req.method === "GET" && !id) {
+        const rowId = url.searchParams.get("rowId");
+        if (rowId !== null && !validRow(rowId)) fail(400);
+        return sendJson(res,200,chat.overview(rowId));
+      }
+      if (req.method === "GET" && !command) {
+        const thread = chat.get(id);
+        if (!thread) fail(404);
+        return sendJson(res,200,thread);
+      }
+      if (req.method !== "POST") fail(404);
+      const input = await readInput(req,origin);
+      if (id && command === "delete") {
+        if (!fields(input,["previousRequestId"]) || !validId(input.previousRequestId)) fail(400);
+        chat.remove(id,input.previousRequestId);
+        return sendJson(res,200,{ok:true});
+      }
+      if (id) fail(404);
+      if (!fields(input,["threadId","requestId","previousRequestId","question"],["rowId","useAi"]) ||
+          !validId(input.threadId) || !validId(input.requestId) ||
+          (input.previousRequestId !== null && !validId(input.previousRequestId)) ||
+          (input.rowId !== undefined && (!validRow(input.rowId) || input.previousRequestId !== null)) ||
+          (input.useAi !== undefined && typeof input.useAi !== "boolean") ||
+          typeof input.question !== "string" || !input.question.trim() || input.question.length > 2000) fail(400);
+      return sendJson(res,200,await chat.ask(input));
+    }
     if (area === "approval-monitor") {
       if (!approvalMonitor || command!==undefined || extra.length) fail(404);
       if (req.method==="GET" && !id) return sendJson(res,200,await approvalMonitor.overview());
@@ -86,6 +116,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     if (req.method === "GET") {
       if (area === "status" && !id) {
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
+          ...(chat ? {chatEnabled:true} : {}),
           ...(approvalMonitor ? {approvalMonitorEnabled:true,approvalSummary:approvalMonitor.summary()} : {}),
           ...(telegram ? {telegram:telegram.status()} : {}) });
       }
@@ -116,6 +147,11 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     fail(404);
   } catch (error) {
+    if (area==="chat") {
+      if (error.status===409) return sendJson(res,409,{error:t("Диалог изменился. Открой его заново перед отправкой.","This conversation changed. Reopen it before sending.")});
+      if (error.code==="CHAT_FULL") return sendJson(res,429,{error:t("В истории нет места. Удали старый диалог.","Chat history is full. Delete an older conversation.")});
+      if (error.status===404) return sendJson(res,404,{error:t("Диалог или строка ECN недоступны.","Conversation or ECN row unavailable.")});
+    }
     if (area==="approval-monitor" && error instanceof CommentRequestError)
       return sendJson(res,error.status,{error:error.message});
     if (area === "archive" && (error instanceof AiError || error instanceof SmartsheetError))

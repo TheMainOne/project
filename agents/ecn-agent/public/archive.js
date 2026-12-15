@@ -158,4 +158,5 @@ el("publish").onclick=()=>{
     selected.clear();if(current)await open(current.id);await list();el("feedback").textContent=t("Опубликовано прецедентов · ", "Cases published · ")+result.published;
   },t("Сверяю версии перед публикацией…", "Checking versions before publication…"));
 };
+el("query").value=(new URLSearchParams(location.search).get("q") || "").slice(0,el("query").maxLength);
 perform(list);

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>JARVIS Chat</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/chat.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/chat.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы">
+      <a href="/jarvis">Command Center</a><a href="/">Лист ECN</a>
+      <a href="/approvals">Согласования</a><a id="monitor-link" href="/jarvis/approval-monitor" hidden>Контроль согласований</a>
+      <a id="followups-link" href="/followups" hidden>Follow-up</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <h1>JARVIS Chat</h1>
+      <button id="history-toggle" aria-controls="history" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.8 7M12 7v5l3 2"/></svg>
+      </button>
+      <button id="new-chat" class="primary" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span></span>
+      </button>
+    </div>
+    <div class="chat-layout">
+      <aside id="history" aria-labelledby="history-title">
+        <div class="queue-heading">
+          <h2 id="history-title"></h2>
+          <button id="refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2"/></svg>
+          </button>
+        </div>
+        <div id="threads"></div>
+      </aside>
+      <section class="conversation" aria-labelledby="thread-title">
+        <header>
+          <div><h2 id="thread-title"></h2><p id="snapshot"></p></div>
+          <button id="delete" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>
+          </button>
+        </header>
+        <div id="transcript" tabindex="0" role="log" aria-labelledby="thread-title"></div>
+        <div class="composer">
+          <p id="progress" role="status"></p>
+          <div id="warning" role="alert" hidden><span></span><button type="button"></button></div>
+          <form id="ask" hidden>
+            <div class="entry">
+              <div id="context" hidden></div>
+              <textarea id="question" rows="2" maxlength="2000" required aria-describedby="privacy" dir="auto" data-draft></textarea>
+              <div class="tools">
+                <label id="ai-control" hidden><input type="checkbox" id="allow-ai" data-immediate><span></span></label>
+                <span id="shortcut"></span><span id="limit" hidden></span>
+                <button id="send" class="primary" disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg><span></span>
+                </button>
+              </div>
+            </div>
+            <p id="privacy"></p>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

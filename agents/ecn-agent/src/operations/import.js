@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { families, keys, recordKey, ordered, hash, emptyTables, fingerprint } from "./model.js";
 import { memoryTables } from "../knowledge/records.js";
 import { formatEcnNumber, validDay } from "../numbering-rules.js";
+import { CHAT_PREFIX } from "../chat/history.js";
 
 export const signature = tables => hash(families.map(f => fingerprint(f, tables[f])));
 export const counts = tables =>
@@ -388,8 +389,12 @@ export function mergeOperational(current, incoming) {
     local = incoming.main;
   const cloudSnapshot = main.meta.some(r => r.key === "lastSyncAt");
   const keep = old => old;
+  // Conversations are independent of the sheet snapshot. Preserve distinct
+  // local threads, and stop on divergent copies rather than erase a reply.
+  merge("main", "meta", (old, row, key) => old.key.startsWith(CHAT_PREFIX) ? conflict("meta", key) : row,
+    local.meta.filter(row => !cloudSnapshot || row.key.startsWith(CHAT_PREFIX)));
   if (!cloudSnapshot) {
-    for (const name of ["meta", "rows", "jarvis_sources"]) merge("main", name, (old, row) => row);
+    for (const name of ["rows", "jarvis_sources"]) merge("main", name, (old, row) => row);
   }
   mergeNumbering(merge, result);
   const eventIds = appendHistory(main.events, local.events, "id");

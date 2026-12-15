@@ -19,6 +19,16 @@ Laptops connected to the same MongoDB operations store share one preference. Ref
 
 Switching languages preserves ECN data, original comments, citations, manual corrections and saved results. It leaves pending confirmations in place. To get a review or SAP plan in another language, run it from the ECN panel after switching. The agent can reuse a matching saved result. Outgoing Smartsheet drafts remain in English.
 
+## JARVIS Chat
+
+Open [JARVIS Chat](http://127.0.0.1:4310/jarvis/chat) from the grid or Command Center. Open it from a row or task to ask about that ECN. Try “Which approvals are overdue in Engineering?”, “What about Quality?” and “Prepare reminders.” Review each eligible draft in Approval Monitoring. Only the existing explicit confirmation flow can send a reminder. Chat cannot update Smartsheet.
+
+The agent uses the latest saved sheet snapshot and previously analyzed archive cases. Check the snapshot time and source links. Item history uses the creation date on the current sheet and completion date in the archive. Attachment search lists files without reading their contents. Closure suggestions still require checking implementation, SAP work and customer notification.
+
+With **Allow AI** enabled, open questions can send the question, relevant ECN and knowledge excerpts and a preceding AI exchange to the configured OpenAI endpoint. These manual requests may incur costs. The server checks source IDs and verbatim quotes, which cannot verify interpretation. When verification fails, the agent shows local excerpts. Disable AI in the composer or set `JARVIS_CHAT_AI_ENABLED=false` for local search only. Chat is on by default when `JARVIS_ENABLED=true`. Set `JARVIS_CHAT_ENABLED=false` to disable chat.
+
+Conversation history shares the operations store. Both laptops see the same conversations and deletions with shared MongoDB. Use Refresh to load changes from another laptop. History keeps up to 30 conversations, the last 40 exchanges per conversation and 4 MiB overall. No migration is needed for this update.
+
 ## Tests
 
 Run `npm.cmd test` from the agent directory. The language tests cover the dashboard, shared preference, AI output, notifications and approval confirmations with test data.

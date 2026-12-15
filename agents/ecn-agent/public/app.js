@@ -315,6 +315,7 @@ function renderEvents() {
 }
 function render() {
   $("jarvis-link").hidden = !current?.jarvisEnabled;
+  $("chat-link").hidden = !current?.chatEnabled;
   $("tab-sap").hidden=!current?.sapPlanEnabled;
   if (selectedTab==="sap" && !current?.sapPlanEnabled) setTab("comments");
   const numberingEnabled = current.numbering?.enabled ?? current.mode === "auto_number";
@@ -763,6 +764,8 @@ async function openRow(id, tab) {
   if ($("drawer").hidden) returnFocus = document.activeElement;
   const isNew = selectedId !== id;
   selectedId = id;
+  $("row-chat").hidden = !current?.chatEnabled;
+  $("row-chat").href = "/jarvis/chat?rowId=" + encodeURIComponent(id);
   if (isNew) {
     selectedRow = null;
     commentReadingPosition = null;

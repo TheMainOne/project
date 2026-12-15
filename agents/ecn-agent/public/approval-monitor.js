@@ -9,6 +9,9 @@ const labels = {
   pending:t("Ожидание", "Pending"), declined:t("Отклонено", "Declined"), stuck:t("Статус завис", "Stalled"), unknown:t("Сверить", "Check"), approved:t("Согласовано", "Approved"),
 };
 let report, selected, edit, busy=false, filter="all", displayed;
+const queryParams=new URLSearchParams(location.search);
+let linkedRow=queryParams.get("row") || queryParams.get("rowId");
+const linkedDepartment=queryParams.get("department");
 const key = item => JSON.stringify([item.rowId,item.department,item.status==="stuck"]);
 const node = (tag,text,cls) => {
   const element=document.createElement(tag);
@@ -55,6 +58,10 @@ el("urgency").onchange=()=>{
   render();
 };
 el("reset").onclick=()=>{
+  if (linkedRow) {
+    linkedRow=null;
+    history.replaceState(null,"",location.pathname);
+  }
   el("search").value=el("urgency").value="";
   filter="all";
   render();
@@ -105,13 +112,15 @@ function render() {
   const query=el("search").value.toLowerCase().trim();
   const min=Number(el("urgency").value);
   const items=report.items.filter(item=>
+    (!linkedRow || (item.rowId===linkedRow && (!linkedDepartment || item.department===linkedDepartment))) &&
     (filter==="all" || item.status===filter) &&
     (!min || (item.status==="pending" && item.days>=min)) &&
     [item.number,item.site,item.department,item.email,item.name,item.description].join(" ").toLowerCase().includes(query));
   const current=items.find(item=>key(item)===selected) || items[0];
   selected=current && key(current);
   el("count").textContent="ECN · "+new Set(items.map(i=>i.rowId)).size+t("   /   Строк · ", "   /   Rows · ")+items.length;
-  el("reset").hidden=filter==="all" && !query && !min;
+  if (linkedRow) el("count").textContent+=" · "+(linkedDepartment || t("Выбранная ECN","Selected ECN"));
+  el("reset").hidden=filter==="all" && !query && !min && !linkedRow;
   el("rows").replaceChildren(...items.map(tableRow));
   el("empty").hidden=Boolean(items.length);
   el("empty").textContent=report.items.length ? t("Нет совпадений. Попробуй изменить фильтры.", "No matches. Try changing the filters.") :

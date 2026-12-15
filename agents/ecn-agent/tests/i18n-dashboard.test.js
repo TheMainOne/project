@@ -9,7 +9,7 @@ import { language, t as text, withLanguage, usePreferredLanguage } from "../src/
 import { localizeResponse } from "../src/locales/presentation.js";
 import { normalizedSheet, SHEET_ID } from "./fixtures.js";
 
-const pages=["/","/approvals","/followups","/jarvis","/jarvis/approval-monitor","/jarvis/archive"];
+const pages=["/","/approvals","/followups","/jarvis","/jarvis/approval-monitor","/jarvis/archive","/jarvis/chat"];
 const publicDirectory=fileURLToPath(new URL("../public/",import.meta.url));
 
 async function dashboard(t,store,config={}) {
@@ -35,7 +35,7 @@ async function dashboard(t,store,config={}) {
   };
 }
 
-test("all six pages, dynamic handlers and HTTP errors use the selected language",async t=>{
+test("all seven pages, dynamic handlers and HTTP errors use the selected language",async t=>{
   const store=openStore(":memory:",SHEET_ID);
   t.after(()=>store.close());
   const {get,post}=await dashboard(t,store,{language:"en"});
