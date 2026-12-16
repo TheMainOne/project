@@ -130,6 +130,20 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
   return {
     communication:communicationStore(db,transaction),
     chat: chatHistory({db, transaction, getMeta, putMeta}),
+    shared: {
+      get:getMeta,
+      revision:key=>db.prepare("SELECT json_extract(value,'$.revision') AS revision FROM meta WHERE key=?").get(key)?.revision ?? 0,
+      update(key, change) {
+        if (!["jarvisLearning/v1","jarvisControl/v1"].includes(key)) throw new RangeError("Unexpected shared state key");
+        return transaction(()=>{
+          const next=change(getMeta(key));
+          if (!next || typeof next!=="object" || next.then) throw new TypeError("Expected synchronous shared state");
+          putMeta(key,next);
+          return next;
+        });
+      },
+    },
+    recentErrors:()=>db.prepare("SELECT at,message FROM events WHERE kind LIKE '%error%' OR kind LIKE '%failed%' ORDER BY id DESC LIMIT 8").all(),
     tasks: jarvis?.api || null,
     reserveNumberedApproval(id,basis,limits) {
       numberingBudget ??= createAiBudget(db,transaction,jarvisNow);

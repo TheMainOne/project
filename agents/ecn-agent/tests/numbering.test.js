@@ -28,6 +28,21 @@ function fixture(t, rows = [row(1000)], archive = []) {
   return { state, ledger, api, create, numberer: create() };
 }
 
+test("a numbering suspension during sheet reads or lease verification keeps the reservation without a PUT", async t => {
+  for (const hook of ["refreshSettings","assertOwner"]) {
+    const {create,state,ledger}=fixture(t);
+    let enabled=true;
+    const runner=create({enabled:()=>enabled,[hook]:async()=>{enabled=false;}});
+    const result=await runner.run();
+    assert.equal(result.error,null);
+    assert.equal(result.writes,0);
+    assert.deepEqual(state.writes,[]);
+    assert.equal(ledger.assignments()[0].state,"reserved");
+    assert.equal((await create().run()).assigned,1);
+    assert.deepEqual(state.writes,[{id:"1000",number:"20261120-01"}]);
+  }
+});
+
 test("eligibility is precisely empty number plus Initial Review; date uses creation in New York", () => {
   assert.equal(isNumberingCandidate(row(1)), true); // No Requested By, description or item is required.
   assert.equal(isNumberingCandidate(row(1, { status: " initial review " })), true);

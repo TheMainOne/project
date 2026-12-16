@@ -207,9 +207,9 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const ctx = context(id);
     if (attempt(id)) return;
     const version = budgeted ? store.tasks?.currentVersion(id) : null;
-    const limits={dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit};
+    const limits={get dailyLimit(){return config.jarvisDailyLimit;},get monthlyLimit(){return config.jarvisMonthlyLimit;}};
     const beforeRequest = budgeted ? (step=ctx.version) => {
-      if (stop.signal.aborted || store.getMeta("paused") || (!afterNumbering && policyMode("approval.prepare",config)!=="AUTO")) return false;
+      if (stop.signal.aborted || config.jarvisPreparationMode==="manual" || store.getMeta("paused") || (!afterNumbering && policyMode("approval.prepare",config)!=="AUTO")) return false;
       if (!store.tasks) return afterNumbering && store.reserveNumberedApproval(id,step,limits);
       return store.tasks.currentVersion(id)===version && store.tasks.reserveApproval(id,step,limits);
     } : undefined;
@@ -282,9 +282,9 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       const old = live.raw.cells.find(x => x.columnId === c.columnId);
       if (!col || col.formula || col.systemColumnType || col.lockedForUser || live.raw.lockedForUser || old?.formula || old?.linkInFromCell) fail(409,"Одно из полей согласования защищено.");
     }
-    if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
     if (shared) await shared.refresh();
     if (config.operations) await config.operations.refresh();
+    if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
       ...(operationId ? {operationId} : {})};
     const claim = () => {
@@ -380,20 +380,24 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       });
     },
     start() {
-      if (worker || stop.signal.aborted) return worker;
+      if (worker || stop.signal.aborted || config.jarvisPreparationMode==="manual") return worker;
       const allEligible = policyMode("approval.prepare",config) === "AUTO";
       if (allEligible ? !store.tasks : !ledger) return;
-      if ((allEligible || routing) && store.getMeta("paused")) return;
+      // A numbered-only review also consumes the JARVIS allowance even
+      // when the optional multi-step routing reviewer is not installed.
+      const budgeted = Boolean(store.tasks || routing);
+      if (budgeted && store.getMeta("paused")) return;
       worker = (async () => {
         if (shared) await shared.refresh();
         const history = allEligible ? store.readRows() : undefined;
         const candidates = allEligible ? history.filter(isApprovalEligible).map(row => ({rowId:row.id,number:row.ecnNumber})) :
           ledger.assignments().filter(a => a.state === "assigned");
         for (const {rowId,number} of candidates) {
-          if (stop.signal.aborted || ((allEligible || routing) && store.getMeta("paused"))) break;
+          if (stop.signal.aborted || config.jarvisPreparationMode==="manual" ||
+              allEligible!==(policyMode("approval.prepare",config)==="AUTO") || (budgeted && store.getMeta("paused"))) break;
           const row = store.row(rowId);
           if (isApprovalEligible(row) && row.ecnNumber === number) {
-            try { await generate(rowId,false,{budgeted:allEligible || Boolean(routing),afterNumbering:!allEligible,history}); }
+            try { await generate(rowId,false,{budgeted,afterNumbering:!allEligible,history}); }
             catch (e) { store.addEvent("approval_error",e instanceof AiError ? e.message : "Не удалось подготовить предложение.",rowId); }
           }
         }

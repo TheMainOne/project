@@ -3,6 +3,20 @@ import { AiError, connectionError } from "./attachments.js";
 
 export const REVIEW_VERSION = 1;
 const defaultEndpoint = "https://api.openai.com/v1/responses";
+// Only provider-reported counts for this process. Never retain prompts,
+// filenames, endpoints or responses for the panel, or infer a price.
+const tokenCounts=new Map();
+function recordUsage(model,usage) {
+  if (typeof model!=="string" || !model || ![usage?.input_tokens,usage?.output_tokens].every(n=>Number.isSafeInteger(n) && n>=0)) return;
+  const total=tokenCounts.get(model) || {model,responses:0,input:0,output:0};
+  total.responses++;
+  total.input+=usage.input_tokens;
+  total.output+=usage.output_tokens;
+  tokenCounts.set(model,total);
+}
+export function sessionTokenUsage() {
+  return Array.from(tokenCounts.values(),counts=>({...counts}));
+}
 export function modelIdentity(config) {
   return config.openaiResponsesUrl && config.openaiResponsesUrl !== defaultEndpoint
     ? [config.openaiModel, config.openaiResponsesUrl] : config.openaiModel;
@@ -89,6 +103,7 @@ export async function requestStructured({ key, model, endpoint = defaultEndpoint
   }
   let payload;
   try { payload = await response.json(); } catch { invalid(); }
+  recordUsage(model,payload?.usage);
   const parts = (Array.isArray(payload?.output) ? payload.output : []).filter(o => o.type === "message").flatMap(o => o.content || []);
   if (parts.some(p => p.type === "refusal")) throw new AiError(422,"Модель отказалась разбирать переданные материалы.");
   if (payload?.status !== "completed") throw new AiError(502,"OpenAI не завершил разбор. Частичный ответ не сохранён.");

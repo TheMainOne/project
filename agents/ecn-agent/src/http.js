@@ -16,11 +16,19 @@ function smartsheetErrorStatus(error) {
   return ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
 }
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor, control, learning }) {
   const chat = jarvis && store?.chat && config.jarvisChatEnabled !== false
-    ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive}) : null;
+    ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,learning}) : null;
+  const chatAvailable=()=>chat && control?.value("chat")!=="disabled";
+  const learningAvailable=()=>learning && config.jarvisLearningEnabled!==false;
+  function withGuidance(id,data) {
+    if (!data || !learningAvailable()) return data;
+    const row=store.row(id);
+    return row?.ecnNumber ? {...data,learningGuide:learning.guidance(row)} : data;
+  }
   const files = new Map([
     ["/i18n.js", ["i18n.js", "text/javascript; charset=utf-8"]],
+    ["/learning-links.js", ["learning-links.js", "text/javascript; charset=utf-8"]],
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
@@ -42,6 +50,12 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
+    for (const [name,service] of [["control",control],["learning",learning]]) {
+      if (!service) continue;
+      files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
+      files.set("/"+name+".js",[name+".js","text/javascript; charset=utf-8"]);
+      files.set("/"+name+".css",[name+".css","text/css; charset=utf-8"]);
+    }
     if (chat) {
       files.set("/jarvis/chat", ["chat.html", "text/html; charset=utf-8"]);
       files.set("/chat.js", ["chat.js", "text/javascript; charset=utf-8"]);
@@ -133,7 +147,12 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return sendJson(res,200,{language:input.language});
       }
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
-        return await serveJarvisApi({ req, res, url, origin, sendJson, jarvis, telegram, archive, approvalMonitor, chat, actionsEnabled: config.jarvisActionsEnabled });
+        if (learningAvailable() && url.pathname.startsWith("/api/jarvis/learning")) await config.knowledgeSource?.refresh();
+        return await serveJarvisApi({req,res,url,origin,sendJson,jarvis,telegram,control,learning,withGuidance,
+          learningEnabled:Boolean(learningAvailable()),
+          archive:config.jarvisArchiveEnabled===false ? null : archive,
+          approvalMonitor:config.jarvisApprovalMonitorEnabled===false ? null : approvalMonitor,
+          chat:chatAvailable() ? chat : null,actionsEnabled:config.jarvisActionsEnabled});
       }
       if (req.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);
@@ -152,7 +171,10 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
           jarvisEnabled: Boolean(jarvis),
-          chatEnabled: Boolean(chat),
+          chatEnabled: Boolean(chatAvailable()),
+          controlEnabled: Boolean(control),
+          learningEnabled: Boolean(learningAvailable()),
+          learningStamp: learningAvailable() ? learning.stamp() : null,
           sapPlanEnabled: Boolean(sap),
           ...store.state(followups),
           monitor: status,
@@ -160,7 +182,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {
         const row = store.row(url.pathname.split("/").at(-1));
-        return sendJson(res, row ? 200 : 404, row || { error: "Строка отсутствует в последнем снимке ECF." });
+        return sendJson(res, row ? 200 : 404, row ? withGuidance(row.id,row) : {error:"Строка отсутствует в последнем снимке ECF."});
       }
       if (followups && req.method === "GET" && url.pathname === "/api/followups") {
         const rowId=url.searchParams.get("row");
@@ -197,7 +219,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         const [,id,action] = approvalMatch || [];
         if (req.method === "GET") await config.knowledgeSource?.refresh();
         if (memoryRegister && req.method === "GET") return sendJson(res,200,approvals.memoryRules());
-        if (!memoryRegister && !action && req.method === "GET") return sendJson(res,200,await approvals.openDetail(id));
+        if (!memoryRegister && !action && req.method === "GET") return sendJson(res,200,withGuidance(id,await approvals.openDetail(id)));
         if ((action || memoryRegister) && req.method === "POST") {
           if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res,403,{error:"Используй локальную панель."});
           if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
@@ -214,13 +236,13 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
               return sendJson(res,400,{error:"Проверь версию отзываемого правила."});
             return sendJson(res,200,await approvals.revokeRule(input));
           }
-          if (action === "memory") return sendJson(res,200,await approvals.editMemory(id,input));
+          if (action === "memory") return sendJson(res,200,withGuidance(id,await approvals.editMemory(id,input)));
           if (action === "confirm") return sendJson(res,200,await approvals.confirm(id,input));
           if (action === "verify") return sendJson(res,200,await approvals.verify(id));
           if (action === "reopen") return sendJson(res,200,await approvals.reopen(id));
           await config.knowledgeSource?.refresh();
           await approvals.generate(id,true,{input});
-          return sendJson(res,200,await approvals.openDetail(id));
+          return sendJson(res,200,withGuidance(id,await approvals.openDetail(id)));
         }
       }
       const analysisService=reviewMatch?.[2]==="sap-plan" ? sap : reviews;
@@ -228,7 +250,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         const rowId = reviewMatch[1];
         if (req.method === "GET") {
           await config.knowledgeSource?.refresh();
-          return sendJson(res, 200, analysisService.status(rowId));
+          return sendJson(res, 200, withGuidance(rowId,analysisService.status(rowId)));
         }
         if (req.method === "POST") {
           if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res, 403, { error: "Используй локальную панель." });
@@ -244,7 +266,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
           catch { return sendJson(res, 400, { error: "Некорректный JSON." }); }
           await config.knowledgeSource?.refresh();
-          return sendJson(res, 200, await analysisService.analyze(rowId, input));
+          return sendJson(res, 200, withGuidance(rowId,await analysisService.analyze(rowId, input)));
         }
       }
       const operationMatch = /^\/api\/rows\/([1-9]\d*)\/comment-operations\/([^/]+)(\/verify)?$/.exec(url.pathname);

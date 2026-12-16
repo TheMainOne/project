@@ -18,7 +18,7 @@ class Waiting extends AiError {
 export function createOrchestrator({ config, store, reviews, monitor, actions }) {
   const tasks = store.tasks;
   const registry = createAgentRegistry(reviews);
-  const limits = { dailyLimit: config.jarvisDailyLimit, monthlyLimit: config.jarvisMonthlyLimit };
+  const limits = { get dailyLimit(){return config.jarvisDailyLimit;}, get monthlyLimit(){return config.jarvisMonthlyLimit;} };
   let stopped = false;
   let timer;
   let running = null;

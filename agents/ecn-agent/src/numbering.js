@@ -39,7 +39,8 @@ function cycleMessage(result) {
   return message;
 }
 
-export function createNumberer({ api, ledger, addEvent, assertOwner, enabled = false, timeZone = "America/New_York", archiveSheetId, archiveColumnId, maxPerCycle = 5, wait = delay }) {
+export function createNumberer({ api, ledger, addEvent, assertOwner, refreshSettings, enabled = false, timeZone = "America/New_York", archiveSheetId, archiveColumnId, maxPerCycle = 5, wait = delay }) {
+  const isEnabled=typeof enabled==="function" ? enabled : ()=>enabled;
   let running = null;
   let error = null;
   let lastRun = null;
@@ -196,11 +197,19 @@ export function createNumberer({ api, ledger, addEvent, assertOwner, enabled = f
 
   async function assignAndVerify(job, result) {
     const rowId = job.rowId;
+    // Numbering and shared preferences are stored in separate projections.
+    // Another laptop may have suspended numbering during the sheet reads.
+    if (refreshSettings) await refreshSettings();
+    if (stopped || !isEnabled()) return;
     const attempt = ledger.markAttempted(rowId);
     if (attempt?.state !== "attempted") fail("Не удалось сохранить попытку присвоения номера. Запись в Smartsheet остановлена.");
     // markAttempted is fenced inside MongoDB. Recheck after acknowledgement
     // in case this laptop slept while the response was in flight.
     if (assertOwner) await assertOwner();
+    if (stopped || !isEnabled()) {
+      ledger.markRejected(rowId, "Автонумерация остановлена до отправки номера.");
+      return;
+    }
     result.writes += 1;
     try {
       await api.assignNumber(rowId, job.number);
@@ -256,7 +265,7 @@ export function createNumberer({ api, ledger, addEvent, assertOwner, enabled = f
       const queue = [...new Set([...recovery, ...normal])];
       result.queueSize = queue.length;
       for (const rowId of queue.slice(0, maxPerCycle)) {
-        if (stopped) break;
+        if (stopped || !isEnabled()) break;
         activeId = rowId;
         result.checked += 1;
         let job;
@@ -297,14 +306,14 @@ export function createNumberer({ api, ledger, addEvent, assertOwner, enabled = f
 
   return {
     run() {
-      if (!enabled || stopped) return Promise.resolve({ assigned: 0, checked: 0, writes: 0, error: null });
+      if (!isEnabled() || stopped) return Promise.resolve({ assigned: 0, checked: 0, writes: 0, error: null });
       if (running) return running;
       running = perform().finally(() => { running = null; });
       return running;
     },
     status() {
-      return { enabled, dateSource: "createdAt", timeZone, error, lastRun,
-        pending: enabled ? ledger.assignments().filter(isOpen).length : 0 };
+      return { enabled:isEnabled(), dateSource: "createdAt", timeZone, error, lastRun,
+        pending: isEnabled() ? ledger.assignments().filter(isOpen).length : 0 };
     },
     stop() { stopped = true; },
   };

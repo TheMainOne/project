@@ -363,8 +363,9 @@ export async function chatFacts(deps,query) {
     }
     out.rowSource(rows[0],false);
   }
-  if (["row","why","sap"].includes(intent)) {
+  if (["row","learning","why","sap"].includes(intent)) {
     if (!scoped) return out.answer(t("Укажи номер ECN или открой чат из строки.","Specify an ECN number or open chat from a row."));
+    if (intent==="learning") return out.answer(title(rows[0]));
     if (intent==="why") return whyReport(deps,query,rows[0],out);
     if (intent==="sap") return sapReport(deps,rows[0],out);
     return rowReport(deps,rows[0],out);

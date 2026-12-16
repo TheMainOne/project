@@ -45,6 +45,19 @@ export function operationRepository(client, db, sheet) {
   const control = db.collection("ecn_control"),
     assets = mongoKnowledgeStore(db, "op_");
   const head = options => control.findOne({ _id: sheet }, options);
+  // Device presence must not advance the revision of a sheet or invalidate
+  // another laptop's current write. Each installation only updates its key.
+  async function deviceStatus({dataset,device}) {
+    if (device) {
+      if (!/^[0-9a-f]{16}$/.test(device.id)) throw unavailable();
+      const saved=await control.updateOne({_id:sheet,dataset},{$set:{["devices."+device.id]:device}});
+      if (!saved.matchedCount) throw unavailable();
+      return;
+    }
+    const record=await control.findOne({_id:sheet,dataset},{projection:{devices:1}});
+    if (!record) throw unavailable();
+    return Object.values(record.devices || {});
+  }
   const collection = family => db.collection(collections[family]);
   async function prepare() {
     for (const f of families) await collection(f).createIndex({ dataset: 1, rev: 1 });
@@ -225,6 +238,7 @@ export function operationRepository(client, db, sheet) {
   }
   return {
     head,
+    deviceStatus,
     prepare,
     snapshot,
     commit,

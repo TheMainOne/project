@@ -1,6 +1,7 @@
 import { t, locale } from "./i18n.js";
 import { createReviewPanel } from "./review.js";
 import { sapPanel } from "./sap-plan.js";
+import { learningPanel } from "./learning-links.js";
 const $ = id => document.getElementById(id);
 let current = null;
 let page = 0;
@@ -316,6 +317,10 @@ function renderEvents() {
 function render() {
   $("jarvis-link").hidden = !current?.jarvisEnabled;
   $("chat-link").hidden = !current?.chatEnabled;
+  $("control-link").hidden = !current?.controlEnabled;
+  $("control-link").textContent=t("Управление","Control Panel");
+  $("learning-link").hidden = !current?.learningEnabled;
+  $("learning-link").textContent=t("Обучение","Learning");
   $("tab-sap").hidden=!current?.sapPlanEnabled;
   if (selectedTab==="sap" && !current?.sapPlanEnabled) setTab("comments");
   const numberingEnabled = current.numbering?.enabled ?? current.mode === "auto_number";
@@ -376,6 +381,8 @@ function rowFact(label, value, type) {
   return part;
 }
 function renderDetails(row) {
+  const advice=Array.isArray(row.learningGuide)
+    ? [learningPanel(row.id,row.learningGuide,undefined,({kind})=>kind==="comment" ? {text:drafts.get(row.id)?.text} : null)] : [];
   const facts = element("dl", undefined, "facts");
   if (row.fields?.length) {
     for (const field of row.fields) {
@@ -383,7 +390,7 @@ function renderDetails(row) {
       if (field.locked) { const lock = element("span", undefined, "field-lock"); lock.title = t("Заблокировано в Smartsheet", "Locked in Smartsheet"); lock.setAttribute("role", "img"); lock.setAttribute("aria-label", lock.title); fact.firstElementChild.append(lock); }
       facts.append(fact);
     }
-    $("detail-content").replaceChildren(facts);
+    $("detail-content").replaceChildren(...advice,facts);
     return;
   }
   facts.append(rowFact("ECN Status", row.status), rowFact("Site", row.site), rowFact("Item Number", row.itemNumber), rowFact("Item Description", row.itemDescription), rowFact("Requested By", row.requestedBy), rowFact(t("Создана строка", "Row created"), date(row.createdAt)), rowFact(t("Изменена строка", "Row modified"), date(row.modifiedAt)));
@@ -394,7 +401,7 @@ function renderDetails(row) {
     block.append(element("strong", approval.department), element("span", contacts || t("Контакт не указан", "No contact specified"), "approval-person"), element("span", approval.available ? approval.status || t("Поле ответа пусто", "No response recorded") : t("Колонка недоступна", "Column unavailable"), "approval-status"));
     approvals.append(block);
   }
-  $("detail-content").replaceChildren(facts, element("h3", t("Описание изменения", "Change description")), element("p", row.description || t("Описание отсутствует.", "No description provided."), "change-description"), element("h3", t("Текущие согласующие", "Current approvers")), approvals);
+  $("detail-content").replaceChildren(...advice,facts, element("h3", t("Описание изменения", "Change description")), element("p", row.description || t("Описание отсутствует.", "No description provided."), "change-description"), element("h3", t("Текущие согласующие", "Current approvers")), approvals);
 }
 function byCommentCreation(a, b) {
   const createdA = Date.parse(a.createdAt) || 0;
@@ -827,8 +834,10 @@ async function update() {
   try {
     const previousSync = current?.lastSyncAt;
     const previousAttachmentsSync = current?.attachmentsSyncAt;
+    const previousLearning = current?.learningStamp;
     current = await request("/api/state"); render();
-    if (selectedId && (previousSync !== current.lastSyncAt || previousAttachmentsSync !== current.attachmentsSyncAt || !selectedRow)) await refreshDetail();
+    if (selectedId && (previousSync !== current.lastSyncAt || previousAttachmentsSync !== current.attachmentsSyncAt ||
+        previousLearning !== current.learningStamp || !selectedRow)) await refreshDetail();
     else if (selectedRow && selectedTab === "ai") void reviewPanel.refresh();
     else if (selectedRow && selectedTab === "sap") void sapReviewPanel.refresh();
   } catch (error) {

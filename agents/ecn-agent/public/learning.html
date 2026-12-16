@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Intelligent Learning Agent</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/learning.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/learning.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы">
+      <a href="/jarvis">Command Center</a>
+      <a href="/">Лист ECN</a>
+      <a href="/approvals">Согласования</a>
+      <a href="/jarvis/control">Control Panel</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <h1 id="title">Intelligent Learning Agent</h1>
+      <button id="reload" type="button" disabled>Обновить</button>
+    </div>
+    <p id="intro" class="muted"></p>
+    <p id="feedback" role="status"></p>
+    <section class="task" id="disabled" hidden>
+      <h2 id="disabled-title"></h2>
+      <a href="/jarvis/control" id="enable"></a>
+    </section>
+    <div id="dashboard" hidden>
+      <section class="task" id="editor">
+        <h2 id="editor-title"></h2>
+        <label class="field"><span id="search-label"></span><input type="search" id="search" autocomplete="off"></label>
+        <label class="field"><span id="row-label"></span><select id="row" data-immediate></select></label>
+        <p id="context"></p>
+        <label class="field"><span id="kind-label"></span><select id="kind" data-immediate></select></label>
+        <div id="guide" hidden></div>
+        <form id="edit" hidden>
+          <p id="warning" hidden></p>
+          <label class="field"><span id="original-label"></span><textarea id="original" rows="2" maxlength="1800" data-immediate></textarea></label>
+          <label class="field"><span id="correction-label"></span><textarea id="correction" rows="3" maxlength="1800" required data-immediate></textarea></label>
+          <details id="reuse" hidden><summary id="reuse-label"></summary><div id="examples"></div></details>
+          <label class="field"><span id="reason-label"></span><textarea id="reason" rows="2" maxlength="800" required data-immediate></textarea></label>
+          <label class="checkbox"><input type="checkbox" id="only" data-immediate><span id="only-label"></span></label>
+          <p id="only-help" class="muted"></p>
+          <div class="buttons"><button type="submit" class="primary" id="save"></button><button type="button" id="undo"></button></div>
+        </form>
+      </section>
+      <section class="task" id="register">
+        <nav id="tabs"></nav>
+        <div class="queue-heading">
+          <h2 id="list-title"></h2>
+          <select id="filter" data-immediate></select>
+        </div>
+        <div id="results"></div>
+      </section>
+    </div>
+    <dialog id="review" aria-labelledby="review-title">
+      <h2 id="review-title"></h2>
+      <p id="review-caption"></p>
+      <p id="review-target" class="muted"></p>
+      <form id="decision">
+        <label class="field" id="final"><span id="final-label"></span><textarea id="final-text" rows="5" maxlength="1800" data-immediate></textarea></label>
+        <p class="statement" id="review-text"></p>
+        <label class="field" id="memo"><span id="memo-label"></span><textarea id="memo-text" rows="2" maxlength="800" data-immediate></textarea></label>
+        <p id="decision-error" role="alert" hidden></p>
+        <div class="buttons"><button type="button" id="cancel"></button><button type="submit" id="confirm" class="primary"></button></div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

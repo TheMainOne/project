@@ -1,0 +1,226 @@
+import { hostname } from "node:os";
+import { createHash } from "node:crypto";
+import { t } from "../i18n.js";
+import { sessionTokenUsage } from "../ai/openai.js";
+
+const controlKey="jarvisControl/v1";
+const defaults=()=>({version:0,overrides:{},history:[]});
+const fail=status=>{throw Object.assign(new Error("Control panel request failed"),{status});};
+const has=(obj,key)=>Object.hasOwn(obj,key);
+const isObject=value=>value!==null && typeof value==="object" && !Array.isArray(value);
+const text=(ru,en)=>()=>t(ru,en);
+
+// A shared preference may narrow this installation's write permissions. It
+// cannot install credentials, activate a missing service or grant new writes.
+function catalog(base) {
+  const hasAi=Boolean(base.openaiKey);
+  const missingAi=text("Для ИИ нужен OPENAI_API_KEY.","Set OPENAI_API_KEY to use AI.");
+  const installed=name=>text("На этом компьютере требуется "+name+".","This device requires "+name+".");
+  const autoModes=["manual","auto"];
+  const permissions=["disabled","confirm"];
+  const disabled=["disabled"];
+  const availableNumbering=Boolean(base.token && base.autoNumber);
+  const learning=base.jarvisLearningEnabled!==false;
+  const chat=base.jarvisChatEnabled!==false;
+  const chatAi=hasAi && base.jarvisChatAiEnabled!==false;
+  const followup=Boolean(base.jarvisCommunicationEnabled && base.jarvisActionsEnabled && base.followupEmail);
+  const dispatch=base.jarvisFollowupSendMode || "confirm";
+  const reminder=Boolean(base.jarvisApprovalMonitorEnabled && base.jarvisApprovalRemindersEnabled);
+  return {
+    numbering:{
+      label:text("Автонумерация ECN","ECN numbering"),
+      description:text("Только Initial Review без номера. Дата создания, затем порядковый номер.","Initial Review with a blank number only. Uses creation date and daily sequence."),
+      options:availableNumbering ? ["disabled","auto"] : disabled,initial:availableNumbering ? "auto" : "disabled",
+      locked:!availableNumbering && installed("ECN_AUTO_NUMBER=true + SMARTSHEET_API_TOKEN"),risk:true,
+    },
+    analysis:{
+      label:text("Разбор ECN","ECN analysis"),
+      description:text("Запускать разбор новых и изменённых ECN в фоне или из карточки.","Analyze new and changed ECNs in the background or from the row."),
+      options:autoModes,initial:base.jarvisAutoAnalyze ? "auto" : "manual",note:!hasAi && missingAi,
+    },
+    routing:{
+      label:text("Подбор согласующих","Approval routing"),
+      description:text("Только по запросу, после автонумерации или для всех Initial Review. Отправка отдельно.","On demand, after automatic numbering or for all Initial Review rows. Dispatch is separate."),
+      options:availableNumbering ? ["manual","numbered","auto"] : autoModes,
+      initial:base.jarvisAutoApprovals ? "auto" : availableNumbering ? "numbered" : "manual",
+    },
+    monitoring:{
+      label:text("Контроль согласований","Approval monitoring"),
+      description:text("Показывать задержки и отказы. Снимок и журнал сроков сохраняются.","Show delays and declines. The snapshot and timing history are retained."),
+      options:base.jarvisApprovalMonitorEnabled ? ["disabled","auto"] : disabled,
+      initial:base.jarvisApprovalMonitorEnabled ? "auto" : "disabled",
+      locked:!base.jarvisApprovalMonitorEnabled && installed("JARVIS_APPROVAL_MONITOR_ENABLED=true"),
+    },
+    sap:{
+      label:text("Планы SAP","SAP plans"),
+      description:text("Подготовка инструкций с проверкой источников. Запись в SAP отсутствует.","Prepare instructions with evidence checks. SAP is read-only."),
+      options:base.jarvisSapPlanEnabled ? autoModes : disabled,initial:!base.jarvisSapPlanEnabled ? "disabled" : base.jarvisAutoSapPlans ? "auto" : "manual",
+      locked:!base.jarvisSapPlanEnabled && installed("JARVIS_SAP_PLAN_ENABLED=true"),note:!hasAi && missingAi,
+    },
+    communication:{
+      label:text("Разбор переписки","Conversation review"),
+      description:text("Проверять, получены ли ответы на просьбы в комментариях.","Check whether requests in comments have received a reply."),
+      options:base.followupEmail ? autoModes : disabled,initial:!base.followupEmail ? "disabled" : base.followupAiAuto ? "auto" : "manual",
+      locked:!base.followupEmail && installed("ECN_FOLLOWUP_EMAIL"),note:!hasAi && missingAi,
+    },
+    archive:{
+      label:text("Архив ECN","ECN archive"),
+      description:text("Ручной разбор архива. Ранее опубликованные источники остаются доступны.","Manual archive review. Previously published sources remain available."),
+      options:base.jarvisArchiveEnabled ? ["disabled","manual"] : disabled,initial:base.jarvisArchiveEnabled ? "manual" : "disabled",
+      locked:!base.jarvisArchiveEnabled && installed("JARVIS_ARCHIVE_ENABLED=true"),
+    },
+    learning:{
+      label:text("Обучение на поправках","Intelligent Learning"),
+      description:text("Собирать поправки и показывать одобренные подсказки. Публикация требует подтверждения.","Collect corrections and show approved guidance. Publication requires confirmation."),
+      options:learning ? ["disabled","advisory"] : disabled,initial:learning ? "advisory" : "disabled",
+      locked:!learning && installed("JARVIS_LEARNING_ENABLED=true"),
+    },
+    chat:{
+      label:()=>"JARVIS Chat",
+      description:text("Локальный поиск или поиск с обращением к ИИ для сложных вопросов.","Local search or optional AI assistance for complex questions."),
+      options:!chat ? disabled : chatAi ? ["disabled","local","ai"] : ["disabled","local"],
+      initial:!chat ? "disabled" : chatAi ? "ai" : "local",locked:!chat && installed("JARVIS_CHAT_ENABLED=true"),
+      note:!chatAi && installed("JARVIS_CHAT_AI_ENABLED=true + OPENAI_API_KEY"),
+    },
+    actions:{
+      group:"actions",risk:true,label:text("Действия из задач","Task actions"),
+      description:text("Комментарии и согласования из Command Center и бота. Прямые действия в листе управляются отдельно.","Comments and approvals from Command Center and the bot. Direct sheet actions are separate."),
+      options:base.jarvisActionsEnabled ? permissions : disabled,initial:base.jarvisActionsEnabled ? "confirm" : "disabled",
+      locked:!base.jarvisActionsEnabled && installed("JARVIS_ACTIONS_ENABLED=true"),
+    },
+    reminders:{
+      group:"actions",risk:true,label:text("Напоминания согласующим","Approval reminders"),
+      description:text("Проверка текста и отдельное подтверждение каждого напоминания. Требуется контроль согласований.","Review and confirm each reminder separately. Requires approval monitoring."),
+      options:reminder ? permissions : disabled,initial:reminder ? "confirm" : "disabled",
+      locked:!reminder && installed("JARVIS_APPROVAL_MONITOR_ENABLED=true + JARVIS_APPROVAL_REMINDERS_ENABLED=true"),
+    },
+    followup:{
+      group:"actions",risk:true,label:text("Отправка Follow-up","Follow-up delivery"),
+      description:text("Для Communication Agent. Требуются включённые действия из задач. Автоотправка доступна только с локальным разрешением.","Communication Agent requires task actions. Automatic delivery requires local permission."),
+      options:!followup || dispatch==="disabled" ? disabled : dispatch==="auto" ? [...permissions,"auto"] : permissions,
+      initial:followup ? dispatch : "disabled",
+      locked:(!followup || dispatch==="disabled") && installed("JARVIS_COMMUNICATION_ENABLED + JARVIS_ACTIONS_ENABLED + ECN_FOLLOWUP_EMAIL + JARVIS_FOLLOWUP_SEND_MODE"),
+    },
+    dailyLimit:{
+      group:"limits",label:text("Лимит на день","Daily limit"),description:text("Фоновые запросы JARVIS с 00:00 UTC.","JARVIS background requests since 00:00 UTC."),
+      min:0,max:1000,initial:base.jarvisDailyLimit ?? 5,
+    },
+    monthlyLimit:{
+      group:"limits",label:text("Лимит на месяц","Monthly limit"),description:text("Общий лимит на календарный месяц по UTC.","Shared cap per calendar month in UTC."),
+      min:0,max:10000,initial:base.jarvisMonthlyLimit ?? 50,
+    },
+  };
+}
+
+function valid(def,value) {
+  return def.options ? def.options.includes(value) : Number.isInteger(value) && value>=def.min && value<=def.max;
+}
+
+export function createControl({config,store,monitor,jarvis,learning,telegram,now=Date.now,deviceName=hostname()}) {
+  const defs=catalog(config);
+  const deviceId=createHash("sha256").update(deviceName).digest("hex").slice(0,16);
+  const read=()=>store.shared.get(controlKey) || defaults();
+  function value(key,preferences=read().overrides) {
+    const def=defs[key], selected=preferences[key];
+    if (key==="reminders" && value("monitoring",preferences)==="disabled") return "disabled";
+    if (key==="followup" && value("actions",preferences)==="disabled") return "disabled";
+    if (selected==null || valid(def,selected)) return selected ?? def.initial;
+    // An explicit override from a more capable laptop must never expand local permissions.
+    return key==="routing" ? "manual" : key==="followup" && selected==="auto" ? def.initial :
+      key==="chat" && def.options.includes("local") ? "local" : "disabled";
+  }
+  // Services hold the config object. Getters ensure the next authorization
+  // reads the current operations projection, including remote updates.
+  const bindings={
+    autoNumber:["numbering","auto"],jarvisAutoAnalyze:["analysis","auto"],jarvisAutoApprovals:["routing","auto"],
+    jarvisPreparationMode:["routing"],jarvisAutoSapPlans:["sap","auto"],followupAiAuto:["communication","auto"],
+    jarvisApprovalMonitorEnabled:["monitoring","auto"],jarvisApprovalRemindersEnabled:["reminders","confirm"],
+    jarvisArchiveEnabled:["archive","manual"],jarvisActionsEnabled:["actions","confirm"],jarvisFollowupSendMode:["followup"],
+    jarvisLearningEnabled:["learning","advisory"],jarvisChatAiEnabled:["chat","ai"],
+    jarvisDailyLimit:["dailyLimit"],jarvisMonthlyLimit:["monthlyLimit"],
+  };
+  for (const [field,[key,mode]] of Object.entries(bindings)) {
+    Object.defineProperty(config,field,{configurable:true,enumerable:true,get:()=>mode ? value(key)===mode : value(key)});
+  }
+
+  function configure(input) {
+    if (!isObject(input) || Object.keys(input).length!==3 || !Number.isSafeInteger(input.version) ||
+        input.confirmed!==true || !isObject(input.changes) || !Object.keys(input.changes).length) fail(400);
+    for (const [key,selected] of Object.entries(input.changes)) {
+      if (!has(defs,key)) fail(400);
+      if (selected!==null && defs[key].locked) fail(403);
+      if (selected!==null && !valid(defs[key],selected)) fail(422);
+    }
+    store.shared.update(controlKey,previous=>{
+      const current=previous || defaults();
+      if (input.version!==current.version) fail(409);
+      const overrides={...current.overrides},changes=[];
+      for (const [key,to] of Object.entries(input.changes)) {
+        const from=overrides[key] ?? null;
+        if (from===to) continue;
+        changes.push({key,from,to});
+        if (to===null) delete overrides[key]; else overrides[key]=to;
+      }
+      if (!changes.length) fail(422);
+      const version=current.version+1;
+      const entry={at:new Date(now()).toISOString(),device:deviceName,version,changes};
+      return {version,overrides,history:[entry,...current.history].slice(0,50)};
+    });
+  }
+
+  const device=()=>({id:deviceId,name:deviceName,lastSeenAt:new Date(now()).toISOString(),
+    monitorState:monitor.status().state,lastSyncAt:store.getMeta("lastSyncAt")});
+  let timer,beat,missing=false;
+  function pulse() {
+    if (beat || !config.operations?.deviceStatus) return beat;
+    beat=config.operations.deviceStatus(device()).then(()=>{missing=false;},()=>{missing=true;}).finally(()=>{beat=null;});
+    return beat;
+  }
+  async function overview() {
+    let devices=[];
+    try { devices=await config.operations?.deviceStatus?.() || []; }
+    catch { missing=true; }
+    const state=read(),status=jarvis.getStatus(),local=device();
+    const errors=store.recentErrors?.() || [];
+    for (const message of [monitor.status().error,status.lastError,telegram?.status?.().error,
+      missing && t("Не удалось проверить активность устройств.","Could not check device activity.")]) {
+      if (message && !errors.some(e=>e.message===message)) errors.unshift({at:null,message});
+    }
+    const settings=Object.entries(defs).map(([key,def])=>{
+      const override=state.overrides[key] ?? null;
+      const v=value(key,state.overrides);
+      const restricted=(override ?? def.initial)!==v;
+      return {key,group:def.group || "agents",label:def.label(),description:def.description(),options:def.options,min:def.min,max:def.max,
+        value:v,defaultValue:def.initial,override,risk:Boolean(def.risk),locked:def.locked ? def.locked() : "",
+        note:restricted ? t("Действует ограничение этого устройства или связанного режима.","A device permission or dependent mode limits this setting.") :
+          def.note ? def.note() : ""};
+    });
+    return {
+      version:state.version,storage:config.operations ? "mongo" : "local",monitorState:local.monitorState,
+      paused:store.getMeta("paused")===true,lastSyncAt:local.lastSyncAt,
+      aiConfigured:Boolean(config.openaiKey),model:config.openaiModel,usage:status.usage || {daily:0,monthly:0},settings,
+      sessionTokens:sessionTokenUsage(),
+      devices:[local,...devices.filter(d=>d.id!==deviceId)].map(d=>({...d,current:d.id===deviceId,
+        online:d.id===deviceId || (now()-Date.parse(d.lastSeenAt)<180000 && d.monitorState!=="stopped")})),
+      errors,history:state.history.map(entry=>({...entry,changes:entry.changes.map(c=>({...c,label:defs[c.key]?.label() || c.key}))})),
+      learning:config.jarvisLearningEnabled ? learning?.summary() : null,
+      learningEnabled:config.jarvisLearningEnabled,chatEnabled:value("chat")!=="disabled",
+    };
+  }
+  return {
+    value,overview,configure,
+    start() {
+      if (!config.operations?.deviceStatus || timer) return;
+      void pulse();
+      timer=setInterval(pulse,60000);
+      timer.unref();
+    },
+    async close() {
+      if (!timer) return;
+      clearInterval(timer);
+      timer=null;
+      await beat;
+      await config.operations.deviceStatus({...device(),monitorState:"stopped"}).catch(()=>{});
+    },
+  };
+}

@@ -23,6 +23,8 @@ import { analysisContextVersion } from "./core/agent-registry.js";
 import { createOrchestrator } from "./core/orchestrator.js";
 import { createActionExecutor } from "./core/action-executor.js";
 import { createTelegramService } from "./telegram/service.js";
+import { createControl } from "./control/service.js";
+import { createLearning } from "./learning/service.js";
 import { language, setLanguageSource, t } from "./i18n.js";
 import { messageText } from "./locales/presentation.js";
 
@@ -41,6 +43,7 @@ let sap;
 let followups;
 let approvals;
 let jarvis;
+let control;
 let telegram;
 let archive;
 let knowledgeConnection;
@@ -83,8 +86,8 @@ try {
     numberingStore = openNumberingStore(config.numberingDatabasePath,{operations});
     numberer = createNumberer({
       api: createNumberingApi({ sheetId: config.sheetId, token: config.token }), ledger: numberingStore,
-      addEvent: store.addEvent, enabled: true, timeZone: config.numberingTimeZone,
-      assertOwner: operations?.assertOwner,
+      addEvent: store.addEvent, enabled: ()=>config.autoNumber, timeZone: config.numberingTimeZone,
+      assertOwner: operations?.assertOwner, refreshSettings: config.jarvisEnabled ? operations?.refresh : undefined,
       archiveSheetId: config.archiveSheetId, archiveColumnId: config.archiveNumberColumnId,
     });
   }
@@ -124,8 +127,11 @@ try {
   }
   const approvalMonitor=policyMode("approval.monitor",config)==="AUTO" ?
     createApprovalMonitor({config,store,comments,reader,monitor,approvals}) : null;
+  const channel={status:()=>telegram?.status() || {enabled:false}};
+  const learning=jarvis ? createLearning({config,store,approvals,sap}) : null;
+  if (jarvis) control=createControl({config,store,monitor,jarvis,learning,telegram:channel});
   server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, archive, approvalMonitor,
-    telegram:{status:()=>telegram.status()} });
+    telegram:channel,control,learning });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "127.0.0.1", resolve);
@@ -138,15 +144,17 @@ try {
   }
   if (telegram.status().error) console.error(messageText(telegram.status().error,language()));
   monitor.start();
+  control?.start();
   jarvis?.start();
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
-  console.log("ECF " + config.sheetId + " · " + (numberer ? t("автонумерация Initial Review по дате создания","Initial Review numbering by creation date") : t("наблюдение","monitoring")) + t(" · интервал "," · interval ") + config.pollSeconds + t(" с"," s"));
+  console.log("ECF " + config.sheetId + " · " + (numberer && config.autoNumber ? t("автонумерация Initial Review по дате создания","Initial Review numbering by creation date") : t("наблюдение","monitoring")) + t(" · интервал "," · interval ") + config.pollSeconds + t(" с"," s"));
   console.log(t("Состояние и журнал · ","State and activity log · ") + (operations ? "MongoDB / "+config.operationsMongo.database : config.databasePath));
   console.log(t("Хранилище знаний · ","Knowledge storage · ") + (knowledge ? "MongoDB / " + config.knowledgeMongo.database : t("локальное","local")));
   if (!config.token) console.log(messageText("Заполни SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти приложение.",language()));
 } catch (error) {
   const initialLanguage=language();
   setLanguageSource(()=>initialLanguage);
+  await control?.close();
   await archive?.close();
   await telegram?.close();
   await jarvis?.close();
@@ -173,6 +181,7 @@ if (server?.listening) {
     closing = true;
     console.log(messageText("Завершаю текущую проверку и закрываю журнал…",language()));
     server.close();
+    await control?.close();
     await telegram.close();
     await archive?.close();
     await Promise.all([jarvis?.close(), monitor.stop(), reviews.close(),sap?.close()]);

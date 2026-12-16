@@ -1,4 +1,5 @@
 import { language, t } from "./i18n.js";
+import { learningPanel } from "./learning-links.js";
 export function createReviewPanel({ root, element, date, activeId, addDraft, specialist }) {
   const choices = new Map(), running = new Set(), messages = new Map();
   let reading = null, generation = 0, displayed = null, signature = "";
@@ -22,6 +23,12 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
     if (signature === currentSignature && root.contains(displayed)) return;
     const scroll = root.scrollTop;
     const wrap = element("div",undefined,"ai-review");
+    if (Array.isArray(state.learningGuide)) {
+      const original=!state.stale && result?.analysis?.draftComment;
+      wrap.append(learningPanel(id,state.learningGuide,
+        specialist ? ["sap"] : ["comment","notification","closure","approval"],
+        ({kind})=>kind==="comment" && original ? {original} : null));
+    }
     if (specialist) specialist.header(wrap,state,element);
     else {
       wrap.append(element("p",t("В OpenAI уйдут поля и комментарии этой заявки, подходящие выдержки из справочника и отмеченные файлы.", "OpenAI will receive this request’s fields and comments, relevant knowledge base excerpts and selected files."),"ai-note"));
@@ -73,7 +80,7 @@ export function createReviewPanel({ root, element, date, activeId, addDraft, spe
       ),"ai-note"));
     }
     if (result && specialist) {
-      specialist.result(wrap,state,selected,element);
+      specialist.result(wrap,state,selected,element,id);
     } else if (result) {
       wrap.append(element("h3",t("Последний разбор", "Latest analysis")),element("p",date(result.createdAt) + " · " + result.model + t(" · база ", " · knowledge base ") + (result.knowledgeVersion.slice(0,10) || t("не подключена", "not connected")),"ai-meta"));
       if (state.stale) wrap.append(element("p",t("Разбор устарел. Изменились данные, модель или версия базы знаний.", "Analysis outdated. The data, model or knowledge base version changed."),"ai-warning"));

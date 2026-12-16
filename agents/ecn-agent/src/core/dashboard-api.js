@@ -56,10 +56,22 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="control") {
+      if (!control || id!==undefined || !["GET","POST"].includes(req.method)) fail(404);
+      if (req.method==="POST") control.configure(await readInput(req,origin));
+      return sendJson(res,200,await control.overview());
+    }
+    if (area==="learning") {
+      if (!learning || command!==undefined) fail(404);
+      if (!learningEnabled) fail(403);
+      if (req.method==="GET" && id===undefined) return sendJson(res,200,learning.overview(url.searchParams.get("rowId")));
+      if (req.method!=="POST" || !["correct","withdraw","publish","reject","revoke"].includes(id)) fail(404);
+      return sendJson(res,200,await learning[id](await readInput(req,origin)));
+    }
     if (area === "chat") {
       if (!chat || extra.length || (id !== undefined && !validId(id))) fail(404);
       const validRow = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
@@ -116,6 +128,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     if (req.method === "GET") {
       if (area === "status" && !id) {
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
+          ...(control ? {controlEnabled:true,learningEnabled,learningStamp:learningEnabled ? learning.stamp() : null} : {}),
           ...(chat ? {chatEnabled:true} : {}),
           ...(approvalMonitor ? {approvalMonitorEnabled:true,approvalSummary:approvalMonitor.summary()} : {}),
           ...(telegram ? {telegram:telegram.status()} : {}) });
@@ -124,7 +137,8 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
       if (area === "tasks" && id && (!command || command === "actions")) {
         const task = await jarvis.getTask(id);
         if (!task) fail(404);
-        return sendJson(res, 200, command ? await jarvis.actions?.list(id) || [] : task);
+        if (command) return sendJson(res,200,await jarvis.actions?.list(id) || []);
+        return sendJson(res,200,learningEnabled && task.status!=="STALE" ? withGuidance(task.rowId,task) : task);
       }
     }
     if (req.method !== "POST" || !id) fail(404);
@@ -147,6 +161,10 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     fail(404);
   } catch (error) {
+    if (area==="learning" && error.code==="LEARNING") return sendJson(res,error.status,{error:error.message});
+    if (area==="control" && error.status===409) return sendJson(res,409,{error:t(
+      "Настройки изменились на другом устройстве. Обнови панель и проверь значения.",
+      "Settings changed on another device. Refresh the panel and review the values.")});
     if (area==="chat") {
       if (error.status===409) return sendJson(res,409,{error:t("Диалог изменился. Открой его заново перед отправкой.","This conversation changed. Reopen it before sending.")});
       if (error.code==="CHAT_FULL") return sendJson(res,429,{error:t("В истории нет места. Удали старый диалог.","Chat history is full. Delete an older conversation.")});

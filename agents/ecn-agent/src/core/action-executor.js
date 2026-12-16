@@ -261,6 +261,7 @@ export function createActionExecutor({ config, store, comments, approvals, follo
     const preflight = async (checkedRow) => {
       writable(action.type);
       const live = checkedRow || await reader.readActionRow(action.rowId);
+      if (config.operations) await config.operations.refresh();
       store.refreshJarvisSources?.();
       writable(action.type);
       if (!valid(action) || rowContentHash(live) !== action.rowHash) {

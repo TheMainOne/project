@@ -99,7 +99,7 @@ async function perform(message,operation,onError) {
 }
 
 // Only allow links back to application views, even for saved messages.
-const views=new Set(["/","/approvals","/followups","/jarvis","/jarvis/approval-monitor","/jarvis/archive"]);
+const views=new Set(["/","/approvals","/followups","/jarvis","/jarvis/approval-monitor","/jarvis/archive","/jarvis/learning"]);
 function reference(text,path) {
   if (typeof path==="string" && path.startsWith("/") && !path.startsWith("//") && URL.canParse(path,location.origin)) {
     const url=new URL(path,location.origin);
@@ -167,6 +167,9 @@ function welcome() {
       "Prepare reminders for approvals pending for over 5 business days.")] :
       [t("Согласования","Approvals"),t("Какие ECN ожидают согласования?","Which ECNs are awaiting approval?")],
   ];
+  if (context && data.learningEnabled) prompts.push([
+    t("Обучение","Learning"),t("Что ты запомнил для этой ECN?","What have you learned for this ECN?")
+  ]);
   for (const [title,prompt] of prompts) {
     const choose=button("",()=>{
       if (busy || (question.value.trim() && !confirm(t("Заменить текст вопроса?","Replace your question?")))) return;

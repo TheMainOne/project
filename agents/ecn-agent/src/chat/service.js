@@ -20,11 +20,42 @@ function publicThread(thread) {
     ...(rowId ? {context:{rowId,ecnNumber}} : {})};
 }
 
-export function createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,
+// Keep reviewed corrections separate from the model's evidence and prior AI
+// answers. Only an unambiguous, explicitly scoped question can surface them.
+function includeGuidance(result,query,learning,store) {
+  const topics={row:"all",learning:"all",explain:"all",why:"approval",pending:"approval",sap:"sap",comments:"comment",closure:"closure"};
+  const topic=topics[query.intent];
+  if (!topic || !(query.ecn || query.rowId) || !result.rowId) return;
+  const row=store.row(result.rowId);
+  if (!row || (query.ecn && row.ecnNumber!==query.ecn)) return;
+  const matches=learning?.guidance(row).filter(item=>topic==="all" || item.kind===topic) || [];
+  if (!matches.length) {
+    if (query.intent==="learning") result.answer+="\n"+(learning
+      ? t("Для этой ECN пока нет опубликованных рекомендаций.","No published guidance for this ECN yet.")
+      : t("Обучение отключено.","Learning is disabled."));
+    return;
+  }
+  const labels={approval:t("Согласующие","Approvers"),sap:"SAP",comment:t("Комментарий","Comment"),
+    notification:t("Уведомление клиента","Customer notification"),closure:t("Закрытие","Closure")};
+  const heading=t("Проверенные рекомендации. Перед применением сверь их с процедурой.",
+    "Reviewed guidance. Check it against the procedure before use.");
+  const lines=[];
+  for (const item of matches) {
+    const label=labels[item.kind]+" · v"+item.version;
+    const evidence=item.sources.slice(0,5).map(s=>s.number).join(", ");
+    result.sources.push({label:"Intelligent Learning · "+label,url:"/jarvis/learning?"+new URLSearchParams({rowId:row.id,category:item.kind}),
+      detail:(result.mode==="ai" ? item.text+"\n" : "")+"ECN "+evidence});
+    lines.push(label+"\n"+item.text);
+  }
+  if (result.mode==="ai") result.notice=[result.notice,heading,t("См. источники.","See sources.")].filter(Boolean).join(" ");
+  else result.answer+="\n\n"+heading+"\n"+lines.join("\n\n");
+}
+
+export function createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,learning,
   now=()=>new Date(),fetchImpl}) {
   const history=store.chat;
   const deps={config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,now,fetchImpl};
-  const aiEnabled=Boolean(config.openaiKey && config.jarvisChatAiEnabled!==false);
+  const aiEnabled=()=>Boolean(config.openaiKey && config.jarvisChatAiEnabled!==false);
   const active=new Map();
   function focus(id) {
     if (!id) return {};
@@ -34,7 +65,8 @@ export function createChat({config,store,monitor,jarvis,approvalMonitor,approval
   function overview(rowId) {
     const context=focus(rowId);
     if (rowId && !context.rowId) fail(404);
-    return {threads:history.list(),language:language(),aiEnabled,monitorEnabled:Boolean(approvalMonitor),
+    return {threads:history.list(),language:language(),aiEnabled:aiEnabled(),monitorEnabled:Boolean(approvalMonitor && config.jarvisApprovalMonitorEnabled!==false),
+      learningEnabled:Boolean(learning && config.jarvisLearningEnabled!==false),
       followupsEnabled:Boolean(followups && config.followupEmail),lastSyncAt:store.getMeta("lastSyncAt"),
       ...(rowId ? {context} : {})};
   }
@@ -62,11 +94,13 @@ export function createChat({config,store,monitor,jarvis,approvalMonitor,approval
     } else if (query.rowId && query.rowId===previous.rowId && previous.ecnNumber && focus(query.rowId).ecnNumber!==previous.ecnNumber) {
       result={answer:t("Строка изменилась. Укажи актуальный номер ECN.","The row changed. Enter the current ECN number."),sources:[]};
     } else if (["explain","compare"].includes(query.intent)) {
-      result=await explain(deps,query,question,thread,aiEnabled && input.useAi!==false);
+      result=await explain(deps,query,question,thread,aiEnabled() && input.useAi!==false);
     } else {
-      result=await chatFacts(deps,query);
+      result=await chatFacts({...deps,archive:config.jarvisArchiveEnabled===false ? null : archive,
+        approvalMonitor:config.jarvisApprovalMonitorEnabled===false ? null : approvalMonitor},query);
     }
 
+    includeGuidance(result,query,config.jarvisLearningEnabled===false ? null : learning,store);
     // Resolve references against the current row on the next turn. Never
     // treat a single match on a department-wide query as a permanent filter.
     const standalone=["pending","reminders","followups","summary","urgent","initial","closure","approved","declined"];

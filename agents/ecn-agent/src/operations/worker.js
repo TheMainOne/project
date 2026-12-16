@@ -24,6 +24,8 @@ renewals.unref();
 async function execute(method, input) {
   const repo = await repository();
   switch (method) {
+    case "deviceStatus":
+      return repo.deviceStatus(input);
     case "snapshot":
       return repo.snapshot(input);
     case "commit":

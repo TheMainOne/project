@@ -1,5 +1,6 @@
 import { t, calendarDate } from "./i18n.js";
 import { memoryEditor } from "./approval-memory.js";
+import { learningPanel } from "./learning-links.js";
 
 function node(tag, text = "") { const el = document.createElement(tag); el.textContent = text; return el; }
 
@@ -129,6 +130,13 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
     (edited.has(group.department) ? Boolean(edited.get(group.department)) : Boolean(group.current || choices.has(group.department)));
   const showAll=!data.groups.some(initiallyIncluded);
   const extra=node("details"); extra.className="other-departments";
+  if (Array.isArray(data.learningGuide)) {
+    const route=contacts=>contacts.filter(c=>c.email).map(c=>c.department+" · "+c.email).join("\n");
+    form.append(learningPanel(data.id,data.learningGuide,["approval"],()=>{
+      const original=route(data.plan?.choices || []), text=route(getContacts());
+      return {original,text:original!==text ? text : undefined};
+    }));
+  }
   extra.append(node("summary",t("Добавить подразделение", "Add department")));
   for (const group of data.groups) {
     const entry=departmentEditor(group,choices.get(group.department),()=>{onEdit();updateSelection();},edited.get(group.department),initiallyIncluded(group));

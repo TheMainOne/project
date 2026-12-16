@@ -389,10 +389,10 @@ export function mergeOperational(current, incoming) {
     local = incoming.main;
   const cloudSnapshot = main.meta.some(r => r.key === "lastSyncAt");
   const keep = old => old;
-  // Conversations are independent of the sheet snapshot. Preserve distinct
-  // local threads, and stop on divergent copies rather than erase a reply.
-  merge("main", "meta", (old, row, key) => old.key.startsWith(CHAT_PREFIX) ? conflict("meta", key) : row,
-    local.meta.filter(row => !cloudSnapshot || row.key.startsWith(CHAT_PREFIX)));
+  // These user decisions have their own revisions independent of sheet sync.
+  const independent=key=>key.startsWith(CHAT_PREFIX) || key==="jarvisLearning/v1" || key==="jarvisControl/v1";
+  merge("main", "meta", (old, row, key) => independent(old.key) ? conflict("meta", key) : row,
+    local.meta.filter(row => !cloudSnapshot || independent(row.key)));
   if (!cloudSnapshot) {
     for (const name of ["rows", "jarvis_sources"]) merge("main", name, (old, row) => row);
   }

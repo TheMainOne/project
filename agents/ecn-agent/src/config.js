@@ -28,6 +28,7 @@ export function jarvisSettings(env) {
   return {
     jarvisEnabled: flag(env.JARVIS_ENABLED, "JARVIS_ENABLED"),
     jarvisChatEnabled: flag(env.JARVIS_CHAT_ENABLED ?? "true", "JARVIS_CHAT_ENABLED"),
+    jarvisLearningEnabled: flag(env.JARVIS_LEARNING_ENABLED ?? "true", "JARVIS_LEARNING_ENABLED"),
     jarvisChatAiEnabled: flag(env.JARVIS_CHAT_AI_ENABLED ?? "true", "JARVIS_CHAT_AI_ENABLED"),
     jarvisApprovalMonitorEnabled: flag(env.JARVIS_APPROVAL_MONITOR_ENABLED ?? "true","JARVIS_APPROVAL_MONITOR_ENABLED"),
     jarvisApprovalRemindersEnabled: flag(env.JARVIS_APPROVAL_REMINDERS_ENABLED,"JARVIS_APPROVAL_REMINDERS_ENABLED"),

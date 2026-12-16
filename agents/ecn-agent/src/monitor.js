@@ -52,7 +52,7 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
       if (operations) {
         // A read-only refresh, or a laptop with auto-numbering disabled, must
         // not postpone the next numbering pass indefinitely.
-        const lastCheck = numberer ? store.lastNumberingCheck() : store.getMeta("lastSyncAt");
+        const lastCheck = numberer && numberer.status?.().enabled!==false ? store.lastNumberingCheck() : store.getMeta("lastSyncAt");
         const elapsed = Date.now() - Date.parse(lastCheck);
         if (scheduled && (store.getMeta("paused") || (elapsed >= 0 && elapsed < pollSeconds*1000))) {
           error = null;

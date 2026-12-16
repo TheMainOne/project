@@ -149,6 +149,7 @@ export async function openOperations(settings, sheet) {
   }
   return {
     database: family => views.get(family).database,
+    deviceStatus:device=>client.call("deviceStatus",{dataset,device}),
     refresh,
     withLease,
     detached: work => scope.run([], work),

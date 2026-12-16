@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS Control Panel</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/control.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/control.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы">
+      <a href="/jarvis">Command Center</a><a href="/">Лист ECN</a>
+      <a href="/jarvis/chat" id="chat-link" hidden>JARVIS Chat</a>
+      <a href="/jarvis/learning" id="learning-link" hidden>Intelligent Learning</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <h1>JARVIS Control Panel</h1>
+      <div class="buttons">
+        <span class="muted" id="updated"></span>
+        <button id="refresh" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v6h6M5 10a8 8 0 1 1 1 7"/></svg>
+          <span>Обновить</span>
+        </button>
+      </div>
+    </div>
+    <p id="status" role="status">Подключение…</p>
+    <p id="error" role="alert" tabindex="-1"></p>
+    <div id="dashboard" hidden>
+      <div id="metrics"></div>
+      <form id="settings">
+        <input type="hidden" id="unsaved" data-draft>
+        <div class="columns">
+          <div class="stack">
+            <section class="panel" aria-labelledby="agents-title">
+              <div class="heading">
+                <h2 id="agents-title"></h2>
+                <button type="button" id="reset"></button>
+              </div>
+              <p id="scope" class="muted"></p>
+              <nav id="jump"><a href="#actions-section" id="actions-link"></a><a href="#limits" id="limits-link"></a></nav>
+              <div id="agents"></div>
+            </section>
+            <section class="panel" id="actions-section" aria-labelledby="actions-title">
+              <h2 id="actions-title"></h2>
+              <div id="actions"></div>
+            </section>
+            <section class="panel" id="limits" aria-labelledby="limits-title">
+              <h2 id="limits-title"></h2>
+              <p id="limit-note" class="muted"></p>
+              <div id="limit-fields"></div>
+              <section id="session" aria-labelledby="session-title">
+                <h3 id="session-title"></h3>
+                <p class="muted" id="session-note"></p>
+                <div id="tokens"></div>
+              </section>
+            </section>
+          </div>
+          <aside class="stack">
+            <section class="panel" aria-labelledby="devices-title">
+              <h2 id="devices-title"></h2>
+              <div id="devices"></div>
+            </section>
+            <section class="panel" aria-labelledby="errors-title">
+              <h2 id="errors-title"></h2>
+              <div id="errors"></div>
+            </section>
+            <section class="panel" aria-labelledby="history-title">
+              <h2 id="history-title"></h2>
+              <div id="history"></div>
+            </section>
+          </aside>
+        </div>
+        <div id="changes" hidden>
+          <strong id="dirty" aria-live="polite"></strong>
+          <div class="buttons">
+            <button type="button" id="discard"></button>
+            <button type="submit" id="save" class="primary"></button>
+          </div>
+        </div>
+      </form>
+    </div>
+    <dialog id="review" aria-labelledby="review-title">
+      <h2 id="review-title"></h2>
+      <p id="target"></p>
+      <ul id="diff"></ul>
+      <p id="impact"></p>
+      <div class="buttons">
+        <button type="button" id="cancel" autofocus>Вернуться к правке</button>
+        <button type="button" id="confirm" class="primary"></button>
+      </div>
+    </dialog>
+  </main>
+</body>
+</html>

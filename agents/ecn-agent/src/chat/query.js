@@ -48,7 +48,7 @@ function searchTerms(text) {
     .replace(/[?!.]+$/,"").trim();
 }
 
-const rowIntents=new Set(["row","why","comments","attachments","sap","pending","reminders","followups","explain","closure","approved","declined"]);
+const rowIntents=new Set(["row","learning","why","comments","attachments","sap","pending","reminders","followups","explain","closure","approved","declined"]);
 const writes=/(?:^|\s)(?:отправь|отправляй|разошли|подтверждаю|подтверди|согласуй|одобри|закрой|удали|измени|поменяй|обнови статус|присвой|поставь|(?:please )?(?:send|dispatch|submit|approve|reject|confirm|close|delete|assign|update|change the status|post))(?=\s|[.,!?]|$)/iu;
 const why=/почему|зачем|основани|обосну|поясни|объясни|\bwhy\b|\bexplain\b|rationale/;
 const departmentDecision=/предлож|рекоменд|согласу|выбр|назнач|approv|recommend|suggest|assign|route/;
@@ -86,7 +86,8 @@ export function parseQuestion(question, previous = {}) {
   const specific=/комментар|вложени|файл|attachment|comment|discussion|\bfiles?\b|переписк/.test(text);
   let intent;
   if (ecn && !previous.rowId && ["why","sap"].includes(old.intent) && !old.ecn && /^(?:ecn|[ #.:?])*$/i.test(body)) return {...old,ecn};
-  if (reminder) intent="reminders";
+  if (/что (?:ты )?(?:запомнил|выучил)|чему (?:ты )?научился|проверенные (?:рекомендации|подсказки)|what (?:have you |did you )?learn|reviewed guidance|intelligent learning/.test(text)) intent="learning";
+  else if (reminder) intent="reminders";
   else if (/follow[ -]?up|ответ[а-я]* на мо|без ответ|unanswered|waiting for (a )?repl|кто не ответил/.test(text)) intent="followups";
   else if (material && !ecn && !topic && !why.test(text)) intent="material";
   else if (why.test(text) && (dept || departmentDecision.test(text)) && !topic) intent="why";

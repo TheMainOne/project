@@ -20,6 +20,16 @@
   box-shadow: 0 14px 48px rgb(0 0 0 / 24%);
 }
 .drawer .detail-layout { height: 100%; }
+.drawer .approval-memory {
+  margin: 0 0 16px; padding: 10px 12px; line-height: 1.45; overflow-wrap: anywhere;
+  border: 1px solid #cbdcec; border-radius: 5px; background: #f4f8fd; color: #223b56;
+}
+.drawer .approval-memory summary { color: #1d579b; cursor: pointer; font-weight: 600; }
+.drawer .approval-memory[open] summary { margin-bottom: 8px; }
+.drawer .approval-memory p { white-space: pre-line; margin: 5px 0 9px; }
+.drawer .approval-memory p:last-child { margin-bottom: 0; }
+.drawer .approval-memory a { color: #225bad; }
+.drawer .approval-memory small { font-size: 12px; color: #495e73; }
 .drawer .detail-fields { border-right: 1px solid var(--row-line); }
 .drawer .detail-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 25px 30px 17px; min-height: 65px; }
 .drawer #row-chat { color: var(--row-link); }

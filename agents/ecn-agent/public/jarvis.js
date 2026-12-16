@@ -1,6 +1,7 @@
 import { t as ui, locale, calendarDate } from "./i18n.js";
 import { approvalForm } from "./approval-form.js";
 import { routingPanel } from "./approval-routing.js";
+import { learningPanel } from "./learning-links.js";
 
 const el = id => document.getElementById(id);
 const labels = {
@@ -81,6 +82,10 @@ function queue() {
 }
 function showSystem(status) {
   el("chat-link").hidden=!status.chatEnabled;
+  el("control-link").hidden=!status.controlEnabled;
+  el("control-link").textContent=ui("Управление","Control Panel");
+  el("learning-link").hidden=!status.learningEnabled;
+  el("learning-link").textContent=ui("Обучение","Learning");
   el("archive-link").hidden=!status.archiveEnabled;
   el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
   const monitor = {needs_token:ui("нужен токен", "token required"), error:ui("ошибка", "error"), syncing:ui("синхронизация", "syncing"), paused:ui("пауза", "paused"), watching:ui("наблюдение", "monitoring")};
@@ -117,7 +122,8 @@ async function refresh(force = false) {
   try {
     const [status, list] = await Promise.all([api("/api/jarvis/status"), api("/api/jarvis/tasks")]);
     if (ticket !== listTicket || busy) return;
-    const previousFlags = [system.actionsEnabled,system.paused].join();
+    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled].join();
+    const previousFlags=flags();
     system = status; tasks = list;
     showSystem(status);
     const filter = el("filter");
@@ -136,7 +142,7 @@ async function refresh(force = false) {
     } else if (!selected && firstVisible) await openTask(firstVisible.id);
     else if (selected && (force || (!editing && summary && current &&
       (summary.updatedAt !== current.updatedAt || summary.status !== current.status ||
-       previousFlags !== [system.actionsEnabled,system.paused].join())))) await openTask(selected);
+       previousFlags !== flags())))) await openTask(selected);
     else if (current && !editing) {
       const revision = detailTicket;
       const actions = await api(taskPath(selected)+"/actions");
@@ -335,6 +341,10 @@ function drawTask(task, actions) {
     chat.href="/jarvis/chat?rowId="+encodeURIComponent(task.rowId);
     chat.target="_blank";chat.rel="noopener";
     content.push(node("span"," · "),chat);
+  }
+  if (Array.isArray(task.learningGuide)) {
+    content.push(learningPanel(task.rowId,task.learningGuide,undefined,({kind})=>
+      kind==="comment" ? {original:task.result?.analysis?.draftComment} : null));
   }
   if (task.dueDate) content.push(node("p",ui("Срок по задаче · ", "Task due date · ")+calendarDate(task.dueDate)));
   if (task.status!=="STALE") content.push(btn(task.dueDate ? ui("Изменить срок", "Change due date") : ui("Назначить срок", "Set due date"),()=>editDeadline(task)));

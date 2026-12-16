@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { correctionLink } from "./learning-links.js";
 const areas={material_master:t("Карточка материала", "Material master"),plant_extension:t("Расширение на завод", "Plant extension"),bom:t("Спецификация (BOM)", "Bill of materials (BOM)"),
   routing:t("Технологический маршрут", "Routing"),purchasing:t("Закупки", "Purchasing"),costing:t("Калькуляция", "Costing"),cost_roll:t("Пересчёт себестоимости", "Cost roll"),
   quality:t("Управление качеством", "Quality management"),discontinuation:t("Прекращение использования", "Discontinuation"),packaging:t("Спецификация упаковки", "Packaging specification")};
@@ -15,7 +16,7 @@ function source(container,name,ref,el) {
   block.append(el("p",ref.quote,"ai-quote"),el("small",[ref.id,ref.location].filter(Boolean).join(" · ")));
   container.append(block);
 }
-function steps(container,plan,el) {
+function steps(container,plan,el,rowId) {
   if (plan.noAction) {
     container.append(el("p",t("По указанной процедуре действий в SAP не требуется.", "This procedure requires no SAP actions.")));
     source(container,t("Правило", "Rule"),plan.noAction.rule,el);source(container,t("Факт ECN", "ECN evidence"),plan.noAction.fact,el);
@@ -30,6 +31,8 @@ function steps(container,plan,el) {
     if (s.check) item.append(el("p",t("Проверка · ", "Check · ")+s.check.quote));
     source(item,t("Процедура", "Procedure"),s.rule,el);source(item,t("Факт ECN", "ECN evidence"),s.fact,el);
     source(item,t("Материал", "Material"),s.material,el);source(item,t("Завод", "Plant"),s.plant,el);source(item,t("Основание проверки", "Verification evidence"),s.check,el);
+    if (rowId) item.append(correctionLink(rowId,"sap",t("Исправить этот шаг","Correct this step"),
+      ()=>({original:s.instruction})));
     list.append(item);
   }
   if (list.children.length) container.append(list);
@@ -49,7 +52,7 @@ export const sapPanel={
     if (!state.knowledgeVersion) container.append(el("p",t("Для инструкций опубликуй действующие процедуры SAP в базе знаний.", "Publish the current SAP procedures in the knowledge base to generate instructions."),"ai-warning"));
     else if (!state.enabled) container.append(el("p",t("Для нового плана добавь OPENAI_API_KEY в .env и перезапусти агент.", "Add OPENAI_API_KEY to .env and restart the agent to create a new plan."),"ai-warning"));
   },
-  result(container,state,selected,el) {
+  result(container,state,selected,el,rowId) {
     const result=state.latest,plan=result.plan;
     if (state.stale) container.append(el("p",t("Этот план относится к предыдущей версии ECN или правил.", "This plan refers to an earlier version of the ECN or rules."),"ai-warning"));
     const different=JSON.stringify([...selected].sort())!==JSON.stringify(result.attachmentIds);
@@ -62,9 +65,10 @@ export const sapPanel={
       const list=el("ul");list.append(...plan.questions.map(q=>el("li",q)));container.append(list);
     }
     const draft=state.stale || different || result.status==="NEEDS_HUMAN_REVIEW";
+    const learningId=Array.isArray(state.learningGuide) && !state.stale && !different ? rowId : null;
     if (draft && (plan.steps.length || plan.noAction || plan.exceptions.length)) {
-      const block=fold(t("Посмотреть черновик и основания", "View draft and evidence"),el);steps(block,plan,el);container.append(block);
-    } else steps(container,plan,el);
+      const block=fold(t("Посмотреть черновик и основания", "View draft and evidence"),el);steps(block,plan,el,learningId);container.append(block);
+    } else steps(container,plan,el,learningId);
     if (plan.review.history?.length) {
       const audit=fold(t("Независимая проверка", "Independent review"),el);
       for (const turn of plan.review.history) {

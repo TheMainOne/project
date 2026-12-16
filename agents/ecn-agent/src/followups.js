@@ -119,12 +119,14 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     }
     if (!store.getMeta("commentsInitialized")) throw new CommentRequestError(409,tr("Сначала дождись полной загрузки обсуждений ECF.","Wait for all ECF discussions to load first."));
     for (const row of store.readRows()) {
-      if (stopped || (!manual && store.getMeta("paused"))) break;
+      if (stopped || (!manual && (!config.followupAiAuto || store.getMeta("paused")))) break;
       const ctx = history(store.row(row.id));
       if (!ctx || ctx.problem || store.followupAnalysis(row.id,config.followupEmail,ctx.basis)) continue;
       const prev = failures.get(row.id);
       if (!manual && prev?.basis===ctx.basis && now()<prev.retryAt) continue;
-      if (!manual && config.jarvisCommunicationEnabled && !store.tasks?.reserveCommunication(row.id,ctx.basis,
+      // Both the classic and Communication Agent queues use the shared
+      // background allowance whenever JARVIS is active.
+      if (!manual && (config.jarvisEnabled || config.jarvisCommunicationEnabled) && !store.tasks?.reserveCommunication(row.id,ctx.basis,
         {dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit})) {
         failures.set(row.id,{basis:ctx.basis,message:()=>tr("Ожидает доступной квоты фоновой сверки.","Waiting for background review quota to become available."),retryAt:0});continue;
       }
@@ -244,6 +246,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
         live.discussions = threads;
         if (history(live)?.basis!==expected) invalidate();
         if(beforeWrite)await beforeWrite();
+        else if (config.operations) await config.operations.refresh();
         checkPolicy();
         if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
