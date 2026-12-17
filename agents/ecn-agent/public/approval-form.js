@@ -135,7 +135,8 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
   const extra=node("details"); extra.className="other-departments";
   if (Array.isArray(data.learningGuide)) {
     const describe=contacts=>contacts.map(c=>[c.department,c.email].filter(Boolean).join(" · ")).join("\n");
-    form.append(learningPanel(data.id,data.learningGuide,["approval"],()=>{
+    const guidance=data.plan?.review?.method==="coordinator" ? data.learningGuide.filter(item=>!item.coordinator) : data.learningGuide;
+    form.append(learningPanel(data.id,guidance,["approval"],()=>{
       const original=describe(data.plan?.choices || []) || suggested.join(", ");
       const departments=entries.filter(e=>e.toggle.checked).map(e=>e.group.department);
       const text=describe(getContacts().filter(c=>departments.includes(c.department)));

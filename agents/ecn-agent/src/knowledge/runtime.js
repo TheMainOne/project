@@ -2,6 +2,8 @@ import { AiError } from "../ai/attachments.js";
 import { emptyKnowledge } from "../ai/knowledge.js";
 import { createArchiveReader } from "../archive/reader.js";
 import { createArchiveService } from "../archive/service.js";
+import { validateCoordinatorRules } from "../routing/coordinator.js";
+import { validateReview } from "../rules/decisions.js";
 import { unavailable } from "./mongo-store.js";
 import { archiveTables, memoryTables, queryView, restoreRows, rowsOf } from "./records.js";
 
@@ -15,7 +17,7 @@ async function readOrWrite(operation) {
 
 export function createKnowledgeRuntime(store) {
   const memoryDb = queryView(memoryTables);
-  let current, failure, pendingRefresh, closing, archiveCache;
+  let current, failure, pendingRefresh, closing, archiveCache, studyCache;
   let tail = Promise.resolve();
 
   function enqueue(operation) {
@@ -46,7 +48,15 @@ export function createKnowledgeRuntime(store) {
         memory = await store.readRows(head.memory,memoryTables);
         restoreRows(memoryDb,memoryTables,memory);
       }
-      current = {head,official,editions,memory};
+      // Coordinator decisions are versioned independently of the procedural
+      // library, archive and personal corrections.
+      const coordinator = !head.coordinatorRoutes ? null :
+        old?.coordinatorRoutes===head.coordinatorRoutes ? current.coordinator :
+          validateCoordinatorRules(await store.json(head.coordinatorRoutes));
+      const review = !head.routeReview ? null :
+        old?.routeReview===head.routeReview && old.ruleStudy===head.ruleStudy ? current.review :
+          validateReview(await store.json(head.routeReview),head.ruleStudy);
+      current = {head,official,editions,memory,coordinator,review};
       failure = undefined;
       return current;
     } catch (error) {
@@ -109,9 +119,45 @@ export function createKnowledgeRuntime(store) {
     await enqueue(synchronize);
   }
 
+  // Load evidence only in the Rules Center. Normal ECN monitoring only
+  // needs the small log of explicit decisions.
+  async function ruleSnapshot() {
+    const {head,official,review}=await refresh();
+    if (!head.ruleStudy) return {head,official,review,study:null};
+    if (studyCache?.pointer!==head.ruleStudy) {
+      const data=readOrWrite(()=>store.json(head.ruleStudy));
+      studyCache={pointer:head.ruleStudy,data};
+      data.catch(()=>{if (studyCache?.data===data) studyCache=undefined;});
+    }
+    return {head,official,review,study:await studyCache.data};
+  }
+  function commitRules(head,{study,review}) {
+    return enqueue(async()=>{
+      await readOrWrite(async()=>{
+        const expected={official:head.official,ruleStudy:head.ruleStudy ?? {$exists:false},
+          routeReview:head.routeReview ?? {$exists:false}};
+        const changes={};
+        if (study) {
+          changes.ruleStudy=await store.putJson(study);
+          const saved=await store.json(changes.ruleStudy);
+          if (saved.official!==head.official || saved.format!==1) throw unavailable();
+        }
+        if (review) {
+          const pointer=changes.ruleStudy || head.ruleStudy;
+          changes.routeReview=await store.putJson({...review,study:pointer});
+          validateReview(await store.json(changes.routeReview),pointer);
+        }
+        await store.commit(expected,changes);
+      });
+      await synchronize();
+    });
+  }
+
   return {
-    refresh, memoryDb, mutateMemory, archiveSnapshot, commitArchive,
+    refresh, memoryDb, mutateMemory, archiveSnapshot, commitArchive, ruleSnapshot, commitRules,
     official:() => ready().official,
+    coordinatorRules:() => ready().coordinator,
+    routeReview:() => ready().review,
     edition(base,includeContent) {
       const edition = ready().editions.get(base);
       return edition && (includeContent ? edition : {version:edition.version});

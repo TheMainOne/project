@@ -9,6 +9,8 @@ import { commentRevision } from "./comments.js";
 import { isSimpleCsd, csdProposal } from "./csd-approvals.js";
 import { policyMode } from "./core/policy-engine.js";
 import { createRoutingService, routingVersion } from "./routing/service.js";
+import { activeCoordinatorRules, coordinatorDecision, coordinatorPlan } from "./routing/coordinator.js";
+import { activeReviews, reviewedDecision } from "./rules/decisions.js";
 import { createApprovalMemory } from "./approval-memory.js";
 import { dispatchEvidence, includeLearnedRoute, publicAttempt } from "./approval-learning.js";
 import { matchingPrecedents } from "./archive/analysis.js";
@@ -157,13 +159,17 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const base=basis(row,groups,kb,modelIdentity(config));
     if (routing || memory) row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
       attachmentsLoaded:row.attachmentsLoaded ?? store.getMeta("attachmentsInitialized")===true};
-    return {row,kb,groups,version:routing ? routingVersion(base,row,config) : base};
+    const coordinator=coordinatorDecision(row,activeCoordinatorRules(config,kb.version)) ||
+      reviewedDecision(row,activeReviews(config,kb.version));
+    const version=routing ? routingVersion(base,row,config) : base;
+    return {row,kb,groups,coordinator,version:coordinator ?
+      digest(["coordinator/1",version,coordinator.hash,coordinator.rule.id,coordinator.manual]) : version};
   }
   function routeDetail(id,ctx,history) {
     if (routing) return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,attempt:publicAttempt(attempt(id)),
       ...routing.detail({...ctx,history:history || store.readRows()})};
     const saved = read(id);
-    const routed = isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null;
+    const routed = coordinatorPlan(ctx) || (isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null);
     const plan = routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
     return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:publicAttempt(attempt(id)),
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? t("Для рекомендаций добавь OPENAI_API_KEY в .env.","Add OPENAI_API_KEY to .env to enable recommendations.") :
@@ -173,7 +179,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     return ctx.library ??= loadKnowledge(source,ctx.kb);
   }
   function projectedDetail(id,ctx,history,base=routeDetail(id,ctx,history)) {
-    if (config.jarvisArchiveContactsEnabled===false || !base.plan?.choices?.length || !ctx.kb.version) return base;
+    if (ctx.coordinator || config.jarvisArchiveContactsEnabled===false || !base.plan?.choices?.length || !ctx.kb.version) return base;
     const plan=withArchiveContacts(base.plan,ctx.row,ctx.groups,library(ctx));
     if (!plan.choices.some(c=>c.archiveEvidence)) return base;
     // Protect open forms and pending confirmations without invalidating the
@@ -238,6 +244,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       input={...input,basis:route.basis};
     }
     if (routing) return routing.generate({...ctx,history:history || store.readRows()},manual,{input,beforeRequest});
+    if (ctx.coordinator) return;
     const saved = read(id);
     if (isSimpleCsd(ctx.row)) {
       const routed = withLanguage("ru",()=>csdProposal(ctx.row,ctx.groups,history || store.readRows()));
@@ -277,7 +284,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (existing) fail(409,"Эта отправка уже зарегистрирована. Проверь результат.");
     const emails = selectedApprovalEmails(ctx.groups,input.contacts);
     let live;
-    const checkAttachments=routing || initial.memory?.record || initial.learnedRoute;
+    const checkAttachments=routing || ctx.coordinator || initial.memory?.record || initial.learnedRoute;
     if (checkAttachments) {
       await routing?.verifyFiles(ctx);
       live=await reader.readActionContext(id);

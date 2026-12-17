@@ -9,6 +9,7 @@ import { AiError } from "./ai/reviews.js";
 import { OperationalError } from "./operations/model.js";
 import { serveJarvisApi } from "./core/dashboard-api.js";
 import { createChat } from "./chat/service.js";
+import { createRuleCenter } from "./rules/service.js";
 import { language, withLanguage } from "./i18n.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
 
@@ -21,6 +22,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,learning}) : null;
   const chatAvailable=()=>chat && control?.value("chat")!=="disabled";
   const learningAvailable=()=>learning && config.jarvisLearningEnabled!==false;
+  const rules=jarvis && learning && config.knowledgeSource?.ruleSnapshot ? createRuleCenter({config,store}) : null;
   const proactiveAvailable=()=>proactive && config.jarvisProactiveEnabled!==false;
   let cachedPreview;
   function preview() {
@@ -67,7 +69,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
-    for (const [name,service] of [["control",control],["learning",learning],["proactive",proactive]]) {
+    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["proactive",proactive]]) {
       if (!service) continue;
       files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
       files.set("/"+name+".js",[name+".js","text/javascript; charset=utf-8"]);
@@ -168,6 +170,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
         if (learningAvailable() && url.pathname.startsWith("/api/jarvis/learning")) await config.knowledgeSource?.refresh();
         return await serveJarvisApi({req,res,url,origin,sendJson,jarvis,telegram,control,learning,withGuidance,
+          rules:learningAvailable() && config.jarvisArchiveEnabled ? rules : null,
           proactive,proactiveEnabled:Boolean(proactiveAvailable()),preview,
           learningEnabled:Boolean(learningAvailable()),
           archive:config.jarvisArchiveEnabled===false ? null : archive,

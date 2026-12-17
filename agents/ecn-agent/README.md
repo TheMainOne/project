@@ -11,6 +11,18 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Intelligent Learning 3.0 · Approval Rules Center
+
+Open [Approval Rules Center](http://127.0.0.1:4310/jarvis/rules) from Command Center or Learning. This feature uses the shared MongoDB knowledge store, a published knowledge base and the enabled JARVIS, Learning and Archive modules.
+
+1. **Analyze archive** reads ECN Archive on demand. The agent checks the source version throughout the scan and keeps the previous snapshot if reading fails. Only closed ECNs with a number and description enter the study. Duplicate numbers, missing decisions and incomplete Pre-Approvals stay visible under **Examples** and are excluded from route counts. Later workflow stages do not count as Pre-Approvals.
+2. Choose a topic. Local text patterns assign one primary topic per ECN. **Statistics** shows route variants, the leading route by ECN year, field coverage and differences in participation by site, customer, material family or item. Comparisons require at least five populated cases per side and a difference of 20 percentage points. The item filter accepts individual codes containing digits. **Approvers** resolves historical addresses only within the latest ECF directory for that department.
+3. Check **Examples** and **Matrix**. Matrix rows are possible references. A difference can reflect which product type or procedure applies. Use the four filters to narrow the rule. Example search and pagination leave the rule scope unchanged.
+4. **Review and approve** lets you edit departments, acknowledge matrix differences and record a reason. For new rules the editor preselects a route only when it occurs in a majority of the single requests. Saving a decision does not send anything to Smartsheet. The approval form still requires contact selection and confirmation. The existing CSD, Incoming Inspection and CGS decisions remain separate.
+5. Open **Decisions** to revisit a scope, revise a rule or revoke it. More specific conditions take priority. Conflicting scopes and extra instructions require manual review. Pausing Learning or Archive disables suggestions from the center. Changed evidence brings affected decisions back for review on the next scan.
+
+MongoDB stores the study and decision log as separate immutable assets referenced by `kb_state.ruleStudy` and `kb_state.routeReview`. The latter is created on the first decision. The study keeps hashed contact identifiers and source links. The official library, published archive precedents and individual ECN corrections retain their own versions.
+
 ## Intelligent Learning 2.0
 
 With `JARVIS_ENABLED=true`, open [Learning](http://127.0.0.1:4310/jarvis/learning) from the sheet or Command Center. Learning is enabled by default. Use [Control Panel](http://127.0.0.1:4310/jarvis/control) to pause it or set `JARVIS_LEARNING_ENABLED=false` to disable it at startup.
@@ -21,6 +33,16 @@ With `JARVIS_ENABLED=true`, open [Learning](http://127.0.0.1:4310/jarvis/learnin
 4. Withdraw an example or revoke guidance at any time. Conflicts, changed evidence and changes to the official knowledge version suspend reuse. Ordinary status changes and archiving a reviewed example can preserve published guidance. The official handbook and the model remain unchanged. Guidance is available on matching ECNs, in tasks and [JARVIS Chat](http://127.0.0.1:4310/jarvis/chat).
 
 **Department match** compares proposed and sent department sets for new, verified submissions with a recorded proposal. It excludes missing baselines and manual examples. Changing people within the same department leaves this rate unchanged. **Decision details** also shows manual corrections and which departments were added or removed. Excluding an example from learning does not undo a submission.
+
+### Reviewed archive routes
+
+In **Learning → Active**, coordinator decisions show the Pre-Approval departments, version and examples. MongoDB stores this guidance in a separate `kb_assets` document referenced by `kb_state.coordinatorRoutes`. The rules apply to the confirmed sheet and official knowledge version. A new official version requires review. Pausing Learning suspends the rules.
+
+- Recommend Quality for a Change requesting only removal of the Incoming Inspection flag after three lots have been accepted. Completing three inspections alone does not establish acceptance.
+- Recommend Quality for a routine flag or associated inspection text. Review defects, additional work and unclear conditions manually. The coordinator decision leaves DWKID-7206 row 40 unchanged.
+- For a New ECN requesting a material number for a CGS order, recommend Marketing & Project Management, Engineering, Quality, Materials and Pricing.
+
+These rules suggest departments only. Existing case corrections take priority. You can edit the route and choose each contact before confirming submission to Smartsheet.
 
 ## Proactive Assistant
 

@@ -88,6 +88,8 @@ function showSystem(status) {
   el("control-link").textContent=ui("Управление","Control Panel");
   el("learning-link").hidden=!status.learningEnabled;
   el("learning-link").textContent=ui("Обучение","Learning");
+  el("rules-link").hidden=!status.rulesEnabled;
+  el("rules-link").textContent=ui("Правила согласования","Approval Rules Center");
   el("archive-link").hidden=!status.archiveEnabled;
   el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
   const monitor = {needs_token:ui("нужен токен", "token required"), error:ui("ошибка", "error"), syncing:ui("синхронизация", "syncing"), paused:ui("пауза", "paused"), watching:ui("наблюдение", "monitoring")};

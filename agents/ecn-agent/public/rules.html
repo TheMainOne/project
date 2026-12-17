@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Approval Rules Center</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/rules.css">
+  <script type="module" src="/rules.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav>
+      <a href="/jarvis">Command Center</a>
+      <a href="/jarvis/learning" id="learning">Learning</a>
+      <a href="/jarvis/archive" id="archive">ECN Archive</a>
+      <a href="/approvals" id="approvals">Approvals</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div>
+        <div class="eyebrow">INTELLIGENT LEARNING 3.0</div>
+        <h1 id="title">Approval Rules Center</h1>
+        <div class="muted" id="source"></div>
+      </div>
+      <div class="buttons"><button id="refresh" type="button"></button><button id="scan" class="primary" disabled type="button"></button></div>
+    </div>
+    <div id="notice" role="status"></div>
+    <section id="stats" hidden></section>
+    <div class="desk" id="desk" hidden>
+      <aside>
+        <div class="filters">
+          <div class="line"><h2 id="categories"></h2><small id="total"></small></div>
+          <input id="find" type="search" autocomplete="off">
+          <div class="pair"><select id="state"></select><select id="sort"></select></div>
+        </div>
+        <div id="topics"></div>
+      </aside>
+      <section id="panel">
+        <div id="heading"></div>
+        <div id="scope"></div>
+        <div id="tabs"></div>
+        <div id="content"></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="decision" aria-labelledby="decision-title">
+    <form id="editor">
+      <div class="line"><h2 id="decision-title"></h2><button type="button" id="close">×</button></div>
+      <div id="decision-body"></div>
+      <label id="reason-label" for="reason"></label>
+      <textarea id="reason" maxlength="500" rows="2" required></textarea>
+      <div id="error" role="alert"></div>
+      <div class="buttons"><button type="button" id="cancel"></button><button type="submit" class="primary" id="submit"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

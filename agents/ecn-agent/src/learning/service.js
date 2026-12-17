@@ -2,6 +2,8 @@ import { t } from "../i18n.js";
 import { digest } from "../ai/knowledge.js";
 import { applicable, confirmedExamples, correction, evaluate, kinds, knowledgeRevision, rowInfo, ruleSupport, selectedRow } from "./model.js";
 import { departments, canonicalDepartments } from "./intent.js";
+import { activeCoordinatorRules, coordinatorGuidance } from "../routing/coordinator.js";
+import { activeReviews, reviewedGuidance } from "../rules/decisions.js";
 
 export const LEARNING_KEY="jarvisLearning/v1";
 const limit=2*1024*1024;
@@ -38,6 +40,7 @@ export function createLearning({store,config={},approvals,sap,tasks=store.tasks,
   const deps={approvals,sap,tasks};
   const observations=()=>confirmedExamples(approvals?.learningExamples?.() || []);
   const viewOf=(saved,revision=knowledgeRevision(config))=>evaluate(saved,store,revision,observations());
+  const confirmed=revision=>revision ? activeCoordinatorRules(config,revision) : null;
   function rowFor(id) {
     if (!rowID(id)) invalid();
     const row=store.row(id);
@@ -49,21 +52,28 @@ export function createLearning({store,config={},approvals,sap,tasks=store.tasks,
     const row=rowId==null ? null : rowFor(rowId);
     const rows=store.readRows().filter(r=>r.ecnNumber?.trim()).map(rowInfo).sort((a,b)=>b.number.localeCompare(a.number));
     const view=viewOf(saved,revision);
+    const pack=confirmed(revision);
+    const reviews=activeReviews(config,revision);
+    const guidance=row && enabled() ? [...applicable(row,view),...coordinatorGuidance(pack,row),...reviewedGuidance(reviews,row)] : [];
     return {enabled:enabled(),revision:saved.revision,rows,departments,
+      ...(config.jarvisArchiveEnabled && config.knowledgeSource?.ruleSnapshot && {rulesEnabled:true}),
       selected:row ? selectedRow(deps,row,revision) : null,...view,history:saved.history,
-      guidance:row && enabled() ? applicable(row,view) : []};
+      rules:[...coordinatorGuidance(pack),...reviewedGuidance(reviews),...view.rules],guidance};
   }
   function summary() {
-    const view=viewOf(state());
+    const revision=knowledgeRevision(config);
+    const view=viewOf(state(),revision);
     return {corrections:view.corrections.length,proposals:view.rules.filter(r=>r.status==="candidate").length,
-      active:enabled() ? view.rules.filter(r=>r.status==="published").length : 0};
+      active:enabled() ? view.rules.filter(r=>r.status==="published").length +
+        (confirmed(revision)?.rules.length || 0) + activeReviews(config,revision).length : 0};
   }
   function guidance(row) {
     if (!enabled() || !row) return [];
     const saved=state();
-    if (!Object.keys(saved.rules).length) return [];
     const revision=knowledgeRevision(config);
-    return revision===null ? [] : applicable(row,viewOf(saved,revision));
+    if (revision===null) return [];
+    const existing=Object.keys(saved.rules).length ? applicable(row,viewOf(saved,revision)) : [];
+    return [...existing,...coordinatorGuidance(confirmed(revision),row),...reviewedGuidance(activeReviews(config,revision),row)];
   }
   function update(input,apply) {
     if (!enabled()) fail(409,"Обучение отключено в панели управления.","Learning is disabled in the control panel.");
@@ -155,8 +165,11 @@ export function createLearning({store,config={},approvals,sap,tasks=store.tasks,
   }
   // An approval receipt or a rule change can affect an open row even when
   // the current Smartsheet snapshot has not changed.
-  const stamp=()=>[store.shared.revision(LEARNING_KEY),knowledgeRevision(config),
-    approvals?.learningStamp?.() ?? digest(observations().map(s=>s.revision).sort())].join("/");
+  const stamp=()=>{
+    const revision=knowledgeRevision(config);
+    return [store.shared.revision(LEARNING_KEY),revision,confirmed(revision)?.hash || "",digest(activeReviews(config,revision)),
+      approvals?.learningStamp?.() ?? digest(observations().map(s=>s.revision).sort())].join("/");
+  };
   return {overview,summary,guidance,stamp,correct,withdraw,
     publish:input=>decide("publish",input),reject:input=>decide("reject",input),revoke:input=>decide("revoke",input)};
 }

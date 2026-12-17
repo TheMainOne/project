@@ -2,6 +2,7 @@ import { t, locale, switchingLanguage } from "./i18n.js";
 import { categories, receiveSeed } from "./learning-links.js";
 
 const el=id=>document.getElementById(id);
+el("rules-link").textContent=t("Правила согласования","Approval Rules Center");
 const kind=el("kind"),row=el("row"),review=el("review"),form=el("edit");
 const tabs={
   review:t("Проверить","Review"), active:t("Действуют","Active"),
@@ -266,6 +267,20 @@ function evidence(item,card=false) {
 }
 function ruleCard(rule) {
   const card=node("article",null,"card");
+  if (rule.coordinator) {
+    card.append(group("queue-heading",node("h3",rule.title),pill(states.published,"published")),
+      node("small",join(t("Решение координатора","Coordinator decision"),rule.type,"Pre-Approval","v"+rule.version,date(rule.at))),
+      node("p",rule.text,"statement"),node("strong",rule.departments.join(", ")));
+    const examples=node("p",t("Примеры из архива","Archive examples"),"muted");
+    for (const source of rule.sources) {
+      const link=node("a",source.number+" ↗");
+      link.href="/jarvis/archive?q="+encodeURIComponent(source.number);
+      link.target="_blank";link.rel="noopener noreferrer";
+      examples.append(" · ",link);
+    }
+    card.append(examples);
+    return card;
+  }
   card.append(group("queue-heading",node("h3",categories[rule.kind]),pill(states[rule.status],rule.status)),
     node("p",scopeText(rule.scope),"muted"));
   if (rule.semantic) {
@@ -442,6 +457,7 @@ async function read(id,category,initial=false) {
     result=await api();
   }
   if (!result.enabled) {disable();return;}
+  el("rules-link").hidden=!result.rulesEnabled;
   data=result;el("dashboard").hidden=false;el("disabled").hidden=true;
   renderStats();
   el("search").value="";

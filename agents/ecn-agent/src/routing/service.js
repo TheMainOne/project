@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { AiError, attachmentIdentity, attachmentOption, fileLimits, readSelectedFiles } from "../ai/attachments.js";
 import { digest } from "../ai/knowledge.js";
 import { csdRoute, publishedPlan, routingCatalog } from "./evidence.js";
+import { coordinatorPlan } from "./coordinator.js";
 import { localMatrixPlan, reviewWorkflow, unresolved } from "./workflow.js";
 
 const stale=()=>new AiError(409,"Заявка, файлы или маршрут изменились. Открой актуальную версию.");
@@ -35,12 +36,24 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
   function view(ctx,saved) {
     const state=saved?.version===ctx.version ? JSON.parse(saved.body) : null;
     const ids=state?.ids || [];
-    const simple=!ids.length && csdRoute(ctx.row,ctx.groups,ctx.history);
+    const simple=!ids.length && (coordinatorPlan(ctx) || csdRoute(ctx.row,ctx.groups,ctx.history));
     let plan=simple || state?.plan || null;
     if (!simple && plan && ["PASS","RULE_APPLIED"].includes(plan.review.status)) {
       // The route is source-verified. A corrected approval on a matching historical
       // ECN can still change the named suggestion without another provider call.
       plan=publishedPlan({stages:plan.stages,rules:plan.rules,questions:[]},plan.review,ctx);
+    }
+    // An explicit file review can uncover new work. Never let it silently
+    // clear a human-review requirement or substitute a different route.
+    if (ids.length && ctx.coordinator && plan && ["PASS","RULE_APPLIED"].includes(plan.review.status)) {
+      const expected=ctx.coordinator.rule.departments;
+      if (ctx.coordinator.manual || plan.choices.length!==expected.length ||
+          plan.choices.some(c=>!expected.includes(c.department))) {
+        plan={...plan,choices:[],review:{...plan.review,status:"NEEDS_HUMAN_REVIEW"},
+          note:ctx.coordinator.manual ? coordinatorPlan(ctx).note :
+            t("Состав отделов по файлам отличается от решения координатора. Проверь маршрут вручную.",
+              "The file review differs from the coordinator's decision. Check the route manually.")};
+      }
     }
     const files=(ctx.row.attachments || []).map(attachmentOption);
     return {plan,basis:digest([ctx.version,ids,state?.hashes || [],plan]),
@@ -68,7 +81,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
     if (!manual && items.length) return;
     if (sameSelection && previous.plan && !previous.plan.error && previous.plan.review.status!=="PENDING" && (!manual || !items.length)) return;
     if (!manual && previous?.plan?.error && !(previous.retryAfter && previous.retryAfter<=Date.now())) return;
-    if (!items.length && current.plan?.review.method==="csd" && !previous?.ids.length) return;
+    if (!items.length && (ctx.coordinator || current.plan?.review.method==="csd") && !previous?.ids.length) return;
     // Preserve the language of a partially completed independent review.
     const outputLanguage=sameSelection && previous.work?.draft ? previous.language || "ru" : language();
     const job=withLanguage(outputLanguage,run).finally(()=>jobs.delete(id));
@@ -95,7 +108,7 @@ export function createRoutingService({db,config,reader,fetchImpl,request,context
         revision=next;
       }
       const catalog=routingCatalog(ctx.row,ctx.kb,files);
-      let plan=!ids.length && (csdRoute(ctx.row,ctx.groups,ctx.history) || localMatrixPlan(ctx,catalog));
+      let plan=!ids.length && (coordinatorPlan(ctx) || csdRoute(ctx.row,ctx.groups,ctx.history) || localMatrixPlan(ctx,catalog));
       if (!plan && !catalog.rules.length) plan=unresolved(ctx,"NEEDS_HUMAN_REVIEW",t("Для этого изменения не найдено опубликованного правила.","No published rule was found for this change."),
         [t("Какая строка матрицы или процедура определяет согласование для «"+String(ctx.row.description || ctx.row.ecnNumber).slice(0,180)+"»?","Which matrix row or procedure governs approval for “"+String(ctx.row.description || ctx.row.ecnNumber).slice(0,180)+"”?")]);
       if (!plan && !config.openaiKey) plan={...unresolved(ctx,"BLOCKED",t("Для независимого разбора укажи OPENAI_API_KEY в .env и перезапусти агента.","Add OPENAI_API_KEY to .env and restart the agent for independent review.")),error:true};
