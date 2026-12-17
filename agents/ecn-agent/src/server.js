@@ -25,6 +25,7 @@ import { createActionExecutor } from "./core/action-executor.js";
 import { createTelegramService } from "./telegram/service.js";
 import { createControl } from "./control/service.js";
 import { createLearning } from "./learning/service.js";
+import { createProactive } from "./proactive/service.js";
 import { language, setLanguageSource, t } from "./i18n.js";
 import { messageText } from "./locales/presentation.js";
 
@@ -118,7 +119,9 @@ try {
   followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite(),
     canAutoSend:item=>Boolean(jarvis?.actions?.canAutoFollowup(item)),
     onDecision:rowId=>{jarvis?.actions?.refreshFollowups(rowId);telegram?.snapshotSaved?.();} });
-  approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite()});
+  let learning;
+  approvals = createApprovals({config,store,reader,ledger:numberingStore,runExclusive,refresh:() => monitor.refreshAfterWrite(),
+    guidance:row=>learning?.guidance(row) || []});
   if (config.jarvisEnabled) {
     if (policyMode("archive.analyze",config)==="MANUAL")
       archive=knowledge ? createSharedArchiveService(config,knowledge) : createArchiveService(config);
@@ -128,10 +131,11 @@ try {
   const approvalMonitor=policyMode("approval.monitor",config)==="AUTO" ?
     createApprovalMonitor({config,store,comments,reader,monitor,approvals}) : null;
   const channel={status:()=>telegram?.status() || {enabled:false}};
-  const learning=jarvis ? createLearning({config,store,approvals,sap}) : null;
+  learning=jarvis ? createLearning({config,store,approvals,sap}) : null;
+  const proactive=jarvis ? createProactive({config,store,monitor,approvalMonitor,followups,jarvis}) : null;
   if (jarvis) control=createControl({config,store,monitor,jarvis,learning,telegram:channel});
   server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, archive, approvalMonitor,
-    telegram:channel,control,learning });
+    telegram:channel,control,learning,proactive });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "127.0.0.1", resolve);

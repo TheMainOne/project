@@ -1,5 +1,6 @@
 import { t } from "../i18n.js";
 import { digest } from "../ai/knowledge.js";
+import { attachmentIdentity } from "../ai/attachments.js";
 import { CommentRequestError } from "../comment-service.js";
 import { commentRevision } from "../comments.js";
 import { policyMode } from "../core/policy-engine.js";
@@ -159,21 +160,25 @@ export function createApprovalMonitor({config,store,comments,reader,monitor,appr
     return {...entry,row};
   }
 
-  async function confirm(input) {
-    const {item,id,mark}=check(input);
+  async function confirm(input,{verifyAttachments=false}={}) {
+    const {item,id,mark,row}=check(input);
+    const fileRevision=source=>digest((source.attachments || []).map(attachmentIdentity)
+      .sort(([a],[b])=>String(a).localeCompare(String(b))));
+    const reviewedFiles=verifyAttachments && fileRevision(row);
     const text=input.text.trim();
     if (!singleRecipient(text,item.email)) fail(400,t("Оставь в тексте только одного адресата @","Keep only one recipient in the message, @")+item.email+".");
     const rowId=input.rowId;
     return comments.submit({operationId:id,rowId,text},async()=>{
       let live;
       try {
-        live=await reader.readApprovalRow(rowId);
+        live=verifyAttachments ? await reader.readActionRow(rowId) : await reader.readApprovalRow(rowId);
         await config.operations?.refresh();
       } catch {
         fail(409,t("Не удалось сверить согласование со Smartsheet. Напоминание не отправлено.","Could not verify the approval in Smartsheet. The reminder was not sent."));
       }
       const current=check(input,id);
       if (current.id!==id || !live || revision(live)!==revision(current.row)) stale();
+      if (verifyAttachments && (fileRevision(live)!==reviewedFiles || fileRevision(current.row)!==reviewedFiles)) stale();
     },{approvalReminder:mark});
   }
 

@@ -100,6 +100,8 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
 }
 export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,onMemory,initialContacts,onlyDepartment }) {
   const choices = new Map((data.plan?.choices || []).map(choice => [choice.department, choice]));
+  const route=data.learnedRoute;
+  const suggested=route && !route.conflicts && !onlyDepartment && !initialContacts ? route.departments : [];
   const form=node("form"); form.className="approval-form";
   if (data.archiveSetup) {
     const intro=node("div",t("Для подбора сотрудников пока нет опубликованных примеров с подтверждённым контактом. ", "No published examples with a verified contact are available yet. "));
@@ -127,15 +129,28 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
   const selection=initialContacts || (data.memory?.status!=="review" || remembered?.kind==="case" ? remembered?.contacts : undefined);
   const edited=new Map((selection || []).map(c=>[c.department,c.email]));
   const initiallyIncluded=group=>onlyDepartment ? group.department===onlyDepartment :
-    (edited.has(group.department) ? Boolean(edited.get(group.department)) : Boolean(group.current || choices.has(group.department)));
+    (edited.has(group.department) ? Boolean(edited.get(group.department)) :
+      Boolean(group.current || choices.has(group.department) || suggested.includes(group.department)));
   const showAll=!data.groups.some(initiallyIncluded);
   const extra=node("details"); extra.className="other-departments";
   if (Array.isArray(data.learningGuide)) {
-    const route=contacts=>contacts.filter(c=>c.email).map(c=>c.department+" · "+c.email).join("\n");
+    const describe=contacts=>contacts.map(c=>[c.department,c.email].filter(Boolean).join(" · ")).join("\n");
     form.append(learningPanel(data.id,data.learningGuide,["approval"],()=>{
-      const original=route(data.plan?.choices || []), text=route(getContacts());
-      return {original,text:original!==text ? text : undefined};
+      const original=describe(data.plan?.choices || []) || suggested.join(", ");
+      const departments=entries.filter(e=>e.toggle.checked).map(e=>e.group.department);
+      const text=describe(getContacts().filter(c=>departments.includes(c.department)));
+      return {original,text:original!==text ? text : undefined,departments};
     }));
+  }
+  if (route && !initialContacts && !onlyDepartment) {
+    const note=node("p",route.conflicts ?
+      t("У правила обучения есть расхождения с текущим маршрутом. Проверь отделы вручную.",
+        "The learned pattern conflicts with the current route. Review the departments manually.") :
+      t("По подтверждённому правилу отмечены отделы. Проверь список и выбери сотрудников.",
+        "Departments selected by a reviewed rule. Check the list and choose the people."));
+    note.className="recipient-archive";
+    note.append(node("strong"," "+route.departments.join(", ")));
+    form.append(note);
   }
   extra.append(node("summary",t("Добавить подразделение", "Add department")));
   for (const group of data.groups) {

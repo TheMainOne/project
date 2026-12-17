@@ -2,6 +2,7 @@ import { t, locale } from "./i18n.js";
 import { createReviewPanel } from "./review.js";
 import { sapPanel } from "./sap-plan.js";
 import { learningPanel } from "./learning-links.js";
+import { showAttention } from "./attention.js";
 const $ = id => document.getElementById(id);
 let current = null;
 let page = 0;
@@ -318,6 +319,7 @@ function render() {
   $("jarvis-link").hidden = !current?.jarvisEnabled;
   $("chat-link").hidden = !current?.chatEnabled;
   $("control-link").hidden = !current?.controlEnabled;
+  showAttention(current?.proactive);
   $("control-link").textContent=t("Управление","Control Panel");
   $("learning-link").hidden = !current?.learningEnabled;
   $("learning-link").textContent=t("Обучение","Learning");

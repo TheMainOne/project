@@ -12,6 +12,8 @@ let report, selected, edit, busy=false, filter="all", displayed;
 const queryParams=new URLSearchParams(location.search);
 let linkedRow=queryParams.get("row") || queryParams.get("rowId");
 const linkedDepartment=queryParams.get("department");
+let handoff=queryParams.get("proactive") ? {proactiveId:queryParams.get("proactive"),proactiveBasis:queryParams.get("basis")} : null;
+let pendingDraft;
 const key = item => JSON.stringify([item.rowId,item.department,item.status==="stuck"]);
 const node = (tag,text,cls) => {
   const element=document.createElement(tag);
@@ -180,6 +182,10 @@ function renderDetail(item) {
     } else if (!item.canVerify) {
       const start=button(t("Подготовить напоминание", "Draft reminder"),()=>compose(item,start),"primary");
       box.append(start);
+      if (pendingDraft && pendingDraft.reminderBasis===item.basis) {
+        compose({...item,draft:pendingDraft.draft,handoff},start);
+        pendingDraft=null;
+      }
     }
   }
   const history=node("section","","section");
@@ -243,7 +249,7 @@ el("confirm").onclick=()=>{
   if (!edit || edit.stale || busy || !el("preview").open) return;
   el("preview").close();
   const {rowId,department,basis}=edit.item;
-  void submit("confirm",{rowId,department,basis,text:el("message").textContent});
+  void submit("confirm",{rowId,department,basis,text:el("message").textContent,...edit.item.handoff});
 };
 
 async function submit(action,body) {
@@ -278,6 +284,19 @@ async function refresh(warning="") {
   lock();
   try {
     report=await api();
+    if (handoff) {
+      const item=report.items.find(i=>i.rowId===linkedRow && i.department===linkedDepartment);
+      try {
+        const response=await fetch("/api/jarvis/proactive",{cache:"no-store"});
+        if (response.ok && item?.draft && !item.blocked && !item.canVerify) {
+          pendingDraft=(await response.json()).items.find(a=>a.id===handoff.proactiveId && a.basis===handoff.proactiveBasis &&
+            a.rowId===item.rowId && a.department===item.department && a.state==="active" &&
+            a.reminderBasis===item.basis && !a.blocked && a.draft);
+        }
+      } catch { /* Fall back to the ordinary review without prefilling any text. */ }
+      if (!pendingDraft) warning=t("Уведомление изменилось. Проверь актуальное согласование.",
+        "The alert has changed. Review the current approval.");
+    }
     const previous=el("urgency").value;
     el("urgency").replaceChildren(new Option(t("Все сроки", "All wait times"),""),
       ...report.thresholds.map(d=>new Option(t("Ожидание от ", "Waiting at least ")+d+(d===1 ? t(" раб. дн.", " business day") : t(" раб. дн.", " business days")),d)));
@@ -293,6 +312,7 @@ async function refresh(warning="") {
     }
     el("dashboard").hidden=false;
     render();
+    pendingDraft=handoff=null;
   } catch (error) {
     if (!report) el("system").textContent=t("Список пока недоступен.", "List unavailable.");
     el("feedback").textContent=[warning,t("Не удалось обновить список.", "Could not refresh the list."),error.message].filter(Boolean).join(" ");

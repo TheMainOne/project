@@ -100,7 +100,7 @@ function metrics(d) {
   const learn=d.learning || {};
   const card=metric("learning",t("Обучение","Learning"),
     d.learningEnabled ? (learn.proposals ?? 0)+" "+t("на проверке","for review") : mode("disabled"),
-    d.learningEnabled ? t("Правил ","Rules ")+(learn.active ?? 0)+t(" · Правок "," · Corrections ")+(learn.corrections ?? 0) :
+    d.learningEnabled ? t("Правил ","Rules ")+(learn.active ?? 0)+t(" · Примеров "," · Examples ")+(learn.corrections ?? 0) :
       t("Подсказки приостановлены","Guidance paused"));
   if (d.learningEnabled) {
     const link=node("a",t("Открыть обучение →","Open learning →"));
@@ -131,6 +131,7 @@ function activity(d) {
     ].join(" · ")));
   });
   el("chat-link").hidden=!d.chatEnabled;
+  el("proactive-link").hidden=!d.proactiveEnabled;
   el("learning-link").hidden=!d.learningEnabled;
   set("updated",t("Обновлено · ","Updated · ")+when(new Date()));
   events("devices",d.devices,t("Пока нет данных об устройствах.","No device reports yet."),(entry,item)=>{

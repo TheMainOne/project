@@ -100,10 +100,13 @@ function render(data) {
   }
   const choices=new Map((data.plan?.choices || []).map(choice=>[choice.department,choice]));
   const applied=["case","rule"].includes(data.memory?.status);
-  const recommended=applied ? data.memory.record.contacts.filter(c=>c.email).map(c=>c.department) : [...choices.keys()];
+  const learned=data.learnedRoute && !data.learnedRoute.conflicts;
+  const recommended=applied ? data.memory.record.contacts.filter(c=>c.email).map(c=>c.department) :
+    learned ? data.learnedRoute.departments : [...choices.keys()];
   if (recommended.length) {
     const recommendation=node("div"); recommendation.className="approval-recommendation";
-    const title=applied ? (data.memory.status==="case" ? t("Учтена твоя поправка", "Your correction was applied") : t("Учтено твоё правило", "Your rule was applied")) :
+    const title=learned ? t("Подтверждённое правило обучения","Reviewed learning rule") :
+      applied ? (data.memory.status==="case" ? t("Учтена твоя поправка", "Your correction was applied") : t("Учтено твоё правило", "Your rule was applied")) :
       data.memory?.record ? t("Исходная рекомендация агента", "Original agent recommendation") : data.routing ? t("Рекомендовано для Pre-Approval", "Recommended for Pre-Approval") : t("Рекомендовано для согласования", "Recommended for approval");
     recommendation.append(node("small",title),node("strong",recommended.join(", ")));
     editor.append(recommendation);

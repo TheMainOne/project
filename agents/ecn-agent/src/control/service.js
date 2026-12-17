@@ -21,6 +21,7 @@ function catalog(base) {
   const disabled=["disabled"];
   const availableNumbering=Boolean(base.token && base.autoNumber);
   const learning=base.jarvisLearningEnabled!==false;
+  const proactive=base.jarvisProactiveEnabled!==false;
   const chat=base.jarvisChatEnabled!==false;
   const chatAi=hasAi && base.jarvisChatAiEnabled!==false;
   const followup=Boolean(base.jarvisCommunicationEnabled && base.jarvisActionsEnabled && base.followupEmail);
@@ -69,9 +70,15 @@ function catalog(base) {
       options:base.jarvisArchiveEnabled ? ["disabled","manual"] : disabled,initial:base.jarvisArchiveEnabled ? "manual" : "disabled",
       locked:!base.jarvisArchiveEnabled && installed("JARVIS_ARCHIVE_ENABLED=true"),
     },
+    proactive:{
+      label:text("Проактивный помощник","Proactive Assistant"),
+      description:text("Выделять срочные задачи, ответы и задержки. Сообщения можно проверить и отправить отдельно.","Highlight urgent work, replies and delays. Review and send messages separately."),
+      options:proactive ? ["disabled","advisory"] : disabled,initial:proactive ? "advisory" : "disabled",
+      locked:!proactive && installed("JARVIS_PROACTIVE_ENABLED=true"),
+    },
     learning:{
-      label:text("Обучение на поправках","Intelligent Learning"),
-      description:text("Собирать поправки и показывать одобренные подсказки. Публикация требует подтверждения.","Collect corrections and show approved guidance. Publication requires confirmation."),
+      label:text("Обучение 2.0","Intelligent Learning 2.0"),
+      description:text("Сравнивать предложения с подтверждёнными маршрутами, находить похожие изменения и предлагать правила. Публикация требует подтверждения.","Compare recommendations with verified routes, detect similar changes and propose rules for review."),
       options:learning ? ["disabled","advisory"] : disabled,initial:learning ? "advisory" : "disabled",
       locked:!learning && installed("JARVIS_LEARNING_ENABLED=true"),
     },
@@ -136,7 +143,7 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
     jarvisPreparationMode:["routing"],jarvisAutoSapPlans:["sap","auto"],followupAiAuto:["communication","auto"],
     jarvisApprovalMonitorEnabled:["monitoring","auto"],jarvisApprovalRemindersEnabled:["reminders","confirm"],
     jarvisArchiveEnabled:["archive","manual"],jarvisActionsEnabled:["actions","confirm"],jarvisFollowupSendMode:["followup"],
-    jarvisLearningEnabled:["learning","advisory"],jarvisChatAiEnabled:["chat","ai"],
+    jarvisLearningEnabled:["learning","advisory"],jarvisProactiveEnabled:["proactive","advisory"],jarvisChatAiEnabled:["chat","ai"],
     jarvisDailyLimit:["dailyLimit"],jarvisMonthlyLimit:["monthlyLimit"],
   };
   for (const [field,[key,mode]] of Object.entries(bindings)) {
@@ -204,7 +211,7 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
         online:d.id===deviceId || (now()-Date.parse(d.lastSeenAt)<180000 && d.monitorState!=="stopped")})),
       errors,history:state.history.map(entry=>({...entry,changes:entry.changes.map(c=>({...c,label:defs[c.key]?.label() || c.key}))})),
       learning:config.jarvisLearningEnabled ? learning?.summary() : null,
-      learningEnabled:config.jarvisLearningEnabled,chatEnabled:value("chat")!=="disabled",
+      learningEnabled:config.jarvisLearningEnabled,proactiveEnabled:config.jarvisProactiveEnabled,chatEnabled:value("chat")!=="disabled",
     };
   }
   return {

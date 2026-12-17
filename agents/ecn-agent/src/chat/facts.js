@@ -144,6 +144,14 @@ function whyReport({approvals},query,row,out) {
   try {data=approvals.detail(row.id);}
   catch {return out.answer(title(row),t("Не удалось проверить текущий подбор. Проверь данные в разделе согласований.","The current route could not be verified. Check the Approvals page."));}
   const choices=(data.plan?.choices || []).filter(c=>departmentMatches(query,c));
+  if (data.learnedRoute?.conflicts)
+    out.notice(t("Есть расхождения между правилом обучения и исходным маршрутом. Проверь отделы вручную.",
+      "The learned rule differs from the current route. Review the departments manually."));
+  else if (data.learnedRoute && !data.plan?.choices?.length) {
+    for (const department of data.learnedRoute.departments) {
+      if (departmentMatches(query,{department})) choices.push({department,source:"Intelligent Learning 2.0"});
+    }
+  }
   const memory=data.memory;
   if (memory?.status==="review")
     out.notice(t("Сохранённую поправку нужно сверить с текущими данными.","Review the saved correction against current data."));

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>JARVIS · Intelligent Learning Agent</title>
+  <title>JARVIS · Intelligent Learning 2.0</title>
   <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/jarvis.css">
   <link rel="stylesheet" href="/i18n.css">
@@ -26,10 +26,11 @@
   </header>
   <main>
     <div class="page-title">
-      <h1 id="title">Intelligent Learning Agent</h1>
+      <h1 id="title">Intelligent Learning 2.0</h1>
       <button id="reload" type="button" disabled>Обновить</button>
     </div>
     <p id="intro" class="muted"></p>
+    <section id="learning-stats" hidden></section>
     <p id="feedback" role="status"></p>
     <section class="task" id="disabled" hidden>
       <h2 id="disabled-title"></h2>
@@ -47,6 +48,11 @@
           <p id="warning" hidden></p>
           <label class="field"><span id="original-label"></span><textarea id="original" rows="2" maxlength="1800" data-immediate></textarea></label>
           <label class="field"><span id="correction-label"></span><textarea id="correction" rows="3" maxlength="1800" required data-immediate></textarea></label>
+          <details id="route-picker" hidden>
+            <summary id="route-caption"></summary>
+            <p id="route-help" class="muted"></p>
+            <div id="departments"></div>
+          </details>
           <details id="reuse" hidden><summary id="reuse-label"></summary><div id="examples"></div></details>
           <label class="field"><span id="reason-label"></span><textarea id="reason" rows="2" maxlength="800" required data-immediate></textarea></label>
           <label class="checkbox"><input type="checkbox" id="only" data-immediate><span id="only-label"></span></label>
@@ -69,6 +75,7 @@
       <p id="review-target" class="muted"></p>
       <form id="decision">
         <label class="field" id="final"><span id="final-label"></span><textarea id="final-text" rows="5" maxlength="1800" data-immediate></textarea></label>
+        <label id="use-route" class="checkbox" hidden><input type="checkbox" id="route-confirm" data-immediate><span id="route-text"></span></label>
         <p class="statement" id="review-text"></p>
         <label class="field" id="memo"><span id="memo-label"></span><textarea id="memo-text" rows="2" maxlength="800" data-immediate></textarea></label>
         <p id="decision-error" role="alert" hidden></p>

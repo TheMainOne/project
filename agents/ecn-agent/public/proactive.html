@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Proactive Assistant · JARVIS</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/proactive.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/proactive.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы">
+      <a href="/jarvis">Command Center</a>
+      <a href="/">Лист ECN</a>
+      <a id="control-link" href="/jarvis/control">Control Panel</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <h1>Proactive Assistant</h1>
+      <div class="buttons">
+        <span id="snapshot" class="muted"></span>
+        <button type="button" id="refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v6h6M5 10a8 8 0 1 1 1 7"/></svg>
+          Обновить
+        </button>
+      </div>
+    </div>
+    <p id="notice" role="status"></p>
+    <p id="error" role="alert"></p>
+    <p id="warning" role="status"></p>
+    <section id="disabled" class="panel" hidden>
+      <h2 id="disabled-title"></h2>
+      <a href="/jarvis/control" id="settings"></a>
+    </section>
+    <div id="dashboard" hidden>
+      <nav id="tabs" class="panel"></nav>
+      <div id="inbox">
+        <section class="panel" id="queue" aria-labelledby="queue-title">
+          <div class="filters">
+            <div class="queue-heading">
+              <h2 id="queue-title"></h2>
+              <button type="button" id="reset" class="plain" hidden>Сбросить фильтры</button>
+            </div>
+            <label class="search-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+              <input type="search" autocomplete="off" id="search">
+            </label>
+            <select id="kind"></select>
+          </div>
+          <div id="items"></div>
+        </section>
+        <section class="panel" id="detail" tabindex="-1">
+          <button type="button" id="back" class="plain"></button>
+          <div id="content"></div>
+        </section>
+      </div>
+    </div>
+    <dialog id="snooze" aria-labelledby="snooze-title" aria-describedby="snooze-target">
+      <h2 id="snooze-title"></h2>
+      <p id="snooze-target"></p>
+      <div id="options" class="buttons"></div>
+      <button id="cancel" type="button" class="plain" autofocus></button>
+    </dialog>
+  </main>
+</body>
+</html>

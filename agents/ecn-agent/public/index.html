@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/sheet-shell.css">
   <link rel="stylesheet" href="/grid.css">
   <link rel="stylesheet" href="/row-dialog.css">
+  <link rel="stylesheet" href="/attention.css">
   <script src="/app.js" type="module"></script>
   <link rel="stylesheet" href="/i18n.css">
   <script type="module" src="/i18n.js"></script>
@@ -34,6 +35,7 @@
           <button data-filter="unread">Новые комментарии <b id="count-unreadComments">—</b></button>
         </div></details>
         <a id="jarvis-link" href="/jarvis" hidden>Command Center</a>
+        <a id="proactive-link" href="/jarvis/proactive" hidden>Proactive Assistant</a>
         <a id="chat-link" href="/jarvis/chat" hidden>JARVIS Chat</a>
         <a id="control-link" href="/jarvis/control" hidden>Control Panel</a>
         <a id="learning-link" href="/jarvis/learning" hidden>Learning</a>
@@ -52,6 +54,7 @@
     </div>
     <p id="alert" role="alert" class="alert" hidden></p>
     <p id="notice" role="status" class="notice" hidden></p>
+    <div id="attention" role="status" hidden></div>
     <div id="content-area" class="content-area">
       <section id="sheet-view" class="sheet-view" aria-label="Строки ECF">
         <div id="grid-scroll" class="grid-scroll" tabindex="0" aria-label="Таблица ECN, прокрутка по горизонтали">

@@ -8,6 +8,8 @@ import { APPROVALS,FIELDS,normalizeSheet } from "../src/smartsheet.js";
 import { createWriteQueue } from "../src/comment-service.js";
 import { approvalApi,createApprovals,destination,recommend } from "../src/approvals.js";
 import { digest } from "../src/ai/knowledge.js";
+import { createLearning } from "../src/learning/service.js";
+import { openStore } from "../src/store.js";
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),"approval-"));
@@ -68,6 +70,134 @@ test("approval writer uses one update against the configured sheet",async()=>{
     calls.push([url,opts.method,JSON.parse(opts.body)]);return Response.json({resultCode:0});});
   const cells=[{columnId:Number(FIELDS.status),value:destination,strict:true}];
   await api.put("1000",cells);assert.deepEqual(calls,[["https://api.smartsheet.com/2.0/sheets/"+SHEET_ID+"/rows","PUT",[{id:1000,cells}]]]);
+});
+
+test("only verified approvals teach departments, without exposing the stored evidence in receipts",async t=>{
+  const f=fixture(t);
+  Object.assign(f.args.config,{jarvisEnabled:true,jarvisLearningEnabled:true});
+  f.args.store.row().attachments=[{id:"91",name:"Print.pdf",parentId:"1000",parentType:"ROW",
+    url:"https://example.test/private",createdBy:{email:"private@example.test"}}];
+  const before=f.service.learningStamp();
+  await f.service.generate("1000",true);
+  const input=f.input(),read=f.api.read;
+  f.api.read=()=>f.calls.length ? Promise.reject(Error("readback unavailable")) : read();
+  await assert.rejects(f.service.confirm("1000",input),/readback unavailable/);
+  assert.equal(f.service.learningStamp(),before);
+  assert.deepEqual(f.service.learningExamples(),[]);
+  assert.equal(f.service.getAttempt("1000").state,"unconfirmed");
+  assert.ok(!("learning" in f.service.detail("1000").attempt));
+  await f.restart();
+  f.api.read=read;
+  const receipt=await f.service.verify("1000");
+  assert.notEqual(f.service.learningStamp(),before);
+  assert.equal(receipt.state,"sent");
+  for(const result of [receipt,await f.service.verify("1000"),f.service.getAttempt("1000"),f.service.detail("1000").attempt])
+    assert.ok(!("learning" in result));
+  const examples=f.service.learningExamples();
+  assert.equal(examples.length,1);
+  const [example]=examples;
+  assert.equal(example.rowId,"1000");
+  assert.equal(example.number,receipt.number);
+  assert.equal(example.at,receipt.at);
+  assert.equal(example.suggestionKnown,true);
+  assert.deepEqual(example.suggested,["Engineering"]);
+  assert.deepEqual(example.departments,["Engineering"]);
+  assert.equal(example.row.attachments[0].name,"Print.pdf");
+  assert.doesNotMatch(JSON.stringify(examples),/@example|private/);
+  assert.equal(f.calls.length,1);
+  f.args.config.jarvisLearningEnabled=false;
+  assert.deepEqual(f.service.learningExamples(),[]);
+});
+
+async function learnedFixture(t,analyze) {
+  const f=fixture(t),{raw,args}=f;
+  raw.rows[0].cells=raw.rows[0].cells.filter(c=>String(c.columnId)!==APPROVALS[0][1]);
+  raw.rows.push(...rawSheet({count:2,offset:1}).rows);
+  raw.columns.push({id:200,index:raw.columns.length,title:"ECN Type",type:"TEXT_NUMBER"});
+  const actions=["Generate CSD for the existing flask.","Create a CSD using the attached print.","Please prepare a customer specification drawing."];
+  raw.rows.forEach(({cells},index)=>{
+    cells.push({columnId:200,value:"Change"});
+    cells.find(c=>String(c.columnId)===FIELDS.itemNumber).value="ITEM-"+index;
+    cells.find(c=>String(c.columnId)===FIELDS.description).value=actions[index];
+  });
+  const store=openStore(":memory:",SHEET_ID);
+  t.after(()=>store.close());
+  store.saveSheet(normalizeSheet(raw),store.beginRun());
+  args.store=store;
+  if (analyze) args.analyze=analyze;
+  Object.assign(args.config,{jarvisEnabled:true,jarvisLearningEnabled:true,jarvisApprovalMemoryEnabled:true});
+  let learning;
+  args.guidance=row=>learning.guidance(row);
+  args.reader.readActionContext=async()=>{
+    const data=await f.api.read();
+    data.row.discussions=[];
+    return data;
+  };
+  await f.restart();
+  learning=createLearning({store,config:args.config,approvals:f.service});
+  for (const rowId of ["1001","1002"]) {
+    const {selected,revision}=learning.overview(rowId);
+    learning.correct({rowId,revision,basis:selected.basis,kind:"approval",departments:["Engineering"],
+      text:"Engineering only",reason:"Customer drawing only"});
+  }
+  function decision() {
+    const {revision,rules}=learning.overview();
+    const {id,basis}=rules.find(r=>r.semantic);
+    return {revision,id,basis};
+  }
+  const publish=()=>learning.publish({...decision(),departments:["Engineering"],text:"Review the drawing."});
+  return {f,learning,publish,revoke:()=>learning.revoke(decision())};
+}
+
+test("a reviewed cross-item route changes only the department hint and revocation invalidates the open confirmation",async t=>{
+  const {f,learning,publish,revoke}=await learnedFixture(t);
+  const detail=()=>f.service.detail("1000"), before=detail();
+  assert.equal(before.learnedRoute,undefined);
+  publish();
+  const learned=detail(),input=f.input();
+  assert.notEqual(input.basis,before.basis);
+  assert.equal(learned.learnedRoute.conflicts,false);
+  assert.deepEqual(learned.learnedRoute.departments,["Engineering"]);
+  assert.deepEqual(learned.groups,before.groups);
+  assert.deepEqual(learned.plan,before.plan);
+  assert.deepEqual(f.calls,[]);
+  const empty=input.contacts.map(c=>({...c,email:""}));
+  await assert.rejects(f.service.confirm("1000",{...input,contacts:empty}),{status:400});
+  revoke();
+  assert.equal(detail().basis,before.basis);
+  await assert.rejects(f.service.confirm("1000",input),{status:409});
+  assert.deepEqual(f.calls,[]);
+  publish();
+  const edited=f.input();
+  for (const c of edited.contacts) c.email=c.department==="Quality" ? "first@example.com" : "";
+  assert.equal((await f.service.confirm("1000",edited)).state,"sent");
+  assert.deepEqual(f.calls,[[{columnId:Number(FIELDS.status),value:destination,strict:true},
+    {columnId:Number(APPROVALS[2][1]),value:"first@example.com",strict:true}]]);
+  const [example]=f.service.learningExamples();
+  assert.deepEqual(example.suggested,["Engineering"]);
+  assert.deepEqual(example.departments,["Quality"]);
+  const view=learning.overview();
+  assert.deepEqual(view.stats.approvals,{compared:1,matched:0,corrected:1,unknown:0});
+  assert.equal(view.rules.find(r=>r.semantic).status,"conflict");
+});
+
+test("learned hints defer to a conflicting independent review and an explicit case correction",async t=>{
+  const plan={choices:[{department:"Quality",email:"first@example.com",reason:"Check inspection details."}]};
+  const {f,publish}=await learnedFixture(t,async()=>plan);
+  publish();
+  const input=f.input();
+  await f.service.generate("1000",true,{input:{basis:input.basis}});
+  const reviewed=f.service.detail("1000");
+  assert.deepEqual(reviewed.plan,plan);
+  assert.equal(reviewed.learnedRoute.conflicts,true);
+  await assert.rejects(f.service.confirm("1000",input),{status:409});
+  const corrected=await f.service.editMemory("1000",{action:"save",contacts:input.contacts,
+    reason:"Drawing only.",revision:reviewed.memory.revision});
+  assert.equal(corrected.memory.status,"case");
+  assert.equal(corrected.learnedRoute,undefined);
+  assert.deepEqual(corrected.plan,plan);
+  assert.deepEqual(f.service.learningExamples(),[]);
+  assert.deepEqual(f.calls,[]);
 });
 
 test("recommendations must cite a real rule and ECN field and choose an actual department contact",async t=>{

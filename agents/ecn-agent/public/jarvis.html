@@ -6,6 +6,7 @@
   <title>JARVIS · Command Center</title>
   <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/attention.css">
   <link rel="stylesheet" href="/approval-routing.css">
   <script type="module" src="/jarvis.js"></script>
   <link rel="stylesheet" href="/i18n.css">
@@ -17,6 +18,7 @@
     <nav aria-label="Рабочие разделы">
       <a href="/">Лист ECN</a>
       <a href="/jarvis/chat" id="chat-link" hidden>JARVIS Chat</a>
+      <a href="/jarvis/proactive" id="proactive-link" hidden>Proactive Assistant</a>
       <a href="/jarvis/control" id="control-link" hidden>Control Panel</a>
       <a href="/jarvis/learning" id="learning-link" hidden>Learning</a>
       <a href="/approvals">Согласования</a>
@@ -28,6 +30,7 @@
   <main>
     <div class="page-title"><h1>Command Center</h1><button id="refresh">Обновить</button></div>
     <div id="system" class="system" aria-label="Состояние системы">Подключение…</div>
+    <div id="attention" role="status" hidden></div>
     <p id="feedback" role="status"></p>
     <div class="workspace">
       <section class="queue" aria-labelledby="tasks-title">

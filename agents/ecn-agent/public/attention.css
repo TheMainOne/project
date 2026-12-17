@@ -1,0 +1,14 @@
+#attention:not([hidden]) {
+  display:flex; align-items:center; flex-shrink:0; gap:12px; padding:10px 15px;
+  background:#eff6ff; color:#20486a; border:1px solid #d3e3f6; border-radius:7px;
+  margin:10px 0; font-size:14px; min-width:0;
+}
+#attention[data-urgent="true"] { background:#fff6ec; color:#753b0c; border-color:#f6dabb; }
+#attention strong,#attention a { flex-shrink:0; }
+#attention a { color:#18599e; margin-left:auto; font-weight:600; }
+#attention span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.sheet-app #attention { margin:0; font-size:13px; padding:8px 20px; border-width:0 0 1px; border-radius:0; }
+@media(max-width:620px) {
+  #attention:not([hidden]) { display:grid; grid-template-columns:1fr auto; gap:4px; font-size:13px; }
+  #attention span { grid-row:2; grid-column:1/-1; }
+}

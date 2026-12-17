@@ -56,10 +56,16 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="proactive") {
+      if (!proactive || id!==undefined || !["GET","POST"].includes(req.method)) fail(404);
+      if (!proactiveEnabled) fail(403);
+      if (req.method==="POST") return sendJson(res,200,await proactive.act(await readInput(req,origin)));
+      return sendJson(res,200,proactive.overview());
+    }
     if (area==="control") {
       if (!control || id!==undefined || !["GET","POST"].includes(req.method)) fail(404);
       if (req.method==="POST") control.configure(await readInput(req,origin));
@@ -107,10 +113,21 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
       if (req.method!=="POST" || !["confirm","verify"].includes(id)) fail(404);
       const input=await readInput(req,origin);
       const keys=id==="confirm" ? ["rowId","department","basis","text"] : ["rowId","department","operationId"];
+      let verifyAttachments=false;
+      if (id==="confirm" && input && typeof input==="object" && Object.hasOwn(input,"proactiveId")) {
+        if (!fields(input,[...keys,"proactiveId","proactiveBasis"])) fail(400);
+        if (!proactiveEnabled) fail(403);
+        const item=proactive.overview().items.find(i=>i.id===input.proactiveId && i.basis===input.proactiveBasis);
+        if (!item || item.state!=="active" || item.blocked || !item.draft || item.rowId!==input.rowId ||
+            item.department!==input.department || item.reminderBasis!==input.basis) fail(409);
+        verifyAttachments=item.verifyAttachments===true;
+        delete input.proactiveId;
+        delete input.proactiveBasis;
+      }
       if (!fields(input,keys) || !keys.every(k=>typeof input[k]==="string" && input[k].trim()) ||
           !/^[1-9]\d{0,18}$/.test(input.rowId) || input.department.length>200 ||
           (id==="verify" ? !validId(input.operationId) : (!/^[a-f0-9]{64}$/.test(input.basis) || input.text.length>10000))) fail(400);
-      return sendJson(res,200,await approvalMonitor[id](input));
+      return sendJson(res,200,await approvalMonitor[id](input,{verifyAttachments}));
     }
     if (area === "archive") {
       if (!archive || command !== undefined || extra.length) fail(404);
@@ -128,6 +145,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     if (req.method === "GET") {
       if (area === "status" && !id) {
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
+          ...(proactive ? {proactive:preview()} : {}),
           ...(control ? {controlEnabled:true,learningEnabled,learningStamp:learningEnabled ? learning.stamp() : null} : {}),
           ...(chat ? {chatEnabled:true} : {}),
           ...(approvalMonitor ? {approvalMonitorEnabled:true,approvalSummary:approvalMonitor.summary()} : {}),
@@ -161,6 +179,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     fail(404);
   } catch (error) {
+    if (area==="proactive" && error.code==="PROACTIVE") return sendJson(res,error.status,{error:error.message});
     if (area==="learning" && error.code==="LEARNING") return sendJson(res,error.status,{error:error.message});
     if (area==="control" && error.status===409) return sendJson(res,409,{error:t(
       "Настройки изменились на другом устройстве. Обнови панель и проверь значения.",

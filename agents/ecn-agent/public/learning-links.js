@@ -14,7 +14,7 @@ function offerSeed(link,rowId,kind,seed) {
   link.addEventListener("click",()=>{
     if (typeof BroadcastChannel!=="function") return;
     const draft=seed({kind});
-    if (!draft?.original && !draft?.text) return;
+    if (!draft?.original && !draft?.text && !draft?.departments?.length) return;
     const id=crypto.randomUUID();
     const channel=new BroadcastChannel("ecn-learning-"+id);
     const url=new URL(link.href);
@@ -24,7 +24,7 @@ function offerSeed(link,rowId,kind,seed) {
     const timer=setTimeout(()=>channel.close(),20000);
     channel.onmessage=({data})=>{
       if (data?.rowId!==rowId || data?.kind!==kind) return;
-      channel.postMessage({original:draft.original,text:draft.text});
+      channel.postMessage({original:draft.original,text:draft.text,departments:draft.departments});
       clearTimeout(timer);
       channel.close();
     };
@@ -63,9 +63,14 @@ export function learningPanel(rowId,guidance,kinds=Object.keys(categories),seed)
   box.append(heading);
   for (const item of relevant) {
     const title=document.createElement("strong"), advice=document.createElement("p");
-    title.textContent=categories[item.kind]+" · v"+item.version;
+    title.textContent=[categories[item.kind],item.semantic?.label,"v"+item.version].filter(Boolean).join(" · ");
     advice.textContent=item.text;
     box.append(title,advice);
+    if (item.semantic) {
+      const evidence=document.createElement("small");
+      evidence.textContent=t("Примеры ECN · ","ECN examples · ")+item.sources.slice(0,5).map(s=>s.number).join(", ");
+      box.append(evidence);
+    }
   }
   if (relevant.length) {
     const note=document.createElement("small");

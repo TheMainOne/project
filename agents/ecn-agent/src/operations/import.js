@@ -390,7 +390,7 @@ export function mergeOperational(current, incoming) {
   const cloudSnapshot = main.meta.some(r => r.key === "lastSyncAt");
   const keep = old => old;
   // These user decisions have their own revisions independent of sheet sync.
-  const independent=key=>key.startsWith(CHAT_PREFIX) || key==="jarvisLearning/v1" || key==="jarvisControl/v1";
+  const independent=key=>key.startsWith(CHAT_PREFIX) || ["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key);
   merge("main", "meta", (old, row, key) => independent(old.key) ? conflict("meta", key) : row,
     local.meta.filter(row => !cloudSnapshot || independent(row.key)));
   if (!cloudSnapshot) {

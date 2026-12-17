@@ -10,6 +10,7 @@ import { isSimpleCsd, csdProposal } from "./csd-approvals.js";
 import { policyMode } from "./core/policy-engine.js";
 import { createRoutingService, routingVersion } from "./routing/service.js";
 import { createApprovalMemory } from "./approval-memory.js";
+import { dispatchEvidence, includeLearnedRoute, publicAttempt } from "./approval-learning.js";
 import { matchingPrecedents } from "./archive/analysis.js";
 import { withArchiveContacts } from "./archive/contacts.js";
 
@@ -111,11 +112,28 @@ export function approvalApi(config, fetchImpl = fetch) {
   };
 }
 
-export function createApprovals({config,store,reader,ledger,runExclusive,refresh,api=approvalApi(config),analyze=recommend,fetchImpl=fetch,requestRouting}) {
+export function createApprovals({config,store,reader,ledger,runExclusive,refresh,api=approvalApi(config),analyze=recommend,fetchImpl=fetch,requestRouting,guidance}) {
   const db = config.operations?.database("main") ?? new DatabaseSync(config.databasePath);
   db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS approval_plans (row_id TEXT PRIMARY KEY, basis TEXT NOT NULL, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS approval_dispatch(row_id TEXT PRIMARY KEY, body TEXT NOT NULL)");
   const read = id => db.prepare("SELECT basis,body FROM approval_plans WHERE row_id=?").get(id);
   const attempt = id => JSON.parse(db.prepare("SELECT body FROM approval_dispatch WHERE row_id=?").get(id)?.body || "null");
+  const learningEnabled=()=>config.jarvisEnabled && config.jarvisLearningEnabled!==false;
+  function learned(ctx,data) {
+    return learningEnabled() && guidance ? includeLearnedRoute(data,guidance(ctx.row)) : data;
+  }
+  const verified="FROM approval_dispatch WHERE json_extract(body,'$.state')='sent' AND json_type(body,'$.learning')='object'";
+  // A verified dispatch is immutable. Poll its row and timestamp without
+  // rebuilding every example or reading descriptions into the dashboard.
+  const verifiedKeys=db.prepare("SELECT row_id,json_extract(body,'$.at') AS at "+verified+" ORDER BY row_id");
+  const learningStamp=()=>learningEnabled() ? digest(verifiedKeys.all()) : "";
+  function learningExamples() {
+    if (!learningEnabled()) return [];
+    const rows=db.prepare("SELECT row_id, body "+verified).all();
+    return rows.map(({row_id,body})=>{
+      const {at,number,learning}=JSON.parse(body);
+      return {...learning,rowId:row_id,number,at};
+    });
+  }
   const claimAttempt = db.prepare("INSERT OR IGNORE INTO approval_dispatch VALUES (?,?)");
   const removeAttempt = db.prepare("DELETE FROM approval_dispatch WHERE row_id=? AND body=?");
   const jobs = new Map(), stop = new AbortController();
@@ -142,12 +160,12 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     return {row,kb,groups,version:routing ? routingVersion(base,row,config) : base};
   }
   function routeDetail(id,ctx,history) {
-    if (routing) return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,attempt:attempt(id),
+    if (routing) return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,attempt:publicAttempt(attempt(id)),
       ...routing.detail({...ctx,history:history || store.readRows()})};
     const saved = read(id);
     const routed = isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null;
     const plan = routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
-    return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:attempt(id),
+    return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:publicAttempt(attempt(id)),
       busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? t("Для рекомендаций добавь OPENAI_API_KEY в .env.","Add OPENAI_API_KEY to .env to enable recommendations.") :
       !ctx.kb.version ? t("Опубликуй базу знаний для рекомендаций.","Publish the knowledge base to enable recommendations.") : ""};
   }
@@ -173,9 +191,9 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       const base=baseDetail(id,ctx,rows);
       return decisions ? decisions.view(ctx,base,expanded) : base;
     });
-    if (language()==="ru") return canonical;
+    if (language()==="ru") return learned(ctx,canonical);
     const localized=projectedDetail(id,ctx,rows);
-    return {...canonical,plan:localized.plan,notice:localized.notice,...(routing ? {routing:localized.routing} : {})};
+    return learned(ctx,{...canonical,plan:localized.plan,notice:localized.notice,...(routing ? {routing:localized.routing} : {})});
   }
   function openDetail(id) {
     function read(decisions) {
@@ -216,7 +234,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (input?.basis !== undefined) {
       const route=withLanguage("ru",()=>routeDetail(id,ctx,history)), base=baseDetail(id,ctx,history,route);
       const current=memory ? memory.view(ctx,base) : base;
-      if (input.basis !== current.basis) fail(409,"Маршрут или история назначений изменились. Открой актуальную версию.");
+      if (input.basis !== learned(ctx,current).basis) fail(409,"Маршрут или история назначений изменились. Открой актуальную версию.");
       input={...input,basis:route.basis};
     }
     if (routing) return routing.generate({...ctx,history:history || store.readRows()},manual,{input,beforeRequest});
@@ -259,7 +277,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (existing) fail(409,"Эта отправка уже зарегистрирована. Проверь результат.");
     const emails = selectedApprovalEmails(ctx.groups,input.contacts);
     let live;
-    const checkAttachments=routing || initial.memory?.record;
+    const checkAttachments=routing || initial.memory?.record || initial.learnedRoute;
     if (checkAttachments) {
       await routing?.verifyFiles(ctx);
       live=await reader.readActionContext(id);
@@ -286,6 +304,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (config.operations) await config.operations.refresh();
     if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
+      ...(learningEnabled() ? {learning:dispatchEvidence(ctx,initial,emails)} : {}),
       ...(operationId ? {operationId} : {})};
     const claim = () => {
       const current=detail(id);
@@ -305,7 +324,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const record = attempt(id);
     if (!record) fail(404,"Нет отправки для сверки.");
     if (operationId && record.operationId !== operationId) fail(409,"Запись об отправке принадлежит другому подтверждению.");
-    if (record.state === "sent") return record;
+    if (record.state === "sent") return publicAttempt(record);
     const live = await api.read(id);
     if (config.operations) await config.operations.refresh();
     if (live.row.ecnNumber !== record.number || live.row.status !== destination || !directory(live.row,live.columns).every((g,i) => g.current === record.emails[i]))
@@ -314,14 +333,14 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     record.state = "sent";
     if (!db.prepare("UPDATE approval_dispatch SET body=? WHERE row_id=? AND body=?").run(JSON.stringify(record),id,original).changes) {
       const current = attempt(id);
-      if (JSON.stringify(current) === JSON.stringify(record)) return current;
+      if (JSON.stringify(current) === JSON.stringify(record)) return publicAttempt(current);
       fail(409,"Запись об отправке изменилась во время сверки.");
     }
     store.addEvent("approval_sent","Список согласующих подтверждён в Smartsheet для " + record.number + ".",id);
-    return record;
+    return publicAttempt(record);
   }
   return {
-    detail, openDetail, generate, getAttempt:attempt,
+    detail, openDetail, generate, getAttempt:id=>publicAttempt(attempt(id)), learningExamples, learningStamp,
     memoryRules,
     editMemory:(id,input)=>runExclusive(async ()=>{
       await mutateMemory(decisions=>{
@@ -358,7 +377,8 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
           ctx.library=archive;
           const data=detail(row.id,ctx,rows);
           archive=ctx.library;
-          const readyRoute=data.memory?.record ? data.memory.status!=="review" : data.plan?.choices?.length;
+          const readyRoute=data.memory?.record ? data.memory.status!=="review" :
+            data.plan?.choices?.length || (data.learnedRoute && !data.learnedRoute.conflicts);
           if(readyRoute && !data.attempt)ready.push({rowId:row.id,basis:data.basis});
         } catch(error){
           if(error.status!==409)onUnavailable();

@@ -2,6 +2,7 @@ import { t as ui, locale, calendarDate } from "./i18n.js";
 import { approvalForm } from "./approval-form.js";
 import { routingPanel } from "./approval-routing.js";
 import { learningPanel } from "./learning-links.js";
+import { showAttention } from "./attention.js";
 
 const el = id => document.getElementById(id);
 const labels = {
@@ -81,6 +82,7 @@ function queue() {
   el("tasks").replaceChildren(...(items.length ? items : [node("p", el("filter").value ? ui("Подходящих задач нет.", "No matching tasks.") : ui("Задач пока нет.", "No tasks yet."))]));
 }
 function showSystem(status) {
+  showAttention(status.proactive);
   el("chat-link").hidden=!status.chatEnabled;
   el("control-link").hidden=!status.controlEnabled;
   el("control-link").textContent=ui("Управление","Control Panel");

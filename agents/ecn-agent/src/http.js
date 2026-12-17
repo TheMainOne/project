@@ -16,11 +16,26 @@ function smartsheetErrorStatus(error) {
   return ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
 }
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor, control, learning }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor, control, learning, proactive }) {
   const chat = jarvis && store?.chat && config.jarvisChatEnabled !== false
     ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,learning}) : null;
   const chatAvailable=()=>chat && control?.value("chat")!=="disabled";
   const learningAvailable=()=>learning && config.jarvisLearningEnabled!==false;
+  const proactiveAvailable=()=>proactive && config.jarvisProactiveEnabled!==false;
+  let cachedPreview;
+  function preview() {
+    if (!proactiveAvailable()) return null;
+    // Dashboard polling should not rescan every discussion on every request.
+    // Detailed reviews and actions always inspect the current snapshot.
+    try {
+      const key=JSON.stringify([language(),store.getMeta("lastSyncAt"),store.getMeta("paused"),monitor.status().state,
+        store.shared.revision("jarvisProactive/v1"),config.jarvisApprovalMonitorEnabled,config.jarvisApprovalRemindersEnabled]);
+      if (!cachedPreview || cachedPreview.key!==key || Date.now()>=cachedPreview.expires) {
+        cachedPreview={key,expires:Date.now()+15000,data:proactive.preview()};
+      }
+      return cachedPreview.data;
+    } catch {return {unavailable:true};}
+  }
   function withGuidance(id,data) {
     if (!data || !learningAvailable()) return data;
     const row=store.row(id);
@@ -29,6 +44,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
   const files = new Map([
     ["/i18n.js", ["i18n.js", "text/javascript; charset=utf-8"]],
     ["/learning-links.js", ["learning-links.js", "text/javascript; charset=utf-8"]],
+    ["/attention.js", ["attention.js", "text/javascript; charset=utf-8"]],
+    ["/attention.css", ["attention.css", "text/css; charset=utf-8"]],
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
@@ -50,7 +67,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
-    for (const [name,service] of [["control",control],["learning",learning]]) {
+    for (const [name,service] of [["control",control],["learning",learning],["proactive",proactive]]) {
       if (!service) continue;
       files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
       files.set("/"+name+".js",[name+".js","text/javascript; charset=utf-8"]);
@@ -129,6 +146,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
 
   async function serve(req,res,url,origin) {
       res.setHeader("Content-Language",language());
+      if (proactive && req.method==="POST" && url.pathname.startsWith("/api/"))
+        res.once("finish",()=>{cachedPreview=undefined;});
       if (url.pathname==="/api/language" && req.method==="POST") {
         if (req.headers.origin!==origin || req.headers["x-ecn-ui"]!=="1") return sendJson(res,403,{error:"Используй локальную панель."});
         if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
@@ -149,6 +168,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       if (jarvis && url.pathname.startsWith("/api/jarvis/")) {
         if (learningAvailable() && url.pathname.startsWith("/api/jarvis/learning")) await config.knowledgeSource?.refresh();
         return await serveJarvisApi({req,res,url,origin,sendJson,jarvis,telegram,control,learning,withGuidance,
+          proactive,proactiveEnabled:Boolean(proactiveAvailable()),preview,
           learningEnabled:Boolean(learningAvailable()),
           archive:config.jarvisArchiveEnabled===false ? null : archive,
           approvalMonitor:config.jarvisApprovalMonitorEnabled===false ? null : approvalMonitor,
@@ -173,6 +193,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           jarvisEnabled: Boolean(jarvis),
           chatEnabled: Boolean(chatAvailable()),
           controlEnabled: Boolean(control),
+          ...(proactive ? {proactive:preview()} : {}),
           learningEnabled: Boolean(learningAvailable()),
           learningStamp: learningAvailable() ? learning.stamp() : null,
           sapPlanEnabled: Boolean(sap),
