@@ -89,7 +89,11 @@ function showSystem(status) {
   el("learning-link").hidden=!status.learningEnabled;
   el("learning-link").textContent=ui("Обучение","Learning");
   el("rules-link").hidden=!status.rulesEnabled;
+  el("implementation-link").hidden=!status.implementationEnabled;
+  el("implementation-link").textContent=ui("Дополнительные действия","Implementation Intelligence");
   el("rules-link").textContent=ui("Правила согласования","Approval Rules Center");
+  el("shadow-link").hidden=!status.shadowEnabled;
+  el("shadow-link").textContent=ui("Точность прогнозов","Shadow Mode");
   el("archive-link").hidden=!status.archiveEnabled;
   el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
   const monitor = {needs_token:ui("нужен токен", "token required"), error:ui("ошибка", "error"), syncing:ui("синхронизация", "syncing"), paused:ui("пауза", "paused"), watching:ui("наблюдение", "monitoring")};
@@ -340,6 +344,11 @@ function drawTask(task, actions) {
   const row=node("a",ui("Открыть строку ECN", "Open ECN row"));row.href="/?row="+encodeURIComponent(task.rowId);
   const content=[node("h2",task.description || "ECN "+task.ecnNumber),tag(task.status),
     node("p",[task.agent,ui("Обновлено ", "Updated ")+when(task.updatedAt),ui("Попыток ", "Attempts · ")+task.attempts].join(" · "),"muted"),row];
+  if (system.implementationEnabled && task.status!=="STALE" && task.ecnNumber) {
+    const link=node("a",ui("Дополнительные действия","Implementation Intelligence"));
+    link.href="/jarvis/implementation?rowId="+encodeURIComponent(task.rowId);
+    content.push(node("span"," · "),link);
+  }
   if (system.chatEnabled && task.status!=="STALE") {
     const chat=node("a",ui("Спросить JARVIS об этой ECN", "Ask JARVIS about this ECN"));
     chat.href="/jarvis/chat?rowId="+encodeURIComponent(task.rowId);

@@ -11,6 +11,29 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Implementation Intelligence
+
+Open [Implementation Intelligence](http://127.0.0.1:4310/jarvis/implementation) from Command Center, Learning or an active ECN. It uses the published MongoDB knowledge base and requires JARVIS, Learning, Archive and access to the ECN Archive sheet and its discussions.
+
+1. **Analyze archive and discussions** reads rows, threads and replies on demand. It checks pagination and the sheet version before saving. If a scan fails, the previous study remains available. The study uses closed ECNs with a number and description, excluding duplicate numbers. Comment totals cover the closed requests before deduplication.
+2. Filter by topic, action and site. Review Planning, Purchasing, Pricing, customer notification, drawings, packaging specifications, Cost Roll and SAP. Expand a case to see its timeline, supporting excerpts and source link. Undated events remain undated.
+3. Local English and Russian patterns check the description, both update columns, conversations and structured fields. Each ECN contributes once per action. A request and its completion count separately in the timeline. A joint Purchasing/Planning flag does not identify the reviewer. Notification approval alone cannot establish delivery. Missing evidence, explicit waivers and conflicts have separate states. Check the sources for each decision.
+4. An actionable suggestion requires at least three distinct single-topic cases with supporting evidence in the selected scope. Mixed work, manual topics and the joint flag require individual review. Check frequency and exceptions. Approve, reject or revoke each suggestion with a reason. Changed evidence suspends previous decisions for review.
+5. Select an **Active ECN** for assigned Pre-Approval departments, additional actions and links for closure checks. The ECN's own evidence and site decisions take priority. Approved suggestions prompt a manual check. The module sends no messages and makes no changes in Smartsheet or SAP.
+
+Analysis runs without model calls. MongoDB retains case descriptions, action signals, short excerpts and source links. The `kb_state` pointers `implementationStudy` and `implementationReview` reference the study and decision log independently of procedures, precedents and Pre-Approval rules.
+
+## Approval Simulator and Shadow Mode
+
+In the [Approval Rules Center](http://127.0.0.1:4310/jarvis/rules), select a topic, open **Simulator**, choose departments and click **Test rule against archive**. You can also test a draft directly from the editor. The simulator uses the latest saved archive study. Publishing a rule requires separate confirmation.
+
+- For a narrow rule, select eligible cases. Broaden the sample to single-topic requests or all verified ECNs in the current scope. The archive may lack the original conversations and attachments.
+- Compare the proposed departments with actual Pre-Approvals by year. Inspect individual cases for missed and extra departments. A separate benchmark tests the most common route from earlier years on the latest archive year. A tie or missing sample leaves the benchmark unscored.
+
+Open [Shadow Mode](http://127.0.0.1:4310/jarvis/shadow) from Command Center or Learning. With JARVIS Learning enabled, it records the first available forecast for each numbered ECN in Initial Review. Existing preparation settings and AI limits apply. Forecasts use the agent's operations store, under `meta` in `ecn_operations` when using MongoDB.
+
+Only dispatches through the agent with verified Smartsheet status and approvers count. Monthly results use verification time in UTC. Changing the person within a department preserves a match. Updated ECNs before dispatch, preassigned contacts and decisions without a prior forecast are excluded. Past dispatches receive no retrospective predictions. Both tools leave Smartsheet unchanged and never send approvals.
+
 ## Intelligent Learning 3.0 · Approval Rules Center
 
 Open [Approval Rules Center](http://127.0.0.1:4310/jarvis/rules) from Command Center or Learning. This feature uses the shared MongoDB knowledge store, a published knowledge base and the enabled JARVIS, Learning and Archive modules.

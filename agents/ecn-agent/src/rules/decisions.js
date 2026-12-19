@@ -44,18 +44,27 @@ function asRule(event) {
       en:"Route confirmed in the Approval Rules Center. "+event.reason+" · Archive matches "+sample+" · Topic examples ECN "+examples}};
 }
 
+// Shared by live routing and historical simulations. Archive cases already
+// have normalized attributes and a topic, but no initial conversation state.
+export function specificRules(events,id,attrs) {
+  const matching=events.filter(e=>e.id===id && matchesScope(attrs,e.scope));
+  return matching.filter(e=>!matching.some(other=>other!==e &&
+    Object.keys(other.scope).length>Object.keys(e.scope).length && matchesScope(other.scope,e.scope)));
+}
+export function additionalInstructions(description) {
+  const additional=/\b(?:and|then|plus|along with|as well as)\s+(?:please\s+)?(?:change|update|replace|modify|remove|revise|discontinue|reactivate|notify|send|correct)\b/;
+  return additional.test(clean(description));
+}
+
 // Suggestions never transmit a contact. Conflicting scopes and extra
 // instructions require a person to reconcile the work before dispatch.
 export function reviewedDecision(row,events) {
   if (!events.length || clean(row.status)!=="initial review" || !clean(row.ecnNumber)) return null;
   const {id,mixed}=classify(row), attrs=dimensions(row);
-  const matching=events.filter(e=>e.id===id && matchesScope(attrs,e.scope));
-  if (!matching.length) return null;
-  const specific=matching.filter(e=>!matching.some(other=>other!==e &&
-    Object.keys(other.scope).length>Object.keys(e.scope).length && matchesScope(other.scope,e.scope)));
+  const specific=specificRules(events,id,attrs);
+  if (!specific.length) return null;
   const event=specific[0];
-  const additional=/\b(?:and|then|plus|along with|as well as)\s+(?:please\s+)?(?:change|update|replace|modify|remove|revise|discontinue|reactivate|notify|send|correct)\b/;
-  const manual=mixed || specific.length!==1 || additional.test(clean(row.description)) ||
+  const manual=mixed || specific.length!==1 || additionalInstructions(row.description) ||
     !!row.fields?.some(f=>/^comments?\s*\/\s*updates$/i.test(f.title?.trim()) && clean(f.value)) ||
     !!row.discussions?.some(d=>d.comments?.length) ||
     !!row.approvals?.some(a=>a.contacts?.length && !event.departments.includes(a.department)) ||

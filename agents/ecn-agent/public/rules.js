@@ -28,7 +28,7 @@ const axisNames={site:t("Площадка","Site"),customer:t("Заказчик"
 const scopeText=v=>Object.entries(v).map(([k,s])=>axisNames[k]+" · "+s).join(" / ") || t("Вся тема","Whole topic");
 const states={approved:t("Утверждено","Approved"),existing:t("Действует","In use"),pending:t("На проверке","Pending"),
   manual:t("Ручной разбор","Manual review"),rejected:t("Отклонено","Rejected"),stale:t("Пересмотр","Revisit"),revoked:t("Отозвано","Revoked")};
-const tabs={route:t("Маршрут","Route"),history:t("Статистика","Statistics"),matrix:t("Матрица","Matrix"),
+const tabs={route:t("Маршрут","Route"),simulator:t("Симулятор","Simulator"),history:t("Статистика","Statistics"),matrix:t("Матрица","Matrix"),
   examples:t("Примеры","Examples"),people:t("Согласующие","Approvers"),events:t("Решения","Decisions")};
 function options(select,entries,title) {
   select.replaceChildren(...Object.entries(entries).map(([value,text])=>new Option(text,value)));
@@ -48,7 +48,7 @@ options(el("sort"),{size:t("По числу ECN","Most cases"),agreement:t("По
 const badge=status=>node("span",states[status],"badge "+status);
 const stateOf=s=>s.mode==="review" ? s.status : s.mode;
 const sample=()=>({query:"",filter:"",page:0});
-let data,topic,detail,scope={},search=sample(),tab="route",action,busy=false;
+let data,topic,detail,scope={},search=sample(),tab="route",action,busy=false,trial;
 const isSame=event=>Object.keys(axisNames).every(k=>scope[k]===event.scope[k]);
 const existing=()=>detail.decisions.find(isSame);
 function message(text="",error=false) {
@@ -118,6 +118,11 @@ function topics() {
 }
 async function select(item,filters={},examples=sample(),target=tab) {
   const result=await api("/inspect",{token:data.token,id:item.id,scope:filters,...examples});
+  if (topic?.id!==item.id || trial?.token!==data.token) trial=undefined;
+  else if (trial && Object.keys(axisNames).some(k=>scope[k]!==filters[k])) {
+    if (target!=="simulator") trial=undefined;
+    else trial={token:data.token,departments:trial.departments};
+  }
   topic=item; scope=filters; search=examples; detail=result; tab=target;
   history.replaceState(null,"","#"+topic.id);
   for (const b of el("topics").children) b.setAttribute("aria-current",String(b.dataset.topic===topic.id));
@@ -149,7 +154,7 @@ function render() {
   if (topic.mode==="review") {
     if (approved) actions.append(button(t("Отозвать","Revoke"),()=>edit("revoke"),"danger"));
     else if (detail.valid && current?.status!=="rejected") actions.append(button(t("Отклонить","Reject"),()=>edit("reject")));
-    if (detail.single) actions.append(button(approved ? t("Изменить правило","Edit rule") : t("Проверить и утвердить","Review and approve"),()=>edit("approve"),"primary"));
+    if (tab!=="simulator" && detail.single) actions.append(button(approved ? t("Изменить правило","Edit rule") : t("Проверить и утвердить","Review and approve"),()=>edit("approve"),"primary"));
   }
   const status=topic.mode==="review" ? (current?.status || (detail.single ? "pending":"manual")) : topic.mode;
   const title=group("",group("chips",node("span",topic.type,"eyebrow"),badge(status)),node("h2",topic.title[language]),
@@ -183,7 +188,7 @@ function render() {
     return b;
   }));
   el("content").replaceChildren();
-  ({route,history:statistics,matrix,people,examples,events})[tab]();
+  ({route,simulator,history:statistics,matrix,people,examples,events})[tab]();
 }
 function section(title,caption) {
   const box=node("section");
@@ -212,6 +217,7 @@ function route() {
     t("Правило можно применить только к запросам без дополнительных условий. Таких примеров · ",
       "Only requests without additional conditions can use this rule. Eligible examples · ")+detail.single,"foot"));
   const links=group("buttons");
+  if (top) links.append(button(testLabel,()=>openSimulator()));
   if (top && top.count<detail.valid) links.append(button(t("Другие маршруты","Other routes")+" · "+(detail.valid-top.count),openExamples("exceptions")));
   if (detail.excluded) links.append(button(t("Исключённые ECN","Excluded ECNs")+" · "+detail.excluded,openExamples("excluded")));
   if (detail.matrix.length) links.append(button("Δ DWKID-7206 · "+detail.matrixDifferences,()=>{tab="matrix";render();}));
@@ -340,31 +346,197 @@ function events() {
     box.append(card);
   }
 }
-function edit(mode) {
+const testLabel=t("Проверить правило на архиве","Test rule against archive");
+const reasons={
+  mixed:t("Несколько условий","Mixed requests"),manual:t("Ручной разбор","Manual review"),
+  additional:t("Дополнительная работа","Additional tasks"),conflict:t("Пересечение правил","Overlapping rules"),
+  narrower:t("Более узкое правило","More specific rule"),
+};
+const outcomes={differences:t("Все расхождения","All differences"),missed:t("Пропущены отделы","Missing departments"),
+  extra:t("Лишние отделы","Extra departments"),matched:t("Совпадения","Matches"),all:t("Все примеры","All examples")};
+function departmentChoices(id,initial) {
+  const choices=group("department-choices");choices.id=id;
+  for (const d of detail.breakdown) {
+    const field=node("label"),input=node("input");
+    input.type="checkbox";input.checked=initial.includes(d.name);input.value=d.name;
+    field.append(input,node("span",d.name));choices.append(field);
+  }
+  return choices;
+}
+function openSimulator(draft) {
+  if (draft) trial=draft;
+  tab="simulator";
+  render();
+  if (trial.departments.length) runTrial();
+  el("tabs").scrollIntoView({block:"nearest"});
+}
+function simulator() {
+  const current=existing(),routes=detail.singleRoutes.length ? detail.singleRoutes : detail.variants;
+  const leading=routes[0]?.count!==routes[1]?.count ? routes[0]?.departments : [];
+  const initial=detail.existing || (current?.status==="approved" ? current.departments : leading);
+  trial ??={token:data.token,departments:initial};
+  trial.sample ??=topic.mode==="manual" || !detail.single ? "all":"eligible";
+  const controls=section(t("Симулятор согласования","Approval Simulator"),
+    t("Выбери отделы для сравнения с архивными Pre-Approval. Проверка не меняет правила и не отправляет ECN.",
+      "Choose departments to compare with archived Pre-Approvals. Testing never changes rules or sends an ECN."));
+  const choices=departmentChoices("simulate-choices",trial.departments);
+  const selection=options(node("select"),{eligible:t("Подходящие под правило","Eligible cases"),
+    single:t("Без смешанных запросов","Single-topic requests"),
+    all:t("Все проверенные по фильтрам","All verified in scope")},t("Выборка для сравнения","Comparison sample"));
+  selection.id="simulate-sample";selection.value=trial.sample;
+  const run=button(testLabel,()=>runTrial(),"primary");run.id="simulate-run";run.disabled=!trial.departments.length;
+  const result=node("section");result.id="simulation";result.setAttribute("aria-live","polite");
+  controls.append(choices,group("line",selection,run));
+  el("content").append(result);
+  choices.onchange=selection.onchange=()=>{
+    trial.departments=[...choices.querySelectorAll("input:checked")].map(c=>c.value);
+    trial.sample=selection.value;
+    trial.result=null;result.replaceChildren();
+    run.disabled=!trial.departments.length;
+  };
+  if (trial.result) showTrial(trial.result);
+}
+function runTrial(options={}) {
+  return work(async()=>{
+    trial.result=await api("/simulate",{token:trial.token,id:topic.id,scope,departments:trial.departments,
+      sample:trial.sample,...options});
+    showTrial(trial.result);
+    el(options.filter ? "trial-examples":"simulation").scrollIntoView({block:"nearest"});
+  },t("Сравниваю маршрут с архивом…","Comparing the route with archived ECNs…"));
+}
+const yearLabel=value=>value==="unknown" ? t("Год неизвестен","Unknown year") : value;
+function showTrial(result) {
+  const {summary:s,years,benchmark,proposal,exceptions}=result;
+  const container=el("simulation");
+  const scopeInfo=t("Подходит под правило · ","Eligible · ")+ratio(result.eligible,result.valid)+
+    t("  /  Неполные или повторы · ","  /  Incomplete or duplicate · ")+result.excluded;
+  const header=group("line",node("h3",t("Сравнение с архивом","Archive comparison")),node("small","ECN Archive · v"+result.version));
+  if (topic.mode==="review" && detail.single) {
+    const review=button(t("Перейти к утверждению","Review for approval"),()=>edit("approve",trial));
+    review.id="simulate-edit";
+    header.append(review);
+  }
+  container.replaceChildren(header,tags(proposal,"good"),label(scopeInfo,"foot"));
+  const warnings=Object.entries(exceptions).filter(([,n])=>n).map(([key,n])=>reasons[key]+" · "+n);
+  if (warnings.length) container.append(tags(warnings,"warning"));
+  const explanation={
+    all:t("Ниже учтены все проверенные ECN по фильтрам, включая запросы, к которым правило не применяется.",
+      "Results below include all verified ECNs in scope, even those the rule would skip."),
+    single:t("Из проверенных ECN исключены только смешанные запросы. Так можно повторить исходное сравнение без проверки приоритета правил.",
+      "Only mixed requests are excluded from verified cases. This reproduces the original comparison without rule priority checks."),
+    eligible:t("Применимость оценена по полям заявки и текущим правилам. Исходные обсуждения и назначения не восстанавливаются.",
+      "Eligibility uses request fields and current rules. Original conversations and assignments cannot be reconstructed."),
+  };
+  container.append(label(explanation[result.sample],"foot"));
+  if (topic.mode==="review" && result.single>result.eligible) {
+    const matches=singleMatches(proposal);
+    container.append(label(t(
+      "Окно утверждения показывает "+ratio(matches,result.single)+" совпадений по заявкам с одной темой. Под правило подходит "+fmt(result.eligible)+" ECN. При проверке применимости исключаются заявки с дополнительными заданиями, более узкими или пересекающимися правилами.",
+      "The approval dialog shows "+ratio(matches,result.single)+" matches among all single-topic requests. Only "+fmt(result.eligible)+" ECNs are eligible after excluding additional tasks, more specific rules or overlapping rules."),"callout warn"));
+  }
+  if (!s.count) {
+    container.append(label(t("Подходящих примеров нет. Выбери все проверенные ECN или измени фильтры.",
+      "No qualifying examples. Try all verified ECNs or change the scope."),"callout warn"));
+    return;
+  }
+  container.append(group("simulation-counts",
+    metric(pc(s.matched,s.count),t("Совпали отделы","Exact matches"),ratio(s.matched,s.count)+" ECN"),
+    metric(s.missed,t("С пропусками","With omissions"),pc(s.missed,s.count)+" ECN"),
+    metric(s.extra,t("С лишними","With extras"),pc(s.extra,s.count)+" ECN")),
+    label(t("Один ECN может содержать оба вида расхождений. Совпадение с архивом не гарантирует правильность маршрута.",
+      "One ECN may have both kinds of differences. Archive agreement does not guarantee a correct route."),"foot"));
+  if (s.departments.length) {
+    const errors=group("simulation-errors");
+    for (const [key,title] of [["missed",t("В архиве участвовали","Missing from proposal")],["extra",t("Лишние в предложении","Extra in proposal")]]) {
+      const entries=s.departments.filter(d=>d[key]).sort((a,b)=>b[key]-a[key]).map(d=>d.name+" · "+d[key]);
+      if (entries.length) errors.append(group("",node("b",title),tags(entries,key==="missed" ? "warning" : "")));
+    }
+    container.append(errors);
+  }
+  const table=node("table",null,"simulation-years");
+  table.append(node("caption",t("Совпадения по году ECN","Agreement by ECN year")));
+  const headings=table.createTHead().insertRow();
+  for (const col of [t("Год","Year"),t("Совпали","Matched"),t("Доля","Share"),t("Пропуски","Missed"),t("Лишние","Extra")])
+    headings.append(node("th",col));
+  const rows=table.createTBody();
+  for (const y of years) {
+    const row=rows.insertRow();
+    row.append(node("th",yearLabel(y.year)),node("td",ratio(y.matched,y.count)),node("td",pc(y.matched,y.count)),
+      node("td",y.missed),node("td",y.extra));
+  }
+  container.append(table);
+  if (benchmark) {
+    const {year,older,latest,departments,matched,frequency}=benchmark;
+    const card=group("simulation-reference",node("b",t("Отдельная проверка по прошлым годам","Prior-year comparison")));
+    if (departments) {
+      card.append(label(t("Самый частый маршрут до "+year+" года","Most frequent route before "+year)+" · "+ratio(frequency,older)),tags(departments));
+    } else card.append(label(older ? t("За прошлые годы несколько маршрутов одинаково часты.","Several prior routes are tied.") :
+      t("Нет примеров за предыдущие годы.","No examples in previous years.")));
+    if (!latest) card.append(label(t("За "+year+" год нет примеров в этой выборке.","No cases in this sample for "+year+".")));
+    if (matched!==null) card.append(node("b",t("Совпадения в ","Matches in ")+year+" · "+ratio(matched,latest)+" ECN ("+pc(matched,latest)+")"));
+    container.append(card);
+  }
+  container.append(simulationExamples(result));
+}
+function simulationExamples(result) {
+  const {years,filter,year,page,size,total}=result;
+  const box=group("");box.id="trial-examples";
+  const type=options(node("select"),outcomes,t("Результат проверки","Outcome"));
+  const period=options(node("select"),{"":t("Все годы","All years")},t("Год ECN","ECN year"));
+  for (const y of years) period.add(new Option(yearLabel(y.year),y.year));
+  period.value=year;type.value=filter;
+  const loadPage=page=>runTrial({page,filter:type.value,year:period.value});
+  period.onchange=type.onchange=()=>loadPage(0);
+  box.append(group("line",node("h3",t("Примеры","Examples")+" · "+total),group("buttons",type,period)));
+  for (const row of result.examples) {
+    const link=node(row.link ? "a":"b","ECN "+row.number+(row.link ? " ↗" : ""));
+    if (row.link) {link.href=row.link;link.rel="noopener noreferrer";link.target="_blank";}
+    const card=group("record",group("line",link,node("small",reasons[row.exception] || "")),node("p",row.description),
+      group("chips",node("small",t("В архиве","Archived")),tags(row.route)));
+    if (row.missed.length) card.append(group("chips",node("small",t("Пропущены","Missed")),tags(row.missed,"warning")));
+    if (row.extra.length) card.append(group("chips",node("small",t("Лишние","Extra")),tags(row.extra)));
+    box.append(card);
+  }
+  if (!total) box.append(label(t("Для выбранного результата и года примеров нет.","No cases for this outcome and year."),"foot"));
+  if (total>size) {
+    const prev=button(t("Назад","Previous"),()=>loadPage(page-1)),next=button(t("Далее","Next"),()=>loadPage(page+1));
+    prev.disabled=!page;next.disabled=(page+1)*size>=total;
+    box.append(group("line",prev,node("b",ratio(page+1,Math.ceil(total/size))),next));
+  }
+  return box;
+}
+function singleMatches(selected) {
+  return detail.singleRoutes.find(v=>v.departments.join("|")===selected.join("|"))?.count || 0;
+}
+function edit(mode,draft) {
   action=mode;
   const current=existing();
   const names={approve:t("Утвердить рекомендацию","Approve recommendation"),revoke:t("Отозвать правило","Revoke rule"),reject:t("Отклонить предложение","Reject proposal")};
   el("decision-title").textContent=names[mode];
   el("submit").textContent=names[mode];
-  el("reason").value=mode==="approve" && current?.status==="approved" ? current.reason : "";
+  el("reason").value=draft?.reason ?? (mode==="approve" && current?.status==="approved" ? current.reason : "");
   el("error").textContent="";
   const box=el("decision-body");
   box.replaceChildren(node("b",topic.type+" · "+topic.title[language]),label(scopeText(scope)));
   if (mode==="approve") {
-    const choices=group("");choices.id="choices";
     const common=detail.singleRoutes[0];
-    const initial=current?.status==="approved" ? current.departments :
-      (common.count*2<=detail.single ? [] : common.departments);
+    const initial=draft?.departments ?? (current?.status==="approved" ? current.departments :
+      (common.count*2<=detail.single ? [] : common.departments));
     box.append(label(t("Выбери обязательные отделы для рекомендаций по запросам без дополнительных условий. Более узкое правило имеет приоритет.",
       "Choose required departments for suggestions on single requests. A more specific rule takes priority.")));
-    for (const d of detail.breakdown) {
-      const field=node("label"),input=node("input");input.type="checkbox";input.checked=initial.includes(d.name);input.value=d.name;
-      field.append(input,node("span",d.name));choices.append(field);
-    }
+    const choices=departmentChoices("choices",initial);
+    const test=button(testLabel,()=>{
+      if (busy) return;
+      const departments=selection(),reason=el("reason").value;
+      el("decision").close();
+      openSimulator({token:data.token,departments,reason});
+    });
+    test.id="simulate-draft";
     const evidence=group(""), note=group("");
     function update() {
       const selected=selection();
-      const matched=detail.singleRoutes.find(v=>v.departments.join("|")===selected.join("|"))?.count || 0;
+      test.disabled=!selected.length;
+      const matched=singleMatches(selected);
       evidence.replaceChildren(label(t("Точное совпадение в простых запросах · ","Exact matches among single requests · ")+ratio(matched,detail.single),
         matched && matched>detail.single/2 ? "callout":"callout warn"));
       note.replaceChildren();
@@ -381,7 +553,7 @@ function edit(mode) {
       }
     }
     choices.onchange=update;
-    box.append(choices,evidence,note);
+    box.append(choices,test,evidence,note);
     update();
   }
   box.append(label(t("Решение сохранится в MongoDB. Отправка ECN и выбор сотрудников остаются за тобой.",

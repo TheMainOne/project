@@ -6,6 +6,7 @@ import { activeCoordinatorRules } from "../routing/coordinator.js";
 import { APPROVALS } from "../smartsheet.js";
 import { buildStudy, compareMatrix, describe, subset, topicSummary } from "./analysis.js";
 import { currentRules, ruleKey, scopeOf } from "./decisions.js";
+import { simulateRule } from "./simulation.js";
 import { revision, topicById } from "./topics.js";
 
 const invalid=()=>{throw Object.assign(new Error(),{status:400});};
@@ -71,6 +72,16 @@ export function createRuleCenter({config,store,reader,now=Date.now}) {
       decisions:latest(currentRules(review),topic.id),history:latest(review?.events || [],topic.id).reverse(),
       hasDirectory:[...directory.values()].some(list=>list.length)};
   }
+  async function simulate(input) {
+    if (!input || typeof input!=="object" || Array.isArray(input)) invalid();
+    const departments=canonicalDepartments(input.departments);
+    const {sample="eligible",filter="differences",page=0,year=""}=input;
+    if (!departments?.length || !["eligible","single","all"].includes(sample) ||
+        !["differences","matched","missed","extra","all"].includes(filter) ||
+        !Number.isSafeInteger(page) || page<0 || page>100000 ||
+        typeof year!=="string" || (year && year!=="unknown" && !/^20\d{2}$/.test(year))) invalid();
+    return simulateRule(await selected(input),departments,{sample,filter,page,year});
+  }
   async function decide(input) {
     const {head,study,review,topic,scope}=await selected(input);
     const {action,reason}=input;
@@ -130,5 +141,5 @@ export function createRuleCenter({config,store,reader,now=Date.now}) {
     } finally {busy=false;}
     return list();
   }
-  return {list,inspect,decide,scan};
+  return {list,inspect,simulate,decide,scan};
 }

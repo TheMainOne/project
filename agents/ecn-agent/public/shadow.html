@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Shadow Mode</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/shadow.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/shadow.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav aria-label="Рабочие разделы">
+      <a href="/jarvis">Command Center</a>
+      <a href="/jarvis/learning" id="learning">Learning</a>
+      <a href="/approvals">На согласование</a>
+      <a href="/">Лист ECN</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div>
+        <div id="subtitle" class="eyebrow"></div>
+        <h1>Shadow Mode</h1>
+      </div>
+      <div class="buttons">
+        <span id="mode" hidden></span>
+        <button type="button" id="refresh">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v6h-6 M20 10a8.2 8.2 0 1 0 -1 6"/></svg>
+          Обновить
+        </button>
+      </div>
+    </div>
+    <p id="intro"></p>
+    <p id="notice" role="status"></p>
+    <section id="disabled" class="panel" hidden>
+      <h2 id="disabled-title"></h2>
+      <a href="/jarvis/control" id="settings"></a>
+    </section>
+    <div id="dashboard" hidden>
+      <section id="totals" class="panel"></section>
+      <section id="guide" class="panel" hidden>
+        <h2 id="guide-title"></h2>
+        <ol id="steps"></ol>
+        <a href="/approvals" id="open-approvals"></a>
+      </section>
+      <div id="insights" hidden>
+        <section class="panel">
+          <h2 id="monthly-title"></h2>
+          <p class="hint" id="monthly-note"></p>
+          <div id="monthly"></div>
+        </section>
+        <section class="panel">
+          <h2 id="dept-title"></h2>
+          <p class="hint" id="dept-note"></p>
+          <div id="departments"></div>
+        </section>
+      </div>
+      <section id="ledger" class="panel" aria-labelledby="ledger-title">
+        <div class="queue-heading">
+          <h2 id="ledger-title" tabindex="-1"></h2>
+          <small id="count" role="status"></small>
+        </div>
+        <div class="filters">
+          <input type="search" id="search" autocomplete="off">
+          <select id="status"></select>
+          <select id="source"></select>
+          <select id="month"></select>
+          <button type="button" id="reset"></button>
+        </div>
+        <button type="button" id="dept-filter" hidden></button>
+        <div class="head" aria-hidden="true">
+          <span>ECN</span><span id="forecast-column"></span><span id="result-column"></span><span id="detail-column"></span>
+        </div>
+        <div id="entries"></div>
+        <div id="pagination" hidden>
+          <button type="button" id="previous"></button>
+          <span id="page"></span>
+          <button type="button" id="next"></button>
+        </div>
+      </section>
+      <p class="hint" id="scope-note"></p>
+    </div>
+  </main>
+</body>
+</html>

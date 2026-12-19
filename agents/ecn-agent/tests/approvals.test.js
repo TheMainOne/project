@@ -85,10 +85,13 @@ test("only verified approvals teach departments, without exposing the stored evi
   assert.equal(f.service.learningStamp(),before);
   assert.deepEqual(f.service.learningExamples(),[]);
   assert.equal(f.service.getAttempt("1000").state,"unconfirmed");
+  assert.equal(f.service.shadow().rows[0].reason,"unconfirmed");
   assert.ok(!("learning" in f.service.detail("1000").attempt));
   await f.restart();
   f.api.read=read;
   const receipt=await f.service.verify("1000");
+  assert.equal(f.service.shadow().totals.compared,0);
+  assert.equal(f.service.shadow().rows[0].reason,"existing");
   assert.notEqual(f.service.learningStamp(),before);
   assert.equal(receipt.state,"sent");
   for(const result of [receipt,await f.service.verify("1000"),f.service.getAttempt("1000"),f.service.detail("1000").attempt])
@@ -107,6 +110,7 @@ test("only verified approvals teach departments, without exposing the stored evi
   assert.equal(f.calls.length,1);
   f.args.config.jarvisLearningEnabled=false;
   assert.deepEqual(f.service.learningExamples(),[]);
+  assert.deepEqual(f.service.shadow().rows,[]);
 });
 
 async function learnedFixture(t,analyze) {
@@ -179,6 +183,58 @@ test("a reviewed cross-item route changes only the department hint and revocatio
   const view=learning.overview();
   assert.deepEqual(view.stats.approvals,{compared:1,matched:0,corrected:1,unknown:0});
   assert.equal(view.rules.find(r=>r.semantic).status,"conflict");
+});
+
+test("shadow preserves a forecast made before a case correction, scores only verified sends and survives restarts",async t=>{
+  const {f}=await learnedFixture(t);
+  const get=()=>f.service.shadow().rows.find(r=>r.rowId==="1000");
+  await f.service.start();
+  assert.deepEqual(f.analyses,["1000"]);
+  const before=get();
+  assert.equal(before.status,"pending");
+  assert.deepEqual(before.suggested,["Engineering"]);
+  assert.equal(before.source,"ai");
+  const memory=f.service.openDetail("1000").memory;
+  const edited=f.input().contacts.map(c=>({...c,email:c.department==="Quality" ? "first@example.com":""}));
+  const corrected=await f.service.editMemory("1000",{action:"save",contacts:edited,reason:"Inspection",revision:memory.revision});
+  assert.equal(corrected.memory.status,"case");
+  await f.restart();
+  await f.service.start();
+  assert.deepEqual(get(),before);
+  assert.deepEqual(f.calls,[]);
+  const read=f.api.read;
+  f.api.read=()=>f.calls.length ? Promise.reject(Error("Temporary outage")) : read();
+  await assert.rejects(f.service.confirm("1000",{basis:f.input().basis,contacts:edited}),/Temporary outage/);
+  assert.equal(get().reason,"unconfirmed");
+  assert.equal(f.service.shadow().totals.compared,0);
+  await f.restart();f.api.read=read;
+  const receipt=await f.service.verify("1000");
+  assert.equal("learning" in receipt,false);
+  await f.service.verify("1000");
+  assert.equal(f.calls.length,1);
+  assert.equal(get().status,"changed");
+  assert.deepEqual(get().extra,["Engineering"]);assert.deepEqual(get().missed,["Quality"]);
+  assert.equal(get().at,before.at);
+  assert.equal(f.service.shadow().totals.compared,1);
+  assert.equal(f.service.shadow().months[0].changed,1);
+  assert.doesNotMatch(JSON.stringify(f.service.shadow()),/@example|Inspection|fingerprint|verifiedAt/);
+});
+
+test("shadow learns from the original route on first presentation, not from a later proposal",async t=>{
+  const {f,publish,revoke}=await learnedFixture(t,async()=>({choices:[{department:"Quality",reason:"Check"}]}));
+  publish();
+  const get=()=>f.service.shadow().rows.find(r=>r.rowId==="1000");
+  assert.equal(get().reason,"noPrediction");
+  assert.equal(f.service.openDetail("1000").learnedRoute.conflicts,false);
+  assert.equal(get().source,"learned");
+  revoke();
+  await f.service.generate("1000",true);
+  assert.deepEqual(get().suggested,["Engineering"]);
+  assert.equal(f.service.detail("1000").plan.choices[0].department,"Quality");
+  await f.service.confirm("1000",f.input());
+  assert.equal(get().status,"matched");
+  assert.deepEqual(f.service.shadow().departments,[]);
+  assert.deepEqual(f.service.learningExamples()[0].suggested,["Quality"]);
 });
 
 test("learned hints defer to a conflicting independent review and an explicit case correction",async t=>{

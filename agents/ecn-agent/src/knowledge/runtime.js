@@ -17,7 +17,7 @@ async function readOrWrite(operation) {
 
 export function createKnowledgeRuntime(store) {
   const memoryDb = queryView(memoryTables);
-  let current, failure, pendingRefresh, closing, archiveCache, studyCache;
+  let current, failure, pendingRefresh, closing, archiveCache, studyCache, implementationCache;
   let tail = Promise.resolve();
 
   function enqueue(operation) {
@@ -153,8 +153,50 @@ export function createKnowledgeRuntime(store) {
     });
   }
 
+  // Keep the implementation evidence and the coordinator's decisions separate
+  // from the handbook, published precedents and Pre-Approval workflows. Only
+  // the implementation panel needs the historical extracts.
+  async function implementationSnapshot() {
+    const {head}=await refresh();
+    const pointer=head.implementationStudy;
+    if (!pointer) return {head,study:null,review:null};
+    if (implementationCache?.pointer!==pointer) {
+      const data=readOrWrite(()=>store.json(pointer));
+      implementationCache={pointer,data};
+      data.catch(()=>{if (implementationCache?.data===data) implementationCache=undefined;});
+    }
+    const study=await implementationCache.data;
+    const review=head.implementationReview ? await readOrWrite(()=>store.json(head.implementationReview)) : null;
+    if (study?.format!==1 || !Array.isArray(study.cases) || (head.implementationReview &&
+        (review?.format!==1 || review.study!==pointer || !Array.isArray(review.events)))) throw unavailable();
+    return {head,study,review};
+  }
+  function commitImplementation(head,{study,events}) {
+    return enqueue(async()=>{
+      await readOrWrite(async()=>{
+        const expected={official:head.official,implementationStudy:head.implementationStudy ?? {$exists:false},
+          implementationReview:head.implementationReview ?? {$exists:false}};
+        const changes={};
+        if (study) {
+          const pointer=await store.putJson(study);
+          const saved=await store.json(pointer);
+          if (saved.format!==1 || saved.official!==head.official || !saved.cases?.length) throw unavailable();
+          changes.implementationStudy=pointer;
+        }
+        const pointer=changes.implementationStudy || head.implementationStudy;
+        if (!pointer || !Array.isArray(events)) throw unavailable();
+        const log=await store.putJson({format:1,study:pointer,events});
+        if ((await store.json(log)).study!==pointer) throw unavailable();
+        changes.implementationReview=log;
+        await store.commit(expected,changes);
+      });
+      await synchronize();
+    });
+  }
+
   return {
     refresh, memoryDb, mutateMemory, archiveSnapshot, commitArchive, ruleSnapshot, commitRules,
+    implementationSnapshot,commitImplementation,
     official:() => ready().official,
     coordinatorRules:() => ready().coordinator,
     routeReview:() => ready().review,

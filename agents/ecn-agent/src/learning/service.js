@@ -57,6 +57,8 @@ export function createLearning({store,config={},approvals,sap,tasks=store.tasks,
     const guidance=row && enabled() ? [...applicable(row,view),...coordinatorGuidance(pack,row),...reviewedGuidance(reviews,row)] : [];
     return {enabled:enabled(),revision:saved.revision,rows,departments,
       ...(config.jarvisArchiveEnabled && config.knowledgeSource?.ruleSnapshot && {rulesEnabled:true}),
+      ...(config.jarvisArchiveEnabled && config.knowledgeSource?.implementationSnapshot && {implementationEnabled:true}),
+      ...(approvals?.shadow && {shadowEnabled:true}),
       selected:row ? selectedRow(deps,row,revision) : null,...view,history:saved.history,
       rules:[...coordinatorGuidance(pack),...reviewedGuidance(reviews),...view.rules],guidance};
   }

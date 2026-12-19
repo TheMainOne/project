@@ -56,15 +56,28 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="implementation") {
+      if (!implementation) fail(403);
+      if (command!==undefined) fail(404);
+      if (req.method==="GET" && id==="progress") return sendJson(res,200,implementation.progress());
+      if (req.method==="GET" && id===undefined)
+        return sendJson(res,200,await implementation.overview(url.searchParams.get("rowId")));
+      if (req.method!=="POST" || !["inspect","scan","decide"].includes(id)) fail(404);
+      return sendJson(res,200,await implementation[id](await readInput(req,origin)));
+    }
+    if (area==="shadow") {
+      if (!shadow || req.method!=="GET" || id!==undefined) fail(404);
+      return sendJson(res,200,shadow());
+    }
     if (area==="rules") {
       if (!rules) fail(403);
       if (command!==undefined) fail(404);
       if (req.method==="GET" && id===undefined) return sendJson(res,200,await rules.list());
-      if (req.method!=="POST" || !["inspect","scan","decide"].includes(id)) fail(404);
+      if (req.method!=="POST" || !["inspect","simulate","scan","decide"].includes(id)) fail(404);
       return sendJson(res,200,await rules[id](await readInput(req,origin)));
     }
     if (area==="proactive") {
@@ -154,6 +167,8 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
           ...(proactive ? {proactive:preview()} : {}),
           ...(rules ? {rulesEnabled:true} : {}),
+          ...(implementation ? {implementationEnabled:true} : {}),
+          ...(shadow ? {shadowEnabled:true} : {}),
           ...(control ? {controlEnabled:true,learningEnabled,learningStamp:learningEnabled ? learning.stamp() : null} : {}),
           ...(chat ? {chatEnabled:true} : {}),
           ...(approvalMonitor ? {approvalMonitorEnabled:true,approvalSummary:approvalMonitor.summary()} : {}),
@@ -200,7 +215,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     if (area==="approval-monitor" && error instanceof CommentRequestError)
       return sendJson(res,error.status,{error:error.message});
-    if (["archive","rules"].includes(area) && (error instanceof AiError || error instanceof SmartsheetError))
+    if (["archive","rules","implementation"].includes(area) && (error instanceof AiError || error instanceof SmartsheetError))
       return sendJson(res,error instanceof AiError ? error.status : 502,{error:error.message});
     const status = Number.isInteger(error?.status) && Object.hasOwn(messages, error.status) ? error.status : 500;
     return sendJson(res, status, { error: messages[status] || "Внутренняя ошибка Command Center." });

@@ -3,6 +3,8 @@ import { categories, receiveSeed } from "./learning-links.js";
 
 const el=id=>document.getElementById(id);
 el("rules-link").textContent=t("Правила согласования","Approval Rules Center");
+el("implementation-link").textContent=t("Дополнительные действия","Implementation Intelligence");
+el("shadow-link").textContent=t("Точность прогнозов","Shadow Mode");
 const kind=el("kind"),row=el("row"),review=el("review"),form=el("edit");
 const tabs={
   review:t("Проверить","Review"), active:t("Действуют","Active"),
@@ -458,6 +460,8 @@ async function read(id,category,initial=false) {
   }
   if (!result.enabled) {disable();return;}
   el("rules-link").hidden=!result.rulesEnabled;
+  el("implementation-link").hidden=!result.implementationEnabled;
+  el("shadow-link").hidden=!result.shadowEnabled;
   data=result;el("dashboard").hidden=false;el("disabled").hidden=true;
   renderStats();
   el("search").value="";

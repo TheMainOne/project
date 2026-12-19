@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Implementation Intelligence</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/implementation.css">
+  <script type="module" src="/implementation.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav>
+      <a href="/jarvis">Command Center</a>
+      <a id="rules" href="/jarvis/rules"></a>
+      <a id="archive" href="/jarvis/archive"></a>
+      <a id="sheet" href="/"></a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div>
+        <span id="eyebrow" class="eyebrow"></span>
+        <h1 id="title"></h1>
+        <div id="snapshot" class="muted"></div>
+      </div>
+      <div class="buttons">
+        <button id="refresh" type="button" disabled></button>
+        <button id="scan" type="button" class="primary" disabled></button>
+      </div>
+    </div>
+    <section id="progress" class="panel" hidden>
+      <div class="line"><strong id="phase" role="status"></strong><small id="amount"></small></div>
+      <progress id="bar" aria-labelledby="phase"></progress>
+    </section>
+    <div id="notice" role="status"></div>
+    <div id="desk" hidden>
+      <section id="stats" class="panel" hidden></section>
+      <details id="coverage" hidden>
+        <summary id="coverage-title"></summary>
+        <div id="coverage-counts"></div>
+      </details>
+      <div id="guide" class="callout" hidden></div>
+      <div id="tabs" class="buttons">
+        <button id="proposals" type="button"></button>
+        <button id="active" type="button"></button>
+      </div>
+      <div class="workspace">
+        <aside id="queue" class="panel">
+          <div id="tools">
+            <div class="line"><h2 id="heading" tabindex="-1"></h2><small id="count"></small></div>
+            <input id="find" type="search" autocomplete="off">
+            <div id="filters">
+              <select id="action"></select>
+              <select id="site"></select>
+              <select id="status"></select>
+            </div>
+          </div>
+          <div id="list"></div>
+        </aside>
+        <div id="detail" tabindex="-1">
+          <button id="back" type="button"></button>
+          <p id="filtered" class="panel" hidden></p>
+          <div id="content"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+  <dialog id="decision" aria-labelledby="decision-title">
+    <form id="editor">
+      <h2 id="decision-title"></h2>
+      <div id="scope"></div>
+      <p id="consequence"></p>
+      <label for="reason" id="reason-label"></label>
+      <textarea id="reason" maxlength="1000" required rows="3"></textarea>
+      <div id="error" role="alert"></div>
+      <div class="buttons">
+        <button id="cancel" type="button"></button>
+        <button id="submit" class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -775,6 +775,9 @@ async function openRow(id, tab) {
   selectedId = id;
   $("row-chat").hidden = !current?.chatEnabled;
   $("row-chat").href = "/jarvis/chat?rowId=" + encodeURIComponent(id);
+  $("row-implementation").hidden = !current?.implementationEnabled || !current.rows.some(r=>r.id===id && r.ecnNumber && r.active);
+  $("row-implementation").href = "/jarvis/implementation?rowId=" + encodeURIComponent(id);
+  $("row-implementation").textContent = t("Дополнительные действия ↗","Implementation ↗");
   if (isNew) {
     selectedRow = null;
     commentReadingPosition = null;

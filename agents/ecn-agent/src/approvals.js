@@ -13,6 +13,7 @@ import { activeCoordinatorRules, coordinatorDecision, coordinatorPlan } from "./
 import { activeReviews, reviewedDecision } from "./rules/decisions.js";
 import { createApprovalMemory } from "./approval-memory.js";
 import { dispatchEvidence, includeLearnedRoute, publicAttempt } from "./approval-learning.js";
+import { createShadow } from "./learning/shadow.js";
 import { matchingPrecedents } from "./archive/analysis.js";
 import { withArchiveContacts } from "./archive/contacts.js";
 
@@ -120,6 +121,8 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   const read = id => db.prepare("SELECT basis,body FROM approval_plans WHERE row_id=?").get(id);
   const attempt = id => JSON.parse(db.prepare("SELECT body FROM approval_dispatch WHERE row_id=?").get(id)?.body || "null");
   const learningEnabled=()=>config.jarvisEnabled && config.jarvisLearningEnabled!==false;
+  const shadow=createShadow({db,store,enabled:learningEnabled,eligible:isApprovalEligible,
+    mode:()=>config.jarvisPreparationMode || (config.jarvisAutoApprovals ? "auto" : ledger ? "numbered" : "manual")});
   function learned(ctx,data) {
     return learningEnabled() && guidance ? includeLearnedRoute(data,guidance(ctx.row)) : data;
   }
@@ -132,7 +135,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (!learningEnabled()) return [];
     const rows=db.prepare("SELECT row_id, body "+verified).all();
     return rows.map(({row_id,body})=>{
-      const {at,number,learning}=JSON.parse(body);
+      const {at,number,learning:{shadow:tracking,...learning}}=JSON.parse(body);
       return {...learning,rowId:row_id,number,at};
     });
   }
@@ -201,6 +204,24 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const localized=projectedDetail(id,ctx,rows);
     return learned(ctx,{...canonical,plan:localized.plan,notice:localized.notice,...(routing ? {routing:localized.routing} : {})});
   }
+  // Capture at preparation or first presentation, never in detail(), which
+  // is also used in read-only Chat and action validation transactions.
+  function observe(id,ready,history) {
+    if (!learningEnabled() || stop.signal.aborted) return;
+    try {
+      const row=store.row(id);
+      if (!isApprovalEligible(row) || shadow.seen(row) || attempt(id)) return;
+      shadow.observe(row,ready || detail(id,context(id,row),history));
+    } catch (error) {
+      // A transient failure to record a forecast must not block approval.
+      if (error?.status===409) return;
+      try {
+        store.addEvent?.("shadow_error",t(
+          "Не удалось сохранить прогноз согласования. Повтор при следующем обновлении.",
+          "Could not save the approval forecast. The next refresh will retry."),id);
+      } catch { /* The event log can share the same unavailable database. */ }
+    }
+  }
   function openDetail(id) {
     function read(decisions) {
       const ctx=context(id), data=detail(id,ctx,undefined,true,decisions);
@@ -210,6 +231,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       return precedents.length ? {...data,precedents} : data;
     }
     const data=read(memory);
+    observe(id,data);
     if (data.memory?.status !== "rule") return data;
     if (!shared) { memory.seen(data); return data; }
     return mutateMemory(decisions=>{
@@ -226,7 +248,17 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   function memoryRules() {
     return {enabled:Boolean(memory),rules:memory ? memory.register(store.readRows().filter(isApprovalEligible)) : []};
   }
-  function generate(id,manual,{budgeted = false, afterNumbering=false, history, input} = {}) {
+  const observedJobs=new WeakMap();
+  function generate(id,manual,options) {
+    const result=preparePlan(id,manual,options);
+    if (result?.then) {
+      // Concurrent requests for the same plan must share the same promise.
+      if (!observedJobs.has(result)) observedJobs.set(result,result.then(()=>observe(id)));
+      return observedJobs.get(result);
+    }
+    observe(id,undefined,options?.history);
+  }
+  function preparePlan(id,manual,{budgeted = false, afterNumbering=false, history, input} = {}) {
     if (jobs.has(id)) return jobs.get(id);
     const ctx = context(id);
     if (attempt(id)) return;
@@ -283,6 +315,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const existing = attempt(id);
     if (existing) fail(409,"Эта отправка уже зарегистрирована. Проверь результат.");
     const emails = selectedApprovalEmails(ctx.groups,input.contacts);
+    const prediction=learningEnabled() ? shadow.bind(ctx.row,initial) : null;
     let live;
     const checkAttachments=routing || ctx.coordinator || initial.memory?.record || initial.learnedRoute;
     if (checkAttachments) {
@@ -311,7 +344,8 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     if (config.operations) await config.operations.refresh();
     if (beforeWrite) await beforeWrite(checkAttachments ? live.row : undefined);
     const record = {number:ctx.row.ecnNumber,emails,state:"unconfirmed",at:new Date().toISOString(),
-      ...(learningEnabled() ? {learning:dispatchEvidence(ctx,initial,emails)} : {}),
+      ...(learningEnabled() ? {learning:{...dispatchEvidence(ctx,initial,emails),
+        shadow:prediction || {reason:"noPrediction"}}} : {}),
       ...(operationId ? {operationId} : {})};
     const claim = () => {
       const current=detail(id);
@@ -338,8 +372,11 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       fail(409,"Результат не подтверждён. Проверь контакты и статус в Smartsheet. Повторной отправки не было.");
     const original = JSON.stringify(record);
     record.state = "sent";
+    if (record.learning?.shadow) record.learning.shadow.verifiedAt=new Date().toISOString();
     if (!db.prepare("UPDATE approval_dispatch SET body=? WHERE row_id=? AND body=?").run(JSON.stringify(record),id,original).changes) {
       const current = attempt(id);
+      if (record.learning?.shadow && current?.learning?.shadow?.verifiedAt)
+        record.learning.shadow.verifiedAt=current.learning.shadow.verifiedAt;
       if (JSON.stringify(current) === JSON.stringify(record)) return publicAttempt(current);
       fail(409,"Запись об отправке изменилась во время сверки.");
     }
@@ -348,7 +385,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   }
   return {
     detail, openDetail, generate, getAttempt:id=>publicAttempt(attempt(id)), learningExamples, learningStamp,
-    memoryRules,
+    memoryRules,shadow:shadow.overview,
     editMemory:(id,input)=>runExclusive(async ()=>{
       await mutateMemory(decisions=>{
         if (attempt(id)) fail(409,"По этой заявке уже зарегистрирована отправка.");
@@ -407,16 +444,23 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       });
     },
     start() {
-      if (worker || stop.signal.aborted || config.jarvisPreparationMode==="manual") return worker;
+      if (worker || stop.signal.aborted) return worker;
       const allEligible = policyMode("approval.prepare",config) === "AUTO";
-      if (allEligible ? !store.tasks : !ledger) return;
+      const prepare=config.jarvisPreparationMode!=="manual" && (allEligible ? store.tasks : ledger);
+      if (!prepare && !learningEnabled()) return;
       // A numbered-only review also consumes the JARVIS allowance even
       // when the optional multi-step routing reviewer is not installed.
       const budgeted = Boolean(store.tasks || routing);
-      if (budgeted && store.getMeta("paused")) return;
+      if ((budgeted || learningEnabled()) && store.getMeta("paused")) return;
       worker = (async () => {
         if (shared) await shared.refresh();
-        const history = allEligible ? store.readRows() : undefined;
+        const history = allEligible || learningEnabled() ? store.readRows() : undefined;
+        // Observe ready local rules and existing proposals for all Initial
+        // Review rows, without enlarging the set sent to the AI provider.
+        if (learningEnabled()) for (const row of history) {
+          if (isApprovalEligible(row)) observe(row.id,undefined,history);
+        }
+        if (!prepare) return;
         const candidates = allEligible ? history.filter(isApprovalEligible).map(row => ({rowId:row.id,number:row.ecnNumber})) :
           ledger.assignments().filter(a => a.state === "assigned");
         for (const {rowId,number} of candidates) {
@@ -424,7 +468,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
               allEligible!==(policyMode("approval.prepare",config)==="AUTO") || (budgeted && store.getMeta("paused"))) break;
           const row = store.row(rowId);
           if (isApprovalEligible(row) && row.ecnNumber === number) {
-            try { await generate(rowId,false,{budgeted,afterNumbering:!allEligible,history}); }
+            try { await generate(rowId,false,{budgeted,afterNumbering:!allEligible,history:allEligible ? history : undefined}); }
             catch (e) { store.addEvent("approval_error",e instanceof AiError ? e.message : "Не удалось подготовить предложение.",rowId); }
           }
         }
