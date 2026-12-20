@@ -728,6 +728,9 @@ async function refreshDetail() {
   try {
     const row = await request("/api/rows/" + encodeURIComponent(id));
     if (ticket !== detailTicket || selectedId !== id) return;
+    $("row-checklist").hidden = !row.checklistActive;
+    $("row-checklist").href = "/jarvis?implementation=" + encodeURIComponent(id);
+    $("row-checklist").textContent = t("После согласования ↗", "Required actions ↗");
     const changed = !selectedRow || JSON.stringify(row) !== JSON.stringify(selectedRow);
     if (changed && selectedRow) rememberCommentPosition();
     selectedRow = row;
@@ -763,6 +766,7 @@ async function refreshDetail() {
   } catch (error) {
     if (ticket !== detailTicket) return;
     selectedRow = null;
+    $("row-checklist").hidden = true;
     refreshComposerState();
     const text = error.status === 404 ? t("Строка больше не присутствует в ECF. Последние события доступны в журнале.", "This row is no longer in ECF. See the activity log for recent events.") : error.message;
     for (const target of detailPanels) $(target).replaceChildren(element("p", text, "empty"));
@@ -779,6 +783,7 @@ async function openRow(id, tab) {
   $("row-implementation").href = "/jarvis/implementation?rowId=" + encodeURIComponent(id);
   $("row-implementation").textContent = t("Дополнительные действия ↗","Implementation ↗");
   if (isNew) {
+    $("row-checklist").hidden = true;
     selectedRow = null;
     commentReadingPosition = null;
     $("detail-ecn-number").textContent = t("Загрузка…", "Loading…");

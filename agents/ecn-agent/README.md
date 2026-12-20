@@ -11,6 +11,16 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Required actions after approval
+
+Open [Command Center](http://127.0.0.1:4310/jarvis) → **Required actions** or follow **Required actions ↗** on the ECN. With JARVIS enabled, each numbered row in `Approved` or `Approved - Awaiting Further Action` gets one checklist, including rows in the saved snapshot at startup. An existing checklist stays active during Customer Notification.
+
+1. Each sync checks the description, review flags, Comment/Updates, discussions and replies. Expand **Evidence** to inspect the source. Archive suggestions require an approved rule. A shared Purchasing/Planning checkbox needs clarification.
+2. Check whether SAP needs an update and add other steps as needed. Mark steps done or not required, reopen them or clear a manual decision. A new request for the same action prompts another check. A change to the scope of work resets decisions.
+3. Verify implementation once the steps are resolved. If discussions or configured archive guidance are unavailable, wait for the data to recover. Close the ECN manually in Smartsheet. The task leaves the queue on sync. Cancellation, removal and return to approval also end the cycle.
+
+Decisions and the latest 60 history entries for an active task use the existing operational store. In MongoDB these records are in `ecn_operations`, table `meta`, with keys starting with `jarvisChecklist/v1/`. Checklists use no model calls, send no messages and never modify Smartsheet or SAP.
+
 ## Implementation Intelligence
 
 Open [Implementation Intelligence](http://127.0.0.1:4310/jarvis/implementation) from Command Center, Learning or an active ECN. It uses the published MongoDB knowledge base and requires JARVIS, Learning, Archive and access to the ECN Archive sheet and its discussions.

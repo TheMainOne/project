@@ -38,6 +38,10 @@
     <div class="workspace">
       <section class="queue" aria-labelledby="tasks-title">
         <div class="queue-heading"><h2 id="tasks-title">Задачи</h2><span id="count"></span></div>
+        <div id="queue-tools" hidden>
+          <button id="analysis-filter" type="button" aria-pressed="false"></button>
+          <button id="checklist-filter" type="button" aria-pressed="false"></button>
+        </div>
         <label class="field">Состояние<select id="filter"><option value="">Все состояния</option></select></label>
         <div id="tasks" class="tasks"></div>
       </section>

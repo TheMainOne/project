@@ -16,7 +16,7 @@ const latest=events=>new Map(events.map(e=>[e.key,e]));
 
 export function createImplementationService({config,store,reader,now=Date.now}) {
   const source=config.knowledgeSource;
-  let job=null, cache;
+  let job=null, cache, ruleCache;
   const progress=()=>({busy:!!job,...(job || {phase:"idle",current:0,total:0})});
   function check() {
     if (!enabled(config)) throw new AiError(403,t("Включи обучение и архив в JARVIS.","Enable Learning and Archive in JARVIS."));
@@ -33,6 +33,21 @@ export function createImplementationService({config,store,reader,now=Date.now}) 
     const index=ready ? cache.index : new Map();
     return {head,study,ready,index,events,proposals:proposalsFor(index,events)};
   }
+  // The dashboard polls frequently. Use the last verified knowledge head
+  // between refreshes, but recheck the backing store before a local decision.
+  async function checklistRules(fresh=false) {
+    try {
+      if (!fresh && ruleCache && source.implementationHead &&
+          ruleCache.token===token(source.implementationHead())) return ruleCache.value;
+      const {head,study,ready,proposals}=await snapshot();
+      const value={proposals,unavailable:!!study && !ready};
+      ruleCache={token:token(head),value};
+      return value;
+    } catch {
+      ruleCache=undefined;
+      return {proposals:[],unavailable:true};
+    }
+  }
   async function overview(rowId) {
     const {head,study,ready,proposals}=await snapshot();
     const active=store.readRows().filter(r=>isActiveRow(r) && clean(r.ecnNumber)).sort((a,b)=>b.ecnNumber.localeCompare(a.ecnNumber));
@@ -41,8 +56,9 @@ export function createImplementationService({config,store,reader,now=Date.now}) 
     return {token:token(head),ready,refreshRequired:!!study && !ready,busy:!!job,
       version:study?.version,at:study?.at,totals:ready ? study.totals : null,proposals,
       rows:active.map(r=>({id:r.id,number:r.ecnNumber,status:r.status})),
-      selected:row ? implementationCard(row,proposals,{sapEnabled:!!config.jarvisSapPlanEnabled,
-        commentsAvailable:row.commentsLoaded ?? (store.getMeta?.("commentsInitialized")===true)}) : null};
+      selected:row ? {...implementationCard(row,proposals,{sapEnabled:!!config.jarvisSapPlanEnabled,
+        commentsAvailable:row.commentsLoaded ?? (store.getMeta?.("commentsInitialized")===true)}),
+        checklistActive:!!store.checklists?.hasRow(row.id)} : null};
   }
   async function selected(input) {
     if (!input || typeof input.key!=="string") invalid();
@@ -124,5 +140,5 @@ export function createImplementationService({config,store,reader,now=Date.now}) 
       throw error;
     } finally { job=null; }
   }
-  return {overview,inspect,decide,scan,progress};
+  return {overview,inspect,decide,scan,progress,checklistRules};
 }

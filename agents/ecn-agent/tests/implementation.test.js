@@ -89,6 +89,8 @@ test("only an explicit decision enables suggestions, with site and current evide
   await service.scan({token:before.token});
   const loaded=await service.overview();
   const {key}=loaded.proposals.find(p=>!p.site);
+  const rules=async()=> (await service.checklistRules()).proposals.find(p=>p.key===key);
+  assert.equal((await rules()).status,"pending");
   const plan=card=>card.actions.find(a=>a.action==="planning");
   assert.equal(plan(loaded.selected).state,"unknown");
   const input={token:loaded.token,key,action:"approve",reason:"Verified the route"};
@@ -99,6 +101,7 @@ test("only an explicit decision enables suggestions, with site and current evide
   await assert.rejects(service.decide({...input,reason:"  "}),{status:400});
   assert.equal(commits.length,1);
   await service.decide(input);
+  assert.equal((await rules()).status,"approved");
   await assert.rejects(service.decide(input),{status:409});
   const approved=await open().service.overview();
   assert.equal(plan(approved.selected).state,"recommended");
@@ -112,6 +115,7 @@ test("only an explicit decision enables suggestions, with site and current evide
   assert.equal(plan(implementationCard({...live,site:"1501"},rejected.proposals)).state,"recommended");
   await service.decide({...input,action:"revoke",token:rejected.token});
   const revoked=await service.overview();
+  assert.equal((await rules()).status,"revoked");
   assert.equal(plan(implementationCard({...live,site:"1501"},revoked.proposals)).state,"unknown");
   assert.deepEqual((await service.inspect({token:revoked.token,key})).history.map(x=>x.status),["revoked","approved"]);
   assert.equal(head.archive,"keep-drafts");assert.equal(head.ruleStudy,"keep-preapproval");

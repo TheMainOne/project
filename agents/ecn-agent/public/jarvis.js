@@ -3,6 +3,7 @@ import { approvalForm } from "./approval-form.js";
 import { routingPanel } from "./approval-routing.js";
 import { learningPanel } from "./learning-links.js";
 import { showAttention } from "./attention.js";
+import { checklistPanel, checklistTitle, isChecklist, requiredActions } from "./checklist.js";
 
 const el = id => document.getElementById(id);
 const labels = {
@@ -12,6 +13,7 @@ const labels = {
   EXECUTING:ui("Выполняется", "In progress"), NEW:ui("Новая", "New"),
 };
 const statusText = status => labels[status] || status;
+const analysisLabel=ui("Анализ ECN","ECN analysis");
 const when = value => value ? new Date(value).toLocaleString(locale) : "—";
 const taskPath = id => "/api/jarvis/tasks/" + encodeURIComponent(id);
 let tasks = [], selected = null, current = null, system = {}, editing = false, busy = false;
@@ -19,6 +21,7 @@ let listTicket = 0, detailTicket = 0;
 let displayedActions = "";
 let lastFilter = "";
 const route=new URLSearchParams(location.search);
+let linkedChecklist=route.get("implementation");
 let linkedTask=route.get("task"), linkedAction=route.get("action"), linkedEdit=route.get("edit");
 let linkedPrepare=route.get("prepare"),linkedSources=route.get("sources")==="1";
 let linkedDepartment=/^\d{1,2}$/.test(route.get("only") || "") ? Number(route.get("only")) : null;
@@ -55,31 +58,59 @@ async function api(path, body) {
     method:"POST", headers:{"Content-Type":"application/json","X-ECN-UI":"1"}, body:JSON.stringify(body),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || ui("Не удалось выполнить запрос.", "Request failed."));
+  if (!response.ok) throw Object.assign(new Error(data.error || ui("Не удалось выполнить запрос.", "Request failed.")),{status:response.status});
   return data;
 }
 function notify(message = "") { el("feedback").textContent = message; }
 function filteredTasks() {
   const filter = el("filter").value;
   return tasks.filter(task => !filter || task.status === filter ||
+    (filter === "analysis" && !isChecklist(task)) ||
+    (filter === "implementation" && isChecklist(task)) ||
     (filter === "approval" && task.needsConfirmation) || (filter === "verify" && task.needsVerification));
+}
+function selectFromQueue(task) {
+  linkedChecklist=null;
+  if (isChecklist(task) || new URLSearchParams(location.search).has("implementation")) {
+    const query=isChecklist(task) ? "?implementation="+encodeURIComponent(task.rowId) : "";
+    history.replaceState(null,"",location.pathname+query);
+  }
+  if (task) void openTask(task.id);
 }
 function queue() {
   const rows = filteredTasks();
+  const filter=el("filter").value;
+  const count=tasks.filter(isChecklist).length;
+  el("queue-tools").hidden=!count && filter!=="implementation" && filter!=="analysis";
+  el("analysis-filter").setAttribute("aria-pressed",String(filter==="analysis"));
+  el("analysis-filter").textContent=analysisLabel+" · "+(tasks.length-count);
+  el("checklist-filter").setAttribute("aria-pressed",String(filter==="implementation"));
+  el("checklist-filter").textContent=requiredActions+" · "+count;
   el("count").textContent = String(rows.length);
   const items = rows.map(task => {
     const button = btn("", () => {
-      if (!busy && (!editing || confirm(ui("Закрыть черновик и открыть задачу?", "Close the draft and open the task?")))) void openTask(task.id);
+      if (!busy && (!editing || confirm(ui("Закрыть черновик и открыть задачу?", "Close the draft and open the task?")))) {
+        selectFromQueue(task);
+      }
     });
     button.className = "task-button";
     button.setAttribute("aria-current",String(task.id === selected));
-    button.append(node("strong", task.description || "ECN " + task.ecnNumber),
+    button.append(node("strong", isChecklist(task) ? checklistTitle(task) : task.description || "ECN " + task.ecnNumber),
       node("small", [(task.priority > 1 ? ui("Срочно", "Urgent") : ""), statusText(task.status),
+        isChecklist(task) && task.progress ? task.progress.done+" / "+task.progress.total : "",
+        isChecklist(task) && task.progress?.attention ? ui("Проверить · ","Review · ")+task.progress.attention : "",
         task.dueDate ? ui("Срок ", "Due ")+calendarDate(task.dueDate) : "", task.needsConfirmation ? ui("Ждёт подтверждения", "Awaiting confirmation") : "",
         task.needsVerification ? ui("Нужна сверка", "Needs review") : ""].filter(Boolean).join(" · ")));
     return button;
   });
   el("tasks").replaceChildren(...(items.length ? items : [node("p", el("filter").value ? ui("Подходящих задач нет.", "No matching tasks.") : ui("Задач пока нет.", "No tasks yet."))]));
+}
+function revealSelection() {
+  const list=el("tasks");
+  const button=list.querySelector('[aria-current="true"]');
+  if (!button) return;
+  const dy=button.getBoundingClientRect().top-list.getBoundingClientRect().top;
+  if (dy<0 || dy+button.offsetHeight>list.clientHeight) list.scrollTop+=dy-(list.clientHeight-button.offsetHeight)/2;
 }
 function showSystem(status) {
   showAttention(status.proactive);
@@ -130,7 +161,7 @@ async function refresh(force = false) {
   try {
     const [status, list] = await Promise.all([api("/api/jarvis/status"), api("/api/jarvis/tasks")]);
     if (ticket !== listTicket || busy) return;
-    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled].join();
+    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled,system.implementationEnabled,system.sapPlanEnabled].join();
     const previousFlags=flags();
     system = status; tasks = list;
     showSystem(status);
@@ -138,20 +169,30 @@ async function refresh(force = false) {
     const previous = filter.value;
     const states = [...new Set(list.map(task => task.status))];
     filter.replaceChildren(new Option(ui("Все состояния", "All statuses"),""),new Option(ui("Действия к подтверждению", "Actions to confirm"),"approval"),
-      new Option(ui("Действия к сверке", "Actions to verify"),"verify"),...states.map(s=>new Option(statusText(s),s)));
-    if (["approval","verify",...states].includes(previous)) filter.value = previous;
+      new Option(ui("Действия к сверке", "Actions to verify"),"verify"),
+      new Option(analysisLabel,"analysis"),new Option(requiredActions,"implementation"),...states.map(s=>new Option(statusText(s),s)));
+    if (linkedChecklist && !linkedTask) filter.value="implementation";
+    else if (["approval","verify","analysis","implementation",...states].includes(previous)) filter.value = previous;
     lastFilter = filter.value;
     queue();
     const summary = list.find(task => task.id === selected);
     const firstVisible = filteredTasks()[0];
     if (linkedTask) {
-      const id=linkedTask;linkedTask=null;
+      const id=linkedTask;linkedTask=null;linkedChecklist=null;
       await openTask(id);
+    } else if (linkedChecklist) {
+      const match=list.find(task=>isChecklist(task) && String(task.rowId)===linkedChecklist);
+      if (!match) { clearChecklist();return; }
+      linkedChecklist=null;
+      await openTask(match.id);
+    } else if (!summary && isChecklist(current)) {
+      clearChecklist();
     } else if (!selected && firstVisible) await openTask(firstVisible.id);
     else if (selected && (force || (!editing && summary && current &&
       (summary.updatedAt !== current.updatedAt || summary.status !== current.status ||
+       (isChecklist(current) && current.sourceVersion!==summary.sourceVersion) ||
        previousFlags !== flags())))) await openTask(selected);
-    else if (current && !editing) {
+    else if (current && !isChecklist(current) && !editing) {
       const revision = detailTicket;
       const actions = await api(taskPath(selected)+"/actions");
       if (ticket === listTicket && revision === detailTicket && !editing && !busy &&
@@ -159,21 +200,35 @@ async function refresh(force = false) {
     }
   } catch (error) { if (ticket === listTicket) notify(error.message); }
 }
+function clearChecklist() {
+  ++detailTicket;
+  // Keep a retired checklist from being silently replaced by another ECN on the next poll.
+  linkedChecklist ||= (current || tasks.find(task=>task.id===selected))?.rowId;
+  selected=null;current=null;
+  el("task").replaceChildren(node("p",ui("Чек-лист для этой ECN не активен. Проверь статус заявки и дату последней синхронизации.",
+    "No active checklist for this ECN. Check its status and the latest sync time.")));
+}
 async function openTask(id) {
   const ticket = ++detailTicket;
   const changed = id !== selected;
   selected = id; editing = false;
   if (changed) {
-    current = null; notify(); queue();
+    current = null; notify(); queue();revealSelection();
     el("task").replaceChildren(node("p",ui("Загрузка задачи…", "Loading task…")));
   }
   try {
-    const [task, actions] = await Promise.all([api(taskPath(id)),api(taskPath(id)+"/actions")]);
+    const request=api(taskPath(id));
+    const summary=tasks.find(task=>task.id===id) || await request;
+    if (ticket !== detailTicket) return;
+    const [task,actions]=await Promise.all([request,isChecklist(summary) ? [] : api(taskPath(id)+"/actions")]);
     if (ticket !== detailTicket) return;
     current = task;
     drawTask(task, actions);
   } catch (error) {
     if (ticket !== detailTicket) return;
+    if (error.status===404 && (isChecklist(current) || isChecklist(tasks.find(task=>task.id===id)))) {
+      clearChecklist();return;
+    }
     current = null;
     el("task").replaceChildren(node("p",ui("Не удалось загрузить задачу.", "Could not load the task.")),btn(ui("Повторить", "Retry"),()=>openTask(id)));
     notify(error.message);
@@ -222,12 +277,12 @@ function audit(entries, heading) {
 async function mutate(operation) {
   if (busy) return;
   busy = true; ++listTicket; ++detailTicket; notify();
-  el("task").inert = true; el("tasks").inert = true; el("refresh").disabled = true; el("filter").disabled = true;
+  el("task").inert = true; el("tasks").inert = true; el("refresh").disabled = true; el("filter").disabled = true; el("queue-tools").inert=true;
   try {
     await operation();
     await openTask(selected);
   } catch (error) { notify(error.message); }
-  finally { busy = false; el("task").inert = false; el("tasks").inert = false; el("refresh").disabled = false; el("filter").disabled = false; }
+  finally { busy = false; el("task").inert = false; el("tasks").inert = false; el("refresh").disabled = false; el("filter").disabled = false; el("queue-tools").inert=false; }
   await refresh();
 }
 function proposal(action, task, onEdit) {
@@ -341,6 +396,13 @@ function editDeadline(task) {
 }
 function drawTask(task, actions) {
   displayedActions = JSON.stringify(actions);
+  if (isChecklist(task)) {
+    linkedEdit=null;linkedAction=null;linkedPrepare=null;linkedDepartment=null;linkedSources=false;
+    const open=new Set([...el("task").querySelectorAll("details[data-group][open]")].map(item=>item.dataset.group));
+    const update=(action,decision)=>mutate(()=>api(taskPath(task.id)+"/checklist",{version:task.sourceVersion,action,decision}));
+    el("task").replaceChildren(checklistPanel(task,system,update,open));
+    return;
+  }
   const row=node("a",ui("Открыть строку ECN", "Open ECN row"));row.href="/?row="+encodeURIComponent(task.rowId);
   const content=[node("h2",task.description || "ECN "+task.ecnNumber),tag(task.status),
     node("p",[task.agent,ui("Обновлено ", "Updated ")+when(task.updatedAt),ui("Попыток ", "Attempts · ")+task.attempts].join(" · "),"muted"),row];
@@ -419,14 +481,22 @@ el("filter").addEventListener("change",()=>{
     return;
   }
   lastFilter=el("filter").value;
+  linkedChecklist=null;
   queue();
-  if (rows.some(task=>task.id===selected)) return;
-  if (rows.length) void openTask(rows[0].id);
-  else {
+  if (rows.some(task=>task.id===selected)) { revealSelection();return; }
+  selectFromQueue(rows[0]);
+  if (!rows.length) {
     ++detailTicket;selected=null;current=null;editing=false;notify();
     el("task").replaceChildren(node("p",ui("Подходящих задач нет.", "No matching tasks.")));
   }
 });
+for (const [id,value] of [["analysis-filter","analysis"],["checklist-filter","implementation"]]) {
+  el(id).addEventListener("click",()=>{
+    const filter=el("filter");
+    filter.value=filter.value===value ? "" : value;
+    filter.dispatchEvent(new Event("change"));
+  });
+}
 el("refresh").addEventListener("click",()=>{
   if (!editing || confirm(ui("Обновить задачу и закрыть черновик?", "Refresh the task and close the draft?"))) { notify();void refresh(true); }
 });

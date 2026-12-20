@@ -197,6 +197,7 @@ export function createKnowledgeRuntime(store) {
   return {
     refresh, memoryDb, mutateMemory, archiveSnapshot, commitArchive, ruleSnapshot, commitRules,
     implementationSnapshot,commitImplementation,
+    implementationHead:()=>ready().head,
     official:() => ready().official,
     coordinatorRules:() => ready().coordinator,
     routeReview:() => ready().review,

@@ -56,7 +56,7 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation, checklists }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
@@ -174,8 +174,14 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
           ...(approvalMonitor ? {approvalMonitorEnabled:true,approvalSummary:approvalMonitor.summary()} : {}),
           ...(telegram ? {telegram:telegram.status()} : {}) });
       }
-      if (area === "tasks" && !id) return sendJson(res, 200, await jarvis.listTasks());
+      if (area === "tasks" && !id) {
+        const tasks=await jarvis.listTasks();
+        const follow=checklists?.any() ? checklists.list(await implementation?.checklistRules()) : [];
+        return sendJson(res,200,[...tasks,...follow]);
+      }
       if (area === "tasks" && id && (!command || command === "actions")) {
+        if (checklists?.has(id)) return sendJson(res,200,command ? [] :
+          checklists.get(id,await implementation?.checklistRules()));
         const task = await jarvis.getTask(id);
         if (!task) fail(404);
         if (command) return sendJson(res,200,await jarvis.actions?.list(id) || []);
@@ -184,6 +190,13 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     if (req.method !== "POST" || !id) fail(404);
     const input = await readInput(req, origin);
+    if (area==="tasks" && command==="checklist") {
+      if (!checklists?.has(id)) fail(404);
+      if (!fields(input,["version","action","decision"]) || typeof input.version!=="string" ||
+          !/^[a-f0-9]{64}$/.test(input.version) || typeof input.action!=="string" || typeof input.decision!=="string") fail(400);
+      return sendJson(res,200,checklists.act(id,input,await implementation?.checklistRules(true)));
+    }
+    if (area==="tasks" && checklists?.has(id)) fail(409);
     if (area === "tasks" && command === "actions") {
       if (!canPropose) fail(403);
       validateProposal(input);

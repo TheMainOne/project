@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createAiBudget } from "./core/ai-budget.js";
 import { commentEntries, commentFingerprints, commentRevision, summarizeComments } from "./comments.js";
 import { createTaskStore } from "./core/task-store.js";
+import { createChecklistStore } from "./implementation/checklist.js";
 import { communicationStore } from "./communication/store.js";
 import { observeApprovals } from "./approval-monitor/tracking.js";
 import { chatHistory } from "./chat/history.js";
@@ -97,6 +98,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
   if(jarvisEnabled)db.exec("CREATE INDEX IF NOT EXISTS events_new_comments ON events(row_id,id) WHERE kind='comment_added'");
   const latestCommentEvents=db.prepare("SELECT row_id AS rowId,id FROM (SELECT row_id,id,ROW_NUMBER() OVER (PARTITION BY row_id ORDER BY at DESC,id DESC) AS position FROM events WHERE kind='comment_added') WHERE position=1");
   const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
+  const checklists=jarvis ? createChecklistStore({db,transaction,getMeta,putMeta,now:jarvisNow}) : null;
   let numberingBudget;
   function taskContext(commentsLoaded, attachmentsLoaded) {
     // A temporary MongoDB outage is not a publication. Keep the last verified
@@ -125,7 +127,11 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
       return true;
     });
   }
-  try { refreshJarvisSources(); }
+  try {
+    refreshJarvisSources();
+    if (checklists && getMeta("lastSyncAt")) transaction(()=>checklists.observe(readRows(),
+      getMeta("commentsInitialized")===true && getMeta("commentsSyncAt")===getMeta("lastSyncAt")));
+  }
   catch (error) { db.close(); throw error; }
   return {
     communication:communicationStore(db,transaction),
@@ -145,6 +151,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
     },
     recentErrors:()=>db.prepare("SELECT at,message FROM events WHERE kind LIKE '%error%' OR kind LIKE '%failed%' ORDER BY id DESC LIMIT 8").all(),
     tasks: jarvis?.api || null,
+    checklists,
     reserveNumberedApproval(id,basis,limits) {
       numberingBudget ??= createAiBudget(db,transaction,jarvisNow);
       return numberingBudget.reserveApproval(id,basis,limits);
@@ -273,6 +280,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
           db.prepare("DELETE FROM comment_views WHERE row_id = ?").run(id);
         }
         if (jarvis) {
+          checklists.observe(sheet.rows,sheet.commentsLoaded===true);
           saveTaskInputs(sheet.rows, taskContext(sheet.commentsLoaded || getMeta("commentsInitialized"), sheet.attachmentsLoaded || getMeta("attachmentsInitialized")));
         } else if (getMeta("jarvisAppliedContext")) {
           // A later enable must fence confirmations across a period with untracked snapshots, including A -> B -> A.

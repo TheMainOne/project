@@ -447,6 +447,9 @@ function card(row) {
   const head=box("panel overview",box("line",node("h2","ECN "+row.number),badge("",row.status)),
     node("strong",[heading(row),row.site].filter(Boolean).join(" · ")),node("p",row.description,"description"),
     box("buttons",link(t("Открыть ECN","Open ECN"),"/"+path)));
+  if (row.checklistActive)
+    head.querySelector(".buttons").append(link(t("Сопровождение ECN","Required actions"),
+      "/jarvis?implementation="+encodeURIComponent(row.id)));
   if (row.commentsAvailable===false) head.append(node("p",t("Обсуждения не загружены. Проверь переписку в Smartsheet.",
     "Discussions are unavailable. Check the conversation in Smartsheet."),"callout warning"));
   if (row.mixed) head.append(node("p",t("В заявке несколько изменений. Проверь каждое отдельно.",

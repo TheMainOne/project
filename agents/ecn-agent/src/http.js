@@ -86,6 +86,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     }
     files.set("/jarvis", ["jarvis.html", "text/html; charset=utf-8"]);
     files.set("/jarvis.js", ["jarvis.js", "text/javascript; charset=utf-8"]);
+    files.set("/checklist.js", ["checklist.js", "text/javascript; charset=utf-8"]);
     files.set("/jarvis.css", ["jarvis.css", "text/css; charset=utf-8"]);
     if (approvalMonitor) {
       files.set("/jarvis/approval-monitor", ["approval-monitor.html", "text/html; charset=utf-8"]);
@@ -176,6 +177,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return await serveJarvisApi({req,res,url,origin,sendJson,jarvis,telegram,control,learning,withGuidance,
           rules:learningAvailable() && config.jarvisArchiveEnabled ? rules : null,
           implementation:implementationAvailable() ? implementation : null,
+          checklists:store?.checklists,
           shadow:approvals?.shadow,
           proactive,proactiveEnabled:Boolean(proactiveAvailable()),preview,
           learningEnabled:Boolean(learningAvailable()),
@@ -213,6 +215,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {
         const row = store.row(url.pathname.split("/").at(-1));
+        if (row && jarvis && store.checklists?.hasRow(row.id)) row.checklistActive=true;
         return sendJson(res, row ? 200 : 404, row ? withGuidance(row.id,row) : {error:"Строка отсутствует в последнем снимке ECF."});
       }
       if (followups && req.method === "GET" && url.pathname === "/api/followups") {

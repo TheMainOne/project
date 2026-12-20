@@ -6,6 +6,7 @@ import { memoryTables } from "../knowledge/records.js";
 import { formatEcnNumber, validDay } from "../numbering-rules.js";
 import { CHAT_PREFIX } from "../chat/history.js";
 import { SHADOW_PREFIX } from "../learning/shadow.js";
+import { CHECKLIST_PREFIX } from "../implementation/checklist.js";
 
 export const signature = tables => hash(families.map(f => fingerprint(f, tables[f])));
 export const counts = tables =>
@@ -391,7 +392,7 @@ export function mergeOperational(current, incoming) {
   const cloudSnapshot = main.meta.some(r => r.key === "lastSyncAt");
   const keep = old => old;
   // These user decisions have their own revisions independent of sheet sync.
-  const independent=key=>key.startsWith(CHAT_PREFIX) || key.startsWith(SHADOW_PREFIX) ||
+  const independent=key=>key.startsWith(CHAT_PREFIX) || key.startsWith(SHADOW_PREFIX) || key.startsWith(CHECKLIST_PREFIX) ||
     ["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key);
   merge("main", "meta", (old, row, key) => independent(old.key) ? conflict("meta", key) : row,
     local.meta.filter(row => !cloudSnapshot || independent(row.key)));
