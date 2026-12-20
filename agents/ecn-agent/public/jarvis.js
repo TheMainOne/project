@@ -121,7 +121,9 @@ function showSystem(status) {
   el("learning-link").textContent=ui("Обучение","Learning");
   el("rules-link").hidden=!status.rulesEnabled;
   el("implementation-link").hidden=!status.implementationEnabled;
-  el("implementation-link").textContent=ui("Дополнительные действия","Implementation Intelligence");
+  el("implementation-link").textContent=ui("Обучение 4.0","Intelligent Learning 4.0");
+  el("implementation-monitor-link").hidden=!status.implementationMonitorEnabled;
+  el("implementation-monitor-link").textContent=ui("Контроль исполнения","Implementation Monitor");
   el("rules-link").textContent=ui("Правила согласования","Approval Rules Center");
   el("shadow-link").hidden=!status.shadowEnabled;
   el("shadow-link").textContent=ui("Точность прогнозов","Shadow Mode");
@@ -136,6 +138,10 @@ function showSystem(status) {
     ui("Запись из задач · ", "Task submissions · ") + (status.actionsEnabled ? ui("после подтверждения", "after confirmation") : ui("выключена", "off")),
   ];
   const approvals=status.approvalSummary;
+  const execution=status.implementationSummary;
+  if (execution) items.push(ui("После согласования · ","Implementation · ")+execution.ecns+
+    ui(" ECN  /  ждём ответа · "," ECNs  /  waiting · ")+execution.waiting+
+    ui("  /  срок наступил · ","  /  due · ")+execution.overdue);
   if (approvals) {
     items.push(ui("Напоминания по согласованию · ", "Approval reminders · ")+(approvals.remindersEnabled ? ui("после подтверждения", "after confirmation") : ui("выключены", "off")));
     const unit=approvals.firstThreshold===1 ? ui(" раб. дн. · ", " business day · ") : ui(" раб. дн. · ", " business days · ");
@@ -161,7 +167,7 @@ async function refresh(force = false) {
   try {
     const [status, list] = await Promise.all([api("/api/jarvis/status"), api("/api/jarvis/tasks")]);
     if (ticket !== listTicket || busy) return;
-    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled,system.implementationEnabled,system.sapPlanEnabled].join();
+    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled,system.implementationEnabled,system.implementationMonitorEnabled,system.sapPlanEnabled].join();
     const previousFlags=flags();
     system = status; tasks = list;
     showSystem(status);

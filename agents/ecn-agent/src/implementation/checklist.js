@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { digest } from "../ai/knowledge.js";
 import { rowContentHash } from "../core/task-store.js";
 import { language, t } from "../i18n.js";
-import { implementationCard } from "./analysis.js";
+import { implementationCard, outcome } from "./analysis.js";
 import { extractActions } from "./extract.js";
 
 export const CHECKLIST_PREFIX="jarvisChecklist/v1/";
@@ -37,7 +37,7 @@ const stamp=events=>digest(events.map(e=>digest(e)).sort());
 
 // Remember changes to each step independently. No copies of comment text,
 // names or attachments are needed outside the current Smartsheet snapshot.
-function updateEvidence(record,row) {
+function updateEvidence(record,row,at) {
   const events=extractActions(row);
   const actions=new Set([...Object.keys(record.facts),...events.map(e=>e.action)]);
   for (const action of actions) {
@@ -51,7 +51,13 @@ function updateEvidence(record,row) {
     // An undated checked box must not silently clear a subsequent request.
     const recheck=!!old && old.completed===completed && requests.length>0 &&
       (old.recheck || requests.some(id=>!old.requests.includes(id)));
-    record.facts[action]={hash,completed,requests,recheck};
+    // An undated request is only known to have existed since we saw it.
+    // Do not backdate it to the approval or restart the clock at every poll.
+    const observedAt=requests.length && old && requests.every(id=>old.requests.includes(id))
+      ? old.observedAt || at : requests.length ? at : null;
+    record.facts[action]={hash,completed,requests,recheck,observedAt};
+    if (record.assignments && (!facts.length || (!recheck && resolved(outcome(facts)))))
+      delete record.assignments[action];
   }
 }
 
@@ -61,13 +67,26 @@ function observeRow(row,old,commentsAvailable,at) {
   if (old?.number!==number) old=null;
   if (!approval.test(status) && !(old && downstream.test(status))) return null;
   const source=digest([rowContentHash(row),commentsAvailable]);
-  if (old?.source===source) return old;
+  if (old?.source===source) {
+    // Older checklists recorded request IDs without observation times.
+    // The previous save is a conservative lower bound for an undated note.
+    let migrated=false;
+    for (const fact of Object.values(old.facts)) {
+      if (fact.requests.length && !fact.observedAt) {
+        fact.observedAt=old.updatedAt;
+        migrated=true;
+      }
+    }
+    if (migrated) old.revision++;
+    return old;
+  }
   const scope=digest([row.ecnType,row.site,row.itemNumber,row.itemDescription,row.description,row.implementation]);
   const record=old || {id:randomUUID(),rowId:row.id,number,createdAt:at,revision:0,history:[]};
-  if (record.scope!==scope) Object.assign(record,{scope,facts:{},manual:{},added:[]});
+  if (record.scope!==scope) Object.assign(record,{scope,facts:{},manual:{},added:[],assignments:{},cutoffs:{}});
   delete record.manual.verify;
+  if (record.assignments) delete record.assignments.close;
   // A partial read cannot prove that an earlier request disappeared.
-  if (commentsAvailable) updateEvidence(record,row);
+  if (commentsAvailable) updateEvidence(record,row,at);
   return Object.assign(record,{source,commentsAvailable,updatedAt:at,revision:record.revision+1});
 }
 
@@ -88,7 +107,8 @@ function project(record,row,{proposals=[],unavailable=false}={},details=true) {
     const manual=record.manual[action] || null;
     const added=record.added.includes(action);
     const previous=record.facts[action];
-    if (state==="unknown" && !previous && !added && !manual && action!=="sap") {
+    const assigned=record.assignments?.[action];
+    if (state==="unknown" && !previous && !added && !manual && !assigned && action!=="sap") {
       available.push({action,label:label(action)});
       continue;
     }
@@ -110,7 +130,7 @@ function project(record,row,{proposals=[],unavailable=false}={},details=true) {
         t("Проверь необходимость действия и результат.","Check whether this action is needed and verify the outcome.");
     }
     if (manual) state={complete:"completed",waive:"notRequired",reopen:"open"}[manual.decision];
-    const removable=added && !previous && !ruleKey && !evidence.length;
+    const removable=(added || !!assigned) && !previous && !ruleKey && !evidence.length && action!=="sap";
     items.push({action,label:stepLabel(action,state),state,reason,evidence,manual,ruleKey,allowed:choices(state,manual,removable)});
   }
   const warnings=[];
@@ -194,6 +214,14 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
     }
     return cache.tasks;
   }
+  function saveDecision(record,action,decision,at) {
+    record.history.unshift({action,decision,at});
+    record.history=record.history.slice(0,60);
+    record.revision++;
+    record.updatedAt=at;
+    putMeta(CHECKLIST_PREFIX+record.rowId,record);
+    return {ok:true};
+  }
   function act(id,{version,action,decision},guide) {
     return transaction(()=>{
       const record=find(id);
@@ -204,6 +232,15 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
       if (decision==="add" ? !available.some(i=>i.action===action) : !item?.allowed.includes(decision)) fail(400);
       const at=timestamp();
       delete record.manual.verify;
+      // New evidence may clear a manual state. Do not let an earlier
+      // dispatch start a new wait or supply a recipient in the next cycle.
+      record.cutoffs ??= {};
+      if (["complete","waive","reopen"].includes(decision)) record.cutoffs[action]=at;
+      else if (["remove","reset"].includes(decision)) delete record.cutoffs[action];
+      if (record.assignments) {
+        delete record.assignments.close;
+        if (["remove","complete","waive","reopen"].includes(decision)) delete record.assignments[action];
+      }
       if (decision==="add") record.added.push(action);
       else if (decision==="remove") {
         record.added=record.added.filter(a=>a!==action);
@@ -211,14 +248,32 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
       } else if (decision==="reset") delete record.manual[action];
       else if (action!=="verify" || decision==="complete")
         record.manual[action]={decision,at,...(action==="verify" ? {basis} : {})};
-      record.history.unshift({action,decision,at});
-      record.history=record.history.slice(0,60);
-      record.revision++;
-      record.updatedAt=at;
-      putMeta(CHECKLIST_PREFIX+record.rowId,record);
-      return {ok:true};
+      return saveDecision(record,action,decision,at);
+    });
+  }
+  function assign({id,version,action,owner,dueDate},guide) {
+    return transaction(()=>{
+      const record=find(id);
+      const {task}=view(record,guide,true);
+      if (task.sourceVersion!==version) fail(409);
+      const step=task.checklist.items.find(i=>i.action===action);
+      if (!step || resolved(step.state) || step.state==="blocked") fail(400);
+      const at=timestamp();
+      record.assignments ??= {};
+      if (owner || dueDate) record.assignments[action]={owner,dueDate,at};
+      else delete record.assignments[action];
+      return saveDecision(record,action,owner || dueDate ? "assign" : "unassign",at);
+    });
+  }
+  function monitoringRows(guide) {
+    return all.all(keys).map(({value})=>{
+      const record=JSON.parse(value);
+      const row=JSON.parse(snapshot.get(record.rowId).snapshot);
+      return {row,task:project(record,row,guide).task,assignments:record.assignments || {},
+        facts:record.facts,cutoffs:record.cutoffs || {}};
     });
   }
   return {observe,list,get:(id,guide)=>view(find(id),guide,true).task,act,
+    assign,monitoringRows,stamp:()=>digest(all.all(keys)),
     has:id=>!!byId.get(keys,id),any:()=>!!exists.get(keys),hasRow:id=>!!hasRow.get(CHECKLIST_PREFIX+id)};
 }

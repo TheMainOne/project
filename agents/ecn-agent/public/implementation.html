@@ -51,6 +51,7 @@
         <button id="proposals" type="button"></button>
         <button id="active" type="button"></button>
       </div>
+      <div id="shortcuts" class="buttons" hidden></div>
       <div class="workspace">
         <aside id="queue" class="panel">
           <div id="tools">
@@ -58,6 +59,7 @@
             <input id="find" type="search" autocomplete="off">
             <div id="filters">
               <select id="action"></select>
+              <select id="strength"></select>
               <select id="site"></select>
               <select id="status"></select>
             </div>
@@ -79,6 +81,7 @@
       <p id="consequence"></p>
       <label for="reason" id="reason-label"></label>
       <textarea id="reason" maxlength="1000" required rows="3"></textarea>
+      <label id="next-choice"><input type="checkbox" id="advance" checked><span id="next-label"></span></label>
       <div id="error" role="alert"></div>
       <div class="buttons">
         <button id="cancel" type="button"></button>

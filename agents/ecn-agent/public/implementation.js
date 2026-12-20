@@ -57,10 +57,21 @@ const sources={
   description:t("Описание","Description"),field:t("Поле ECN","ECN field"),
 };
 const statuses={
+  review:t("На проверке и пересмотре","For review or revisit"),
   pending:t("На проверке","For review"),approved:t("Утверждено","Approved"),
   rejected:t("Отклонено","Rejected"),revoked:t("Отозвано","Revoked"),
   stale:t("Пересмотреть","Revisit"),manual:t("Только примеры","Examples only"),
 };
+const levels={
+  strong:t("Устойчивая практика","Strong evidence"),
+  limited:t("Данных мало или они неполные","Limited evidence"),
+  exceptions:t("Есть исключения","Exceptions"),
+  manual:t("Для ручного разбора","Manual review"),
+};
+const combined="Planning + Purchasing";
+const reviewable=p=>p.eligible && ["pending","stale"].includes(p.status);
+const departmental=p=>["planning","purchasing"].includes(p.action);
+const strengthBadge=p=>badge(p.reliability.level,levels[p.reliability.level]);
 const decisions={approve:t("Утвердить подсказку","Approve suggestion"),reject:t("Отклонить","Reject"),revoke:t("Отозвать","Revoke")};
 const effects={
   approve:t("В похожих заявках с одной темой JARVIS предложит проверить это действие. Согласующие и статус ECN не изменятся. Сообщений не будет.",
@@ -77,16 +88,18 @@ const phases={
 const title=t("Дополнительные действия","Implementation Intelligence");
 const copy={
   rules:t("Правила согласования","Approval Rules Center"),archive:t("Архив ECN","ECN Archive"),
-  sheet:t("Лист ECN","ECN sheet"),eyebrow:t("Выполнение ECN","ECN implementation"),title,
+  sheet:t("Лист ECN","ECN sheet"),eyebrow:"Intelligent Learning 4.0",title,
   "coverage-title":t("Какие данные учтены","Data coverage"),
   filtered:t("Выбери запись из отфильтрованного списка.","Select an entry in the filtered list."),
   refresh:t("Обновить","Refresh"),scan:t("Изучить архив и обсуждения","Analyze archive and discussions"),
   back:t("↑ К списку","↑ Back to list"),cancel:t("Отмена","Cancel"),
   "reason-label":t("Причина решения","Decision rationale"),
+  "next-label":t("После сохранения открыть следующее предложение","Open the next suggestion after saving"),
 };
 for (const [id,value] of Object.entries(copy)) el(id).textContent=value;
 document.title="JARVIS · "+title;
-options(el("action"),t("Все действия","All actions"),names);
+options(el("action"),t("Все действия","All actions"),{departments:combined,...names});
+options(el("strength"),t("Надёжность данных","Evidence strength"),levels);
 options(el("status"),t("Все статусы","All statuses"),statuses);
 
 const initial=new URLSearchParams(location.search);
@@ -215,17 +228,45 @@ function focusDetail() {
   if (matchMedia("(max-width:820px)").matches || el("detail").getBoundingClientRect().top<0) focusPanel("detail");
 }
 function clearFilters() {
-  for (const id of ["find","action","site","status"]) el(id).value="";
+  for (const id of ["find","action","site","status","strength"]) el(id).value="";
+}
+function shortcuts() {
+  const container=el("shortcuts");
+  container.hidden=active || !data.ready;
+  if (container.hidden) return;
+  const pending=data.proposals.filter(reviewable);
+  const views=[
+    [t("Все предложения","All suggestions"),{},data.proposals.length],
+    [t("К рассмотрению","Awaiting review"),{status:"review"},pending.length],
+    [t("Приоритетные","Strong candidates"),{status:"review",strength:"strong"},pending.filter(p=>p.reliability.level==="strong").length],
+    [combined,{status:"review",action:"departments"},pending.filter(departmental).length],
+    [t("С исключениями","With exceptions"),{status:"review",strength:"exceptions"},pending.filter(p=>p.reliability.exceptions).length],
+  ];
+  container.replaceChildren(...views.map(([title,filters,count])=>{
+    const b=button(title+" · "+fmt(count),()=>work(async()=>{
+      clearFilters();
+      for (const [id,value] of Object.entries(filters)) el(id).value=value;
+      el("list").scrollTop=0;
+      const first=filtered()[0];
+      if (first) await inspect(first.key);
+      else list();
+    }));
+    b.disabled=count===0;
+    b.setAttribute("aria-pressed",String(["action","strength","site","status","find"].every(id=>el(id).value===(filters[id]||""))));
+    return b;
+  }));
 }
 function filtered() {
   const q=el("find").value.trim().toLowerCase();
   if (active) return data.rows.filter(r=>[r.number,r.status].join(" ").toLowerCase().includes(q));
-  const action=el("action").value, site=el("site").value, status=el("status").value;
-  return data.proposals.filter(p=>(!action || p.action===action) && (!site || (p.site || "*")===site) &&
-    (!status || stateOf(p)===status) &&
+  const action=el("action").value, site=el("site").value, status=el("status").value, strength=el("strength").value;
+  return data.proposals.filter(p=>(!action || (action==="departments" ? departmental(p) : p.action===action)) &&
+    (!site || (p.site || "*")===site) && (!strength || p.reliability.level===strength) &&
+    (!status || (status==="review" ? reviewable(p) : stateOf(p)===status)) &&
     [p.title.en,p.title.ru,p.topic,actionName(p),scope(p)].join(" ").toLowerCase().includes(q));
 }
 function list(scroll=false) {
+  shortcuts();
   const items=filtered();
   el("count").textContent=ratio(items.length,active ? data.rows.length : data.proposals.length);
   const fragment=document.createDocumentFragment();
@@ -241,6 +282,7 @@ function list(scroll=false) {
     } else {
       b.append(node("strong",actionName(p)),node("span",heading(p)),node("small",scope(p)),
         box("line",stateBadge(p),node("small",ratio(p.support,p.total)+" ECN")));
+      if (p.eligible) b.append(strengthBadge(p));
       b.setAttribute("aria-current",String(key===p.key));
     }
     b.dataset.id=active ? p.id : p.key;
@@ -340,6 +382,54 @@ function timeline(entries,focus) {
   }
   return timeline;
 }
+function breakdown(p) {
+  const r=p.reliability, limits=data.reliabilityCriteria;
+  const area=box("assessment",box("line",strengthBadge(p),
+    node("small",t("Надёжность данных архива","Archive evidence strength"))));
+  const counts=box("breakdown");
+  for (const [filter,title,value] of [
+    ["completed",states.completed,p.completed],
+    ["requested",t("Только запрос или ожидание","Request or pending only"),p.requested],
+    ["written",t("Есть комментарий или запись","Discussion or update"),r.written],
+    ["unknown",states.unknown,p.unknown],
+  ]) {
+    const b=button("",()=>work(()=>inspect(p.key,{filter},true)));
+    b.append(node("strong",fmt(value)),node("span",title));
+    b.disabled=!value;
+    b.dataset.scope=filter;
+    counts.append(b);
+  }
+  area.append(counts);
+  if (r.exceptions) {
+    const view=button(t("Проверить исключения","Review exceptions")+" · "+fmt(r.exceptions),
+      ()=>work(()=>inspect(p.key,{filter:"exceptions"},true)),"review-exceptions");
+    area.append(box("callout warning line",node("span",states.notRequired+" · "+fmt(p.notRequired)+"   /   "+
+      t("Противоречия","Conflicts")+" · "+fmt(p.conflicts)),view));
+  }
+  const criteria=node("details",null,"criteria");
+  criteria.append(node("summary",t("Как рассчитан приоритет","How priority works")));
+  const items=[
+    ["sample",t("Закрытые ECN","Closed ECNs"),fmt(p.total),fmt(limits.minimum)],
+    ["support",t("Запрос или выполнение","Request or completion"),ratio(p.support,p.total),limits.support+"%"],
+    ["completed",t("Выполнение","Completion"),ratio(p.completed,p.total),limits.completed+"%"],
+    ["written",t("Есть подтверждающий комментарий или запись в Comment/Updates","Supporting discussion or row update"),
+      ratio(r.written,p.support),limits.written+"%"],
+  ];
+  criteria.append(muted(t("Для высокого приоритета нужны все условия. Доля запросов и выполнений считается от всех ECN в выборке.",
+    "High priority requires every condition. Request and completion rates use the entire sample.")));
+  for (const [id,name,value,min] of items) {
+    const met=!r.gaps.includes(id) && (id!=="written" || !!p.support);
+    criteria.append(box("line",node("span",name),badge(met?"approved":"unclear",value+" · "+
+      t("минимум ","min. ")+min)));
+  }
+  criteria.append(box("line",node("span",t("Без исключений, противоречий и неясных результатов",
+    "No waivers, conflicting or unclear outcomes")),badge(r.exceptions+p.unclear ? "unclear" : "approved",
+    fmt(r.exceptions+p.unclear)+" ECN")));
+  criteria.append(muted(t("Долю письменных подтверждений считаем среди ECN с запросом или выполнением. Рейтинг помогает выбрать порядок проверки. Он не гарантирует применимость правила к конкретной ECN.",
+    "Written support is measured among ECNs with a request or completion. Ranking helps prioritize review. Check applicability to each ECN.")));
+  area.append(criteria);
+  return area;
+}
 function proposalPanel() {
   const p=detail.proposal;
   const summary=box("panel overview",box("line",node("span",scope(p),"muted"),stateBadge(p)),
@@ -350,11 +440,7 @@ function proposalPanel() {
   const progress=node("progress");
   progress.max=p.total;progress.value=p.support;
   progress.setAttribute("aria-label",ratioText+" ECN");
-  summary.append(counts,progress);
-  if (p.conflicts || p.notRequired) {
-    summary.append(node("p",t("Есть исключения или противоречия. Проверь их в примерах перед принятием решения.",
-      "Review exceptions or conflicting records in the examples before deciding."),"callout warning"));
-  }
+  summary.append(counts,progress,breakdown(p));
   if (!p.eligible) {
     const caution=p.action==="purchasingPlanning" ? t("По общей отметке нельзя определить, какой отдел проверил ECN.",
       "The shared flag does not identify the department that reviewed this ECN.") :
@@ -392,27 +478,36 @@ function examples() {
   search.type="search";search.maxLength=200;search.value=query;
   input(search,t("Номер ECN, площадка, описание или цитата","ECN number, site, description or quote"));
   const select=next=>work(()=>inspect(key,{filter,query,...next},true));
-  const filters=box("example-filters");
+  const filters=box("example-filters"), sourceButtons=box("example-filters");
   const outcomes=[
     ["all",t("Все","All"),p.total],["support",t("Запрос или выполнение","Requested or completed"),p.support],
     ["completed",states.completed,p.completed],["requested",t("Запрошено или ожидается","Requested or pending"),p.requested],
     ["notRequired",states.notRequired,p.notRequired],["conflicts",t("Противоречия","Conflicts"),p.conflicts],
     ["unclear",states.unclear,p.unclear],["unknown",states.unknown,p.unknown],
   ];
-  for (const [value,name,n] of outcomes) {
+  const bySource=[
+    ["written",t("Обсуждения или журнал","Discussion or update")],
+    ["discussion",sources.discussion],["note",sources.note],
+    ["fieldOnly",t("Только поле","Field only")],["descriptionOnly",t("Только описание","Description only")],
+  ];
+  function filterButton(value,name,n) {
     const b=button(name+" · "+fmt(n),()=>select({filter:value,query:search.value.trim()}));
     b.dataset.filter=value;
     b.disabled=!n;
     b.setAttribute("aria-pressed",String(value===filter));
-    filters.append(b);
+    return b;
   }
+  if (p.reliability.exceptions) outcomes.push(["exceptions",t("Все исключения","All exceptions"),p.reliability.exceptions]);
+  for (const [value,name,n] of outcomes) filters.append(filterButton(value,name,n));
+  for (const [value,name] of bySource) sourceButtons.append(filterButton(value,name,p.reliability[value]));
   const form=node("form",null,"query");
   const submit=node("button",t("Найти","Search"));
   form.append(search,submit);
   if (query) form.append(button(t("Сбросить","Clear"),()=>select({query:""})));
   form.onsubmit=e=>{e.preventDefault();select({query:search.value.trim()});};
-  pane.append(filters,muted(t("Счётчики относятся ко всей выборке. Открой ECN, чтобы сверить хронологию всех действий.",
-    "Counts cover the full sample. Open any ECN to see its timeline across actions.")),form);
+  pane.append(filters,node("strong",t("Где подтверждён запрос или результат","Sources supporting a request or completion"),"source-title"),
+    sourceButtons,muted(t("Счётчики относятся ко всей выборке. Одна ECN может встречаться в обсуждениях и в журнале. В общем числе она учитывается один раз.",
+    "Counts cover the full sample. One ECN can appear in both discussions and updates. It counts once in the total.")),form);
   for (const row of examples) {
     const record=node("details",null,"example");
     const title=node("summary");
@@ -450,6 +545,9 @@ function card(row) {
   if (row.checklistActive)
     head.querySelector(".buttons").append(link(t("Сопровождение ECN","Required actions"),
       "/jarvis?implementation="+encodeURIComponent(row.id)));
+  if (row.checklistActive && row.implementationMonitorEnabled)
+    head.querySelector(".buttons").append(link(t("Контроль исполнения","Implementation Monitor"),
+      "/jarvis/implementation-monitor?rowId="+encodeURIComponent(row.id)));
   if (row.commentsAvailable===false) head.append(node("p",t("Обсуждения не загружены. Проверь переписку в Smartsheet.",
     "Discussions are unavailable. Check the conversation in Smartsheet."),"callout warning"));
   if (row.mixed) head.append(node("p",t("В заявке несколько изменений. Проверь каждое отдельно.",
@@ -496,6 +594,10 @@ function edit(action) {
   choice={key:p.key,token:data.token,action};
   el("decision-title").textContent=decisions[action];
   el("scope").replaceChildren(node("strong",actionName(p)),node("p",heading(p)),muted(scope(p)));
+  el("scope").append(box("line",strengthBadge(p),node("span",ratio(p.support,p.total)+" ECN")));
+  if (p.reliability.exceptions) el("scope").append(node("p",
+    t("Исключений и противоречий · ","Waivers and conflicts · ")+fmt(p.reliability.exceptions),"callout warning"));
+  el("next-choice").hidden=!nextSuggestion();
   el("consequence").textContent=effects[action];
   el("error").textContent="";
   el("reason").value="";
@@ -503,6 +605,11 @@ function edit(action) {
   el("submit").className=action==="approve" ? "primary" : "danger";
   dialog.showModal();
   el("reason").focus();
+}
+function nextSuggestion() {
+  const pending=filtered().filter(reviewable);
+  const index=pending.findIndex(p=>p.key===key);
+  if (index>=0 && pending.length>1) return pending[(index+1)%pending.length];
 }
 el("editor").onsubmit=e=>{
   e.preventDefault();
@@ -512,12 +619,16 @@ el("editor").onsubmit=e=>{
     return;
   }
   work(async()=>{
+    const next=el("advance").checked && nextSuggestion();
     await api("/decide",{...choice,reason});
     dialog.close();
     el("desk").hidden=true;
-    el("status").value="";
+    if (next) key=next.key;
+    else el("status").value="";
     await load();
-    message(t("Решение сохранено.","Decision saved."));
+    message(next ? t("Решение сохранено. Открыто следующее предложение.","Decision saved. Opened the next suggestion.") :
+      t("Решение сохранено.","Decision saved."));
+    if (next) focusDetail();
   });
 };
 el("cancel").onclick=()=>dialog.close();
@@ -529,7 +640,7 @@ el("scan").onclick=()=>work(async()=>{
   message(unchanged ? t("Архив и обсуждения проверены. Результаты не изменились.","Archive and discussions checked. Results are unchanged.") :
     t("Анализ завершён. Проверь предложения.","Analysis complete. Review the suggestions."));
 });
-el("find").oninput=el("action").onchange=el("site").onchange=el("status").onchange=()=>{
+el("find").oninput=el("action").onchange=el("site").onchange=el("status").onchange=el("strength").onchange=()=>{
   list();el("list").scrollTop=0;
 };
 el("back").onclick=()=>focusPanel("heading");

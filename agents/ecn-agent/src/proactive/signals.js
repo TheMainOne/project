@@ -166,7 +166,28 @@ function workflowSignals(row,ctx,busy,emit) {
   }
 }
 
-export function collectSignals(row,ctx,{approvals,followups,tasks},emit) {
+function implementationSignals(row,steps,followups,emit) {
+  for (const item of steps) {
+    if (item.commentId && followups.some(f=>f.sourceId===item.commentId)) continue;
+    const ready=item.action==="verify" || item.action==="close";
+    if (!ready && !item.overdue && item.phase!=="review" && item.state!=="recommended") continue;
+    const title=item.overdue ? t("Наступил срок действия по ECN","Implementation step due") :
+      item.phase==="review" ? t("Нужно уточнить результат","Review the outcome") : item.label;
+    const evidence=[proof(labelStatus(),row.status)];
+    if (item.owner) evidence.push(proof(t("Исполнитель","Owner"),item.owner));
+    if (item.dueDate) evidence.push(proof(t("Срок","Due"),item.dueDate));
+    if (item.evidence.length) evidence.push(proof(t("Источник","Evidence"),item.evidence.at(-1).quote));
+    emit("implementation",item.action,[item.id,item.phase,item.state,item.owner,item.dueDate,item.level,
+      item.overdue,item.ruleKey,item.evidence],{
+      title,reason:title===item.label ? item.reason : item.label,suggestion:item.next,evidence,
+      priority:item.overdue ? "high" : ready ? "low" : "medium",
+      url:"/jarvis/implementation-monitor?rowId="+encodeURIComponent(row.id)+"&action="+encodeURIComponent(item.action),
+      actionLabel:t("К контролю исполнения","Open Implementation Monitor"),
+    });
+  }
+}
+
+export function collectSignals(row,ctx,{approvals,followups,tasks,steps=[]},emit) {
   const documents=documentContext(row,ctx);
   if (approvals.length) approvalSignals(row,approvals,ctx,documents,emit);
   const needsReply=conversationSignals(row,ctx,documents,emit);
@@ -198,5 +219,6 @@ export function collectSignals(row,ctx,{approvals,followups,tasks},emit) {
       actionLabel:t("Открыть задачу","Open task"),
     });
   }
-  workflowSignals(row,ctx,followups.length>0 || needsReply || unresolvedTask,emit);
+  implementationSignals(row,steps,followups,emit);
+  workflowSignals(row,ctx,followups.length>0 || needsReply || unresolvedTask || steps.length>0,emit);
 }

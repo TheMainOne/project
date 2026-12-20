@@ -54,7 +54,7 @@ function group(items) {
 // badge never schedules model calls, marks comments as seen or sends messages.
 export function createProactive({config,store,monitor,approvalMonitor,followups,now=Date.now}) {
   const enabled=()=>config.jarvisProactiveEnabled!==false;
-  function scan() {
+  function scan(execution=[]) {
     if (!enabled()) fail(403,t("Проактивные подсказки отключены.","Proactive alerts are disabled."));
     const ctx=context(config,store,monitor,Number(now()));
     const state=store.shared.get(PROACTIVE_KEY) || empty();
@@ -64,6 +64,7 @@ export function createProactive({config,store,monitor,approvalMonitor,followups,
     // Dashboard listTasks() may reconcile pending operations. Use only the
     // underlying read-only task list, including during decision validation.
     const tasks=group(store.tasks?.list() || []);
+    const steps=group(execution);
     const fingerprints=new Map(),items=[],counts=summary();
     for (const row of rows) {
       const number=row.ecnNumber?.trim() || "";
@@ -86,25 +87,25 @@ export function createProactive({config,store,monitor,approvalMonitor,followups,
         items.push({id,basis,rowId:row.id,number,kind,state:mode,until:snoozing ? new Date(saved.until).toISOString() : null,
           at:row.modifiedAt || row.createdAt || null,draft:"",reminderBasis:"",blocked:"",department:"",...data,priority});
       };
-      collectSignals(row,ctx,{approvals:approvals(row.id),followups:follow(row.id),tasks:tasks(row.id)},emit);
+      collectSignals(row,ctx,{approvals:approvals(row.id),followups:follow(row.id),tasks:tasks(row.id),steps:steps(row.id)},emit);
     }
     items.sort((a,b)=>stateOrder[a.state]-stateOrder[b.state] || priorityOrder[a.priority]-priorityOrder[b.priority] ||
       String(b.at || "").localeCompare(String(a.at || "")) || a.id.localeCompare(b.id));
     return {fingerprints,state,now:ctx.now,view:{lastSyncAt:ctx.lastSyncAt,warning:ctx.warning,summary:counts,items}};
   }
 
-  const overview=()=>scan().view;
-  function preview() {
+  const overview=execution=>scan(execution).view;
+  function preview(execution) {
     if (!enabled()) return {...summary(),first:null};
-    const {items,summary:counts}=overview();
+    const {items,summary:counts}=overview(execution);
     if (!counts.active) return {...counts,first:null};
     const {id,basis,number,title,reason,priority}=items[0];
     return {...counts,first:{id,basis,number,title,reason,priority}};
   }
-  function act(input) {
+  function act(input,execution) {
     validate(input);
     const {id,basis,action,hours}=input;
-    const {view,state,fingerprints,now:at}=scan();
+    const {view,state,fingerprints,now:at}=scan(execution);
     const item=view.items.find(a=>a.id===id);
     if (!item || item.basis!==basis || (action==="restore")!==(item.state!=="active")) stale();
     // Keep only hashes and timing information in shared storage, never
@@ -124,7 +125,7 @@ export function createProactive({config,store,monitor,approvalMonitor,followups,
         fail(429,t("Достигнут лимит сохранённых решений.","The stored decision limit was reached."));
       return {revision,decisions};
     });
-    return overview();
+    return overview(execution);
   }
   return {overview,preview,summary:()=>enabled() ? overview().summary : summary(),act};
 }

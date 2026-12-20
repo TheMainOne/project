@@ -3,7 +3,8 @@ import { AiError } from "../ai/attachments.js";
 import { t } from "../i18n.js";
 import { isActiveRow } from "../store.js";
 import { clean } from "../rules/topics.js";
-import { buildImplementationStudy, exampleMatches, implementationCard, indexStudy, proposalsFor, revision } from "./analysis.js";
+import { buildImplementationStudy, exampleMatches, implementationCard, indexStudy, proposalsFor, reliabilityCriteria,
+  revision, sourceFilters } from "./analysis.js";
 import { createImplementationReader } from "./reader.js";
 
 const invalid=()=>{throw Object.assign(new Error(),{status:400});};
@@ -11,7 +12,7 @@ const stale=()=>{throw new AiError(409,t("Результаты изменили�
   "Results have changed. Refresh the page and check the examples again."));};
 const token=head=>digest([head.official,head.implementationStudy,head.implementationReview]);
 const enabled=config=>config.jarvisEnabled && config.jarvisLearningEnabled!==false && config.jarvisArchiveEnabled;
-const filters=["all","support","completed","requested","notRequired","conflicts","unclear","unknown"];
+const filters=["all","support","completed","requested","notRequired","conflicts","unclear","unknown","exceptions",...sourceFilters];
 const latest=events=>new Map(events.map(e=>[e.key,e]));
 
 export function createImplementationService({config,store,reader,now=Date.now}) {
@@ -53,12 +54,13 @@ export function createImplementationService({config,store,reader,now=Date.now}) 
     const active=store.readRows().filter(r=>isActiveRow(r) && clean(r.ecnNumber)).sort((a,b)=>b.ecnNumber.localeCompare(a.ecnNumber));
     const row=rowId ? active.find(r=>r.id===rowId) : active[0];
     if (rowId && !row) throw new AiError(404,t("ECN больше нет в текущем листе.","The ECN is no longer in the active sheet."));
-    return {token:token(head),ready,refreshRequired:!!study && !ready,busy:!!job,
+    return {token:token(head),ready,refreshRequired:!!study && !ready,busy:!!job,reliabilityCriteria,
       version:study?.version,at:study?.at,totals:ready ? study.totals : null,proposals,
       rows:active.map(r=>({id:r.id,number:r.ecnNumber,status:r.status})),
       selected:row ? {...implementationCard(row,proposals,{sapEnabled:!!config.jarvisSapPlanEnabled,
         commentsAvailable:row.commentsLoaded ?? (store.getMeta?.("commentsInitialized")===true)}),
-        checklistActive:!!store.checklists?.hasRow(row.id)} : null};
+        checklistActive:!!store.checklists?.hasRow(row.id),
+        implementationMonitorEnabled:config.jarvisImplementationMonitorEnabled!==false} : null};
   }
   async function selected(input) {
     if (!input || typeof input.key!=="string") invalid();
@@ -75,7 +77,7 @@ export function createImplementationService({config,store,reader,now=Date.now}) 
         !Number.isSafeInteger(page) || page<0 || page>100000) invalid();
     const text=clean(query), size=8;
     const state=r=>r.states[proposal.action] || "unknown";
-    const matches=group.rows.filter(r=>exampleMatches(state(r),filter) &&
+    const matches=group.rows.filter(r=>exampleMatches(state(r),filter,r,proposal.action) &&
       (!text || clean([r.number,r.description,r.site,...r.evidence.map(e=>e.quote)].join(" ")).includes(text)));
     const examples=matches.slice(page*size,(page+1)*size).map(r=>({
       number:r.number,description:r.description,site:r.site,link:r.link,state:state(r),evidence:r.evidence,

@@ -3,7 +3,7 @@ import { categories, receiveSeed } from "./learning-links.js";
 
 const el=id=>document.getElementById(id);
 el("rules-link").textContent=t("Правила согласования","Approval Rules Center");
-el("implementation-link").textContent=t("Дополнительные действия","Implementation Intelligence");
+el("implementation-link").textContent=t("Обучение 4.0","Intelligent Learning 4.0");
 el("shadow-link").textContent=t("Точность прогнозов","Shadow Mode");
 const kind=el("kind"),row=el("row"),review=el("review"),form=el("edit");
 const tabs={

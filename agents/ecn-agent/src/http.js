@@ -11,6 +11,8 @@ import { serveJarvisApi } from "./core/dashboard-api.js";
 import { createChat } from "./chat/service.js";
 import { createRuleCenter } from "./rules/service.js";
 import { createImplementationService } from "./implementation/service.js";
+import { createImplementationMonitor } from "./implementation/monitor.js";
+import { policyMode } from "./core/policy-engine.js";
 import { language, withLanguage } from "./i18n.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
 
@@ -27,17 +29,22 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
   const implementation=jarvis && learning && config.knowledgeSource?.implementationSnapshot
     ? createImplementationService({config,store}) : null;
   const implementationAvailable=()=>implementation && learningAvailable() && config.jarvisArchiveEnabled;
+  const implementationMonitor=jarvis && store?.checklists ? createImplementationMonitor({
+    config,store,monitor,readGuide:fresh=>implementationAvailable() ? implementation.checklistRules(fresh) : undefined,
+  }) : null;
+  const activeMonitor=()=>policyMode("implementation.monitor",config)==="AUTO" ? implementationMonitor : null;
   const proactiveAvailable=()=>proactive && config.jarvisProactiveEnabled!==false;
   let cachedPreview;
-  function preview() {
+  async function preview(execution) {
     if (!proactiveAvailable()) return null;
     // Dashboard polling should not rescan every discussion on every request.
     // Detailed reviews and actions always inspect the current snapshot.
     try {
+      execution ??= await activeMonitor()?.overview();
       const key=JSON.stringify([language(),store.getMeta("lastSyncAt"),store.getMeta("paused"),monitor.status().state,
         store.shared.revision("jarvisProactive/v1"),config.jarvisApprovalMonitorEnabled,config.jarvisApprovalRemindersEnabled]);
-      if (!cachedPreview || cachedPreview.key!==key || Date.now()>=cachedPreview.expires) {
-        cachedPreview={key,expires:Date.now()+15000,data:proactive.preview()};
+      if (!cachedPreview || cachedPreview.key!==key || cachedPreview.execution!==execution || Date.now()>=cachedPreview.expires) {
+        cachedPreview={key,execution,expires:Date.now()+15000,data:proactive.preview(execution?.items)};
       }
       return cachedPreview.data;
     } catch {return {unavailable:true};}
@@ -73,7 +80,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
-    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation]]) {
+    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation],["implementation-monitor",implementationMonitor]]) {
       if (!service) continue;
       files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
       files.set("/"+name+".js",[name+".js","text/javascript; charset=utf-8"]);
@@ -177,7 +184,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return await serveJarvisApi({req,res,url,origin,sendJson,jarvis,telegram,control,learning,withGuidance,
           rules:learningAvailable() && config.jarvisArchiveEnabled ? rules : null,
           implementation:implementationAvailable() ? implementation : null,
-          checklists:store?.checklists,
+          checklists:store?.checklists,implementationMonitor:activeMonitor(),
           shadow:approvals?.shadow,
           proactive,proactiveEnabled:Boolean(proactiveAvailable()),preview,
           learningEnabled:Boolean(learningAvailable()),
@@ -205,7 +212,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           chatEnabled: Boolean(chatAvailable()),
           ...(implementationAvailable() ? {implementationEnabled:true} : {}),
           controlEnabled: Boolean(control),
-          ...(proactive ? {proactive:preview()} : {}),
+          ...(proactive ? {proactive:await preview()} : {}),
           learningEnabled: Boolean(learningAvailable()),
           learningStamp: learningAvailable() ? learning.stamp() : null,
           sapPlanEnabled: Boolean(sap),

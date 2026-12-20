@@ -40,17 +40,21 @@ progress::-moz-progress-bar { background:#248a83; border-radius:6px; }
 #tabs button { border:0; padding:11px 4px; border-bottom:3px solid transparent; background:none; border-radius:0; color:var(--muted); font-size:14px; }
 #tabs button:hover,#tabs button[aria-pressed=true] { color:var(--accent); }
 #tabs button[aria-pressed=true] { border-color:var(--accent); }
+#shortcuts { margin:-2px 0 15px; gap:7px; }
+#shortcuts button { border-radius:18px; padding:6px 12px; font-size:12px; }
+#shortcuts button[aria-pressed=true] { color:white; background:var(--accent); border-color:var(--accent); }
 .workspace { grid-template-columns:clamp(302px,28%,400px) minmax(0,1fr); }
 #queue { padding:0; position:sticky; top:12px; max-height:calc(100vh - 24px); display:flex; flex-direction:column; }
 #tools { display:grid; gap:10px; padding:16px; border-bottom:1px solid var(--line); }
 #filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-#action { grid-column:1/-1; }
+#action,#strength { grid-column:1/-1; }
 #list { padding:6px; max-height:70vh; overflow:auto; scrollbar-width:thin; }
 .item { display:grid; gap:3px; width:100%; border-color:transparent; padding:11px; text-align:left; font-weight:400; }
 .item strong { font-size:14px; }
 .item small { font-size:12px; }
 .item+.item { margin-top:3px; }
 .item .line { margin-top:4px; }
+.item>.badge { justify-self:start; margin-top:3px; }
 .item[aria-current=true] { background:var(--wash); border-color:#abd5d0; box-shadow:inset 3px 0 #197a74; }
 .reset { display:block; margin:0 auto 12px; }
 .empty { padding:22px 10px; color:var(--muted); text-align:center; }
@@ -68,10 +72,22 @@ progress::-moz-progress-bar { background:#248a83; border-radius:6px; }
 .counts strong { font-size:18px; color:var(--accent); }
 .counts span { color:var(--muted); font-size:13px; }
 .badge { display:inline-block; font-size:12px; line-height:1.35; font-weight:600; background:#e9f2fd; color:#1a5482; border-radius:5px; padding:4px 8px; }
-.badge.approved,.badge.completed { background:#e6f6ef; color:#12664c; }
+.badge.approved,.badge.completed,.badge.strong { background:#e6f6ef; color:#12664c; }
 .badge.pending,.badge.stale,.badge.unclear { background:#fff1d9; color:#884f10; }
 .badge.rejected,.badge.revoked,.badge.manual,.badge.notRequired,.badge.unknown { color:#536275; background:#edf1f5; }
-.badge.conflict { color:#9e3428; background:#fcebe9; }
+.badge.conflict,.badge.exceptions { color:#9e3428; background:#fcebe9; }
+.assessment { padding-block:7px 3px; display:grid; gap:10px; }
+.breakdown { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
+.breakdown button { display:grid; align-content:start; text-align:left; background:#f5f8fb; border-color:#e1e8ef; padding:8px 10px; }
+.breakdown button:hover:enabled { background:var(--wash); border-color:#90b9b3; }
+.breakdown strong { font-size:19px; }
+.breakdown span { color:var(--muted); font-size:12px; font-weight:500; }
+.criteria { font-size:13px; }
+.criteria summary { color:var(--accent); font-weight:600; }
+.criteria .line { margin-top:7px; }
+.criteria p { margin-top:8px; }
+.review-exceptions { color:#884f10; border-color:#d7b774; }
+.source-title { display:block; font-size:13px; }
 .example-filters button { font-size:12px; padding:6px 9px; }
 .example-filters button[aria-pressed=true] { background:var(--wash); border-color:#8ecac2; color:var(--accent); }
 .query { display:flex; gap:8px; }
@@ -97,7 +113,11 @@ dialog form label { font-weight:600; }
 dialog .buttons { justify-content:flex-end; }
 #error:empty { display:none; }
 #scope { padding:10px 12px; background:#eff5fa; border-radius:6px; }
+#scope>*+* { margin-top:6px; }
+#next-choice { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:400; cursor:pointer; }
+#advance { accent-color:var(--accent); }
 @media(max-width:1060px) {
+  .breakdown { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .workspace { gap:14px; }
   .panel { padding:15px; }
   .metric { padding:0 14px; }
@@ -121,6 +141,7 @@ dialog .buttons { justify-content:flex-end; }
   .metric strong { font-size:23px; }
   #tabs { gap:0; }
   #tabs button { flex:1; font-size:13px; }
+  #shortcuts button { padding:6px 10px; }
   #scan { flex:1; }
   .page-title>.buttons { width:100%; }
   .query { flex-wrap:wrap; }

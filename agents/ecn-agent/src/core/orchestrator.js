@@ -127,6 +127,8 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
         communicationEnabled:Boolean(config.jarvisCommunicationEnabled),
         agents:[...registry.list(),...(config.jarvisApprovalReviewEnabled ? routingAgents.map(({id,taskType})=>({id,taskType})) : []),
           ...(config.jarvisApprovalMonitorEnabled ? [{id:"approval-monitor",taskType:"approval.monitor"}] : []),
+          ...(store.checklists && policyMode("implementation.monitor",config)==="AUTO" ?
+            [{id:"implementation-monitor",taskType:"implementation.monitor"}] : []),
           ...(config.jarvisSapPlanEnabled ? [sapAgent] : []),...(config.jarvisCommunicationEnabled ? [communicationAgent] : []),
           ...(config.jarvisArchiveEnabled ? [{id:"ecn-archive",taskType:"archive.analyze"}] : [])],
         ...limits, usage: tasks.budgetUsage(),

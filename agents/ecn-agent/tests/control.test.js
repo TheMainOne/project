@@ -54,6 +54,23 @@ async function panel(t,overrides={},deviceName="Office",now=Date.now) {
   return {control,config,store,numberer,get,post,read:async route=>(await get(route)).json()};
 }
 
+test("implementation monitoring can be switched off independently of the existing checklist",async t=>{
+  const {get,post,read,store}=await panel(t);
+  const sheet=normalizedSheet();
+  sheet.rows[0].status="Approved";
+  sheet.commentsLoaded=true;
+  store.saveSheet(sheet,store.beginRun());
+  const path="/api/jarvis/implementation-monitor";
+  assert.equal((await read(path)).summary.ecns,1);
+  assert.ok((await read("/api/jarvis/status")).agents.some(a=>a.id==="implementation-monitor"));
+  assert.equal((await post(save({implementationMonitoring:"disabled"}))).status,200);
+  assert.equal((await get(path)).status,404);
+  assert.equal((await read("/api/jarvis/status")).implementationMonitorEnabled,undefined);
+  assert.equal(store.checklists.list().length,1);
+  assert.equal((await post(save({implementationMonitoring:"auto"},1))).status,200);
+  assert.equal((await read(path)).summary.ecns,1);
+});
+
 test("control panel exposes bilingual preferences, usage, learning and recent errors without credentials",async t=>{
   const {get,read,store}=await panel(t);
   store.saveSheet(normalizedSheet(),store.beginRun());

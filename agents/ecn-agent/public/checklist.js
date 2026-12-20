@@ -20,6 +20,8 @@ const decisions={
 const decisionLog={
   complete:t("Выполнено","Done"),waive:decisions.waive,reopen:t("Возвращено в работу","Reopened"),
   reset:t("Отметка снята","Decision cleared"),add:t("Добавлено","Added"),remove:t("Убрано","Removed"),
+  assign:t("Изменены исполнитель или срок","Owner or due date changed"),
+  unassign:t("Сняты ручные настройки срока и исполнителя","Owner and due date overrides cleared"),
 };
 const fmt=new Intl.DateTimeFormat(locale,{dateStyle:"medium",timeStyle:"short"});
 function when(value) {
@@ -97,6 +99,8 @@ export function checklistPanel(task,system,update,open) {
   const panel=node("section",null,"check-panel");
   const source=link(t("Открыть ECN","Open ECN"),"/?row="+row);
   const links=group("buttons",source);
+  if (system.implementationMonitorEnabled) links.append(link(t("Контроль исполнения","Implementation Monitor"),
+    "/jarvis/implementation-monitor?rowId="+row));
   if (system.implementationEnabled) links.append(link(t("Дополнительные действия","Implementation Intelligence"),
     "/jarvis/implementation?rowId="+row));
   if (system.sapPlanEnabled) links.append(link(t("План SAP","SAP plan"),"/?row="+row+"&tab=sap"));

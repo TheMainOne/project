@@ -7,6 +7,46 @@ import { actions, extractActions } from "./extract.js";
 // Increment for changes to the extractor or the interpretation of evidence.
 export const revision="1."+topicRevision;
 const positive=state=>["completed","requested","pending"].includes(state);
+// Only affects the coordinator's review order. These thresholds never enable,
+// revoke or change a rule, nor form part of the archived evidence signature.
+export const reliabilityCriteria=Object.freeze({minimum:10,support:90,completed:70,written:50});
+export const sourceFilters=["written","discussion","note","fieldOnly","descriptionOnly"];
+function supportingSources(events) {
+  const sources=new Set(events.filter(e=>positive(e.state)).map(e=>e.source));
+  const discussion=sources.has("discussion"), note=sources.has("note");
+  return {discussion,note,written:discussion || note,
+    fieldOnly:sources.size===1 && sources.has("field"),
+    descriptionOnly:sources.size===1 && sources.has("description")};
+}
+
+function reliability(p,facts) {
+  const counts=Object.fromEntries(sourceFilters.map(name=>[name,0]));
+  for (const [,,,state,events] of facts) {
+    if (!positive(state)) continue;
+    const sources=supportingSources(events);
+    for (const name of sourceFilters) if (sources[name]) counts[name]++;
+  }
+  const exceptions=p.notRequired+p.conflicts;
+  const criteria=reliabilityCriteria;
+  const gaps=[];
+  if (p.total<criteria.minimum) gaps.push("sample");
+  if (100*p.support<criteria.support*p.total) gaps.push("support");
+  if (100*p.completed<criteria.completed*p.total) gaps.push("completed");
+  if (100*counts.written<criteria.written*p.support) gaps.push("written");
+  if (p.unclear) gaps.push("unclear");
+  const level=!p.eligible ? "manual" : exceptions ? "exceptions" : gaps.length ? "limited" : "strong";
+  return {level,exceptions,gaps,...counts};
+}
+
+const priority={strong:0,limited:1,exceptions:2,manual:3};
+const decisionPending=p=>p.status==="pending" || p.status==="stale";
+function reviewOrder(a,b) {
+  return Number(b.eligible)-Number(a.eligible) || Number(decisionPending(b))-Number(decisionPending(a)) ||
+    priority[a.reliability.level]-priority[b.reliability.level] ||
+    b.support/b.total-a.support/a.total || b.support-a.support ||
+    b.completed-a.completed || b.reliability.written-a.reliability.written ||
+    Number(!!a.site)-Number(!!b.site) || a.key.localeCompare(b.key);
+}
 const proposalKey=(topic,mixed,site,action)=>digest([topic,mixed,site,action]);
 const qualified=row=>row.closed && clean(row.number) && clean(row.description);
 const safeLink=value=>/^https:\/\/app\.smartsheet\.com\/sheets\/[\w-]+\?rowId=\d+$/.test(value) ? value : "";
@@ -85,6 +125,7 @@ export function indexStudy(study) {
       if (p.unknown===p.total) continue;
       p.support=p.completed+p.requested;
       p.eligible=mode!=="manual" && !mixed && action!=="purchasingPlanning" && p.support>=3;
+      p.reliability=reliability(p,facts);
       const signature=digest([revision,study.official,key,facts]);
       index.set(key,{proposal:p,signature,rows});
     }
@@ -98,11 +139,13 @@ export function proposalsFor(index,events) {
     const event=last.get(p.key);
     const status=!event ? "pending" : event.signature!==signature ? "stale" : event.status;
     return {...p,status,reason:status==="approved" ? event.reason : ""};
-  }).sort((a,b)=>Number(b.eligible)-Number(a.eligible) || Number(!!a.site)-Number(!!b.site) ||
-    b.support-a.support || a.key.localeCompare(b.key));
+  }).sort(reviewOrder);
 }
 
-export function exampleMatches(state,filter) {
+export function exampleMatches(state,filter,row,action) {
+  if (sourceFilters.includes(filter)) return positive(state) &&
+    supportingSources(row.evidence.filter(e=>e.action===action))[filter];
+  if (filter==="exceptions") return state==="notRequired" || state==="conflict";
   if (filter==="support") return positive(state);
   if (filter==="requested") return state==="requested" || state==="pending";
   if (filter==="conflicts") return state==="conflict";

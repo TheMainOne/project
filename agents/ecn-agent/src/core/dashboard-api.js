@@ -56,10 +56,20 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation, checklists }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation, checklists, implementationMonitor }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="implementation-monitor") {
+      if (!implementationMonitor || command!==undefined) fail(404);
+      if (req.method==="GET" && id===undefined) return sendJson(res,200,await implementationMonitor.overview());
+      if (req.method!=="POST" || id!=="assign") fail(404);
+      const input=await readInput(req,origin);
+      if (!fields(input,["id","version","action","owner","dueDate"]) || !validId(input.id) ||
+          typeof input.version!=="string" || !/^[a-f0-9]{64}$/.test(input.version) ||
+          typeof input.action!=="string" || !/^[a-zA-Z]{1,40}$/.test(input.action)) fail(400);
+      return sendJson(res,200,await implementationMonitor.assign(input));
+    }
     if (area==="implementation") {
       if (!implementation) fail(403);
       if (command!==undefined) fail(404);
@@ -83,8 +93,10 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     if (area==="proactive") {
       if (!proactive || id!==undefined || !["GET","POST"].includes(req.method)) fail(404);
       if (!proactiveEnabled) fail(403);
-      if (req.method==="POST") return sendJson(res,200,await proactive.act(await readInput(req,origin)));
-      return sendJson(res,200,proactive.overview());
+      const input=req.method==="POST" ? await readInput(req,origin) : null;
+      const steps=(await implementationMonitor?.overview())?.items;
+      if (req.method==="POST") return sendJson(res,200,await proactive.act(input,steps));
+      return sendJson(res,200,proactive.overview(steps));
     }
     if (area==="control") {
       if (!control || id!==undefined || !["GET","POST"].includes(req.method)) fail(404);
@@ -164,8 +176,10 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     if (extra.length || (id !== undefined && !validId(id))) fail(404);
     if (req.method === "GET") {
       if (area === "status" && !id) {
+        const execution=await implementationMonitor?.overview();
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
-          ...(proactive ? {proactive:preview()} : {}),
+          ...(proactive ? {proactive:await preview(execution)} : {}),
+          ...(execution ? {implementationMonitorEnabled:true,implementationSummary:execution.summary} : {}),
           ...(rules ? {rulesEnabled:true} : {}),
           ...(implementation ? {implementationEnabled:true} : {}),
           ...(shadow ? {shadowEnabled:true} : {}),

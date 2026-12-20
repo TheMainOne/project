@@ -52,6 +52,7 @@ const states={
 const kinds={
   approval:t("Согласования","Approvals"),reply:t("Ответы","Replies"),
   followup:t("Напоминания","Follow-ups"),closure:t("Закрытие","Closure"),
+  implementation:t("Контроль исполнения","Implementation Monitor"),
   intake:t("Новые ECN","New ECNs"),task:t("Задачи","Tasks"),
 };
 const priorities={high:t("Срочно","Urgent"),medium:t("Средний","Medium"),low:t("Низкий","Low")};
@@ -124,7 +125,7 @@ function rememberView() {
   history.replaceState(null,"",location.pathname+(params.size ? "?"+params : ""));
 }
 
-const views=new Set(["/","/jarvis","/approvals","/followups","/jarvis/approval-monitor"]);
+const views=new Set(["/","/jarvis","/approvals","/followups","/jarvis/approval-monitor","/jarvis/implementation-monitor"]);
 function reviewUrl(item) {
   const url=new URL(item.url,location.origin);
   if (url.origin!==location.origin || !views.has(url.pathname)) return null;

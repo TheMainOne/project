@@ -11,6 +11,25 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Intelligent Learning 4.0
+
+Open [Intelligent Learning 4.0](http://127.0.0.1:4310/jarvis/implementation) from Command Center. A current ECN Archive study can be used immediately after upgrading.
+
+- Start with **Strong candidates** or **Planning + Purchasing**. Check both topic and site. Site cohorts can overlap the global sample.
+- Inspect the supporting discussions, Comment/Updates, field-only observations, descriptions and exceptions. A request alone cannot prove completion. Each ECN contributes one outcome per action. Cases without evidence remain in the denominator.
+- High review priority requires at least 10 ECNs, a request or completion in at least 90% of the sample, completion in at least 70%, and supporting discussions or row notes in at least half of the positive cases. Waivers, conflicts and unclear outcomes prevent high priority. These thresholds only affect review order.
+- Enter a reason and approve or reject one suggestion at a time. Optionally advance to the next candidate. A coordinator can revoke a suggestion. Changes to the evidence require another review. These decisions concern post-approval steps and leave Pre-Approval unchanged.
+
+## Implementation Monitoring Agent
+
+Open [Implementation Monitor](http://127.0.0.1:4310/jarvis/implementation-monitor) from Command Center, an active checklist or a Proactive Assistant alert. Filter the outstanding steps by due date, department or owner. Inspect the evidence, then mark the result in the checklist. Completed and waived steps leave the queue.
+
+- **Waiting** requires dispatch evidence. JARVIS uses a discussion or dated row note. For undated dispatches the first observation is a lower bound. A combined Purchasing/Planning flag or conflicting evidence needs individual review.
+- The first threshold in `JARVIS_APPROVAL_MONITOR_DAYS` sets the default due date (normally three business days). The start day is day zero. Items are due on the date shown. Later thresholds raise visibility. The calendar uses the approval monitor's time zone and holidays.
+- **Edit owner and due date** saves an optional email and date in JARVIS. Clear either field to restore automatic detection. Pre-Approval contacts are never assigned by default. Changes to the underlying checklist invalidate an old edit form.
+- Due requests with a clear owner and current data can provide an editable English reminder for copying. A recipient's reply in the same thread holds the reminder for review. Ambiguous replies do not complete tasks.
+- The Control Panel switch is independent of Approval Monitoring. Implementation Monitor defaults to on with JARVIS. Set `JARVIS_IMPLEMENTATION_MONITOR_ENABLED=false` to disable it. Checklists and assignments remain stored. The monitor sends no messages and never changes Smartsheet or SAP.
+
 ## Required actions after approval
 
 Open [Command Center](http://127.0.0.1:4310/jarvis) → **Required actions** or follow **Required actions ↗** on the ECN. With JARVIS enabled, each numbered row in `Approved` or `Approved - Awaiting Further Action` gets one checklist, including rows in the saved snapshot at startup. An existing checklist stays active during Customer Notification.

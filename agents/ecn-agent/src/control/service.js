@@ -22,6 +22,7 @@ function catalog(base) {
   const availableNumbering=Boolean(base.token && base.autoNumber);
   const learning=base.jarvisLearningEnabled!==false;
   const proactive=base.jarvisProactiveEnabled!==false;
+  const implementation=base.jarvisImplementationMonitorEnabled!==false;
   const chat=base.jarvisChatEnabled!==false;
   const chatAi=hasAi && base.jarvisChatAiEnabled!==false;
   const followup=Boolean(base.jarvisCommunicationEnabled && base.jarvisActionsEnabled && base.followupEmail);
@@ -51,6 +52,13 @@ function catalog(base) {
       options:base.jarvisApprovalMonitorEnabled ? ["disabled","auto"] : disabled,
       initial:base.jarvisApprovalMonitorEnabled ? "auto" : "disabled",
       locked:!base.jarvisApprovalMonitorEnabled && installed("JARVIS_APPROVAL_MONITOR_ENABLED=true"),
+    },
+    implementationMonitoring:{
+      label:text("Контроль исполнения","Implementation Monitor"),
+      description:text("Отслеживать сроки и ответственных после согласования. Чек-листы сохраняются. Отправки сообщений нет.",
+        "Track due dates and owners after approval. Checklists are retained. No messages are sent."),
+      options:implementation ? ["disabled","auto"] : disabled,initial:implementation ? "auto" : "disabled",
+      locked:!implementation && installed("JARVIS_IMPLEMENTATION_MONITOR_ENABLED=true"),
     },
     sap:{
       label:text("Планы SAP","SAP plans"),
@@ -142,6 +150,7 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
     autoNumber:["numbering","auto"],jarvisAutoAnalyze:["analysis","auto"],jarvisAutoApprovals:["routing","auto"],
     jarvisPreparationMode:["routing"],jarvisAutoSapPlans:["sap","auto"],followupAiAuto:["communication","auto"],
     jarvisApprovalMonitorEnabled:["monitoring","auto"],jarvisApprovalRemindersEnabled:["reminders","confirm"],
+    jarvisImplementationMonitorEnabled:["implementationMonitoring","auto"],
     jarvisArchiveEnabled:["archive","manual"],jarvisActionsEnabled:["actions","confirm"],jarvisFollowupSendMode:["followup"],
     jarvisLearningEnabled:["learning","advisory"],jarvisProactiveEnabled:["proactive","advisory"],jarvisChatAiEnabled:["chat","ai"],
     jarvisDailyLimit:["dailyLimit"],jarvisMonthlyLimit:["monthlyLimit"],

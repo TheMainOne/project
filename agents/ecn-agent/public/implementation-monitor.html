@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Implementation Monitor</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/implementation-monitor.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/implementation-monitor.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav>
+      <a href="/jarvis">Command Center</a>
+      <a id="sheet" href="/">Лист ECN</a>
+      <a href="/followups">Follow-up</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div>
+        <span class="eyebrow" id="stage"></span>
+        <h1 id="title"></h1>
+      </div>
+      <button id="refresh">Обновить</button>
+    </div>
+    <div id="snapshot" class="system"></div>
+    <p id="feedback" role="alert"></p>
+    <p id="notice" role="status"></p>
+    <div id="dashboard" hidden>
+      <div id="metrics" role="group" aria-labelledby="stage"></div>
+      <div class="monitor">
+        <section class="register" aria-labelledby="heading">
+          <div class="tools">
+            <div class="queue-heading">
+              <h2 id="heading" tabindex="-1"></h2>
+              <span id="count" role="status"></span>
+              <button id="reset" type="button"></button>
+            </div>
+            <div class="filters">
+              <input id="search" type="search" autocomplete="off">
+              <select id="action"></select>
+              <select id="owner"></select>
+            </div>
+          </div>
+          <div id="scroll">
+            <table>
+              <thead>
+                <tr><th scope="col">ECN</th><th scope="col" id="what"></th><th scope="col" id="status"></th><th scope="col" id="due"></th></tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <p class="muted" id="empty" hidden></p>
+          </div>
+        </section>
+        <aside id="detail" class="task" aria-labelledby="step" tabindex="-1" hidden></aside>
+      </div>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <h2 id="edit-title"></h2>
+    <strong id="edit-task"></strong>
+    <form id="assignment">
+      <label class="field">
+        <span id="email-label"></span>
+        <input id="email" type="email" autocomplete="off" spellcheck="false" aria-describedby="email-hint">
+        <small id="email-hint"></small>
+      </label>
+      <label class="field">
+        <span id="deadline-label"></span>
+        <input id="deadline" type="date" aria-describedby="deadline-hint">
+        <small id="deadline-hint"></small>
+      </label>
+      <p id="edit-note" class="muted"></p>
+      <p id="edit-error" role="alert"></p>
+      <div class="buttons">
+        <button id="cancel" type="button"></button>
+        <button id="save" class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="reminder" aria-labelledby="draft-title">
+    <h2 id="draft-title"></h2>
+    <strong id="draft-task"></strong>
+    <p id="draft-note" class="muted"></p>
+    <textarea id="draft" lang="en" rows="8" aria-labelledby="draft-title"></textarea>
+    <p id="copy-result" role="status"></p>
+    <div class="buttons">
+      <button id="close" type="button"></button>
+      <button id="copy" class="primary" type="button"></button>
+    </div>
+  </dialog>
+</body>
+</html>
