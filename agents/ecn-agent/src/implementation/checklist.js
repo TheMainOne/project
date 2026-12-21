@@ -4,6 +4,7 @@ import { rowContentHash } from "../core/task-store.js";
 import { language, t } from "../i18n.js";
 import { implementationCard, outcome } from "./analysis.js";
 import { extractActions } from "./extract.js";
+import { conversationsFor } from "../communication/outcomes.js";
 
 export const CHECKLIST_PREFIX="jarvisChecklist/v1/";
 const approval=/^approved(?:\s*[-–—]\s*awaiting further action)?$/i;
@@ -23,7 +24,10 @@ const labels={
   verify:["Проверить выполнение изменений","Verify implementation"],
   close:["Завершить и закрыть ECN в Smartsheet","Complete and close ECN in Smartsheet"],
 };
-const label=action=>t(...labels[action]);
+export function implementationLabel(action) {
+  return Object.hasOwn(labels,action) ? t(...labels[action]) : t("Другой запрос","Other request");
+}
+const label=implementationLabel;
 const departments={planning:"Planning",purchasing:"Purchasing",pricing:"Pricing"};
 function stepLabel(action,state) {
   const department=departments[action];
@@ -56,8 +60,14 @@ function updateEvidence(record,row,at) {
     const observedAt=requests.length && old && requests.every(id=>old.requests.includes(id))
       ? old.observedAt || at : requests.length ? at : null;
     record.facts[action]={hash,completed,requests,recheck,observedAt};
-    if (record.assignments && (!facts.length || (!recheck && resolved(outcome(facts)))))
-      delete record.assignments[action];
+    const assigned=record.assignments?.[action];
+    if (assigned && (!facts.length || (!recheck && resolved(outcome(facts))))) {
+      // A completion phrase from the former recipient must not erase the
+      // new owner before the conversation is checked against that owner.
+      const unsettled=assigned.checkReplies && conversationsFor(row,{conversationEnabled:true,now:at},record.assignments)
+        .some(c=>c.action===action && c.state!=="completed");
+      if (!unsettled) delete record.assignments[action];
+    }
   }
 }
 
@@ -97,14 +107,17 @@ function choices(state,manual,removable) {
   return allowed;
 }
 
-function project(record,row,{proposals=[],unavailable=false}={},details=true) {
+function project(record,row,guide={},details=true) {
+  const {proposals=[],unavailable=false}=guide;
   const {id,rowId,number,createdAt,updatedAt,commentsAvailable}=record;
-  const card=implementationCard(row,proposals,{commentsAvailable});
+  const conversations=commentsAvailable ? conversationsFor(row,guide,record.assignments) : [];
+  const card=implementationCard(row,proposals,{commentsAvailable,conversations});
   const items=[], available=[], rules=[];
   for (const step of card.actions) {
     const {action,evidence,proposal}=step;
     let {state,reason}=step;
-    const manual=record.manual[action] || null;
+    const decision=record.manual[action];
+    const manual=decision && !conversations.some(c=>c.action===action && c.since>decision.at) ? decision : null;
     const added=record.added.includes(action);
     const previous=record.facts[action];
     const assigned=record.assignments?.[action];
@@ -119,7 +132,7 @@ function project(record,row,{proposals=[],unavailable=false}={},details=true) {
       reason=t("Прежний источник недоступен. Проверь историю ECN.","Earlier evidence is unavailable. Review the ECN history.");
     } else if (action==="purchasingPlanning" && state==="completed") {
       state="unclear";
-    } else if (state==="completed" && previous?.recheck) {
+    } else if (state==="completed" && previous?.recheck && step.conversation?.state!=="completed") {
       state="conflict";
       reason=t("После отметки о выполнении появился новый запрос. Проверь результат.",
         "A new request appeared after completion. Check the outcome.");
@@ -131,7 +144,8 @@ function project(record,row,{proposals=[],unavailable=false}={},details=true) {
     }
     if (manual) state={complete:"completed",waive:"notRequired",reopen:"open"}[manual.decision];
     const removable=(added || !!assigned) && !previous && !ruleKey && !evidence.length && action!=="sap";
-    items.push({action,label:stepLabel(action,state),state,reason,evidence,manual,ruleKey,allowed:choices(state,manual,removable)});
+    items.push({action,label:stepLabel(action,state),state,reason,evidence,manual,ruleKey,allowed:choices(state,manual,removable),
+      ...(step.conversation ? {conversation:step.conversation} : {})});
   }
   const warnings=[];
   if (!commentsAvailable) warnings.push(t("Обсуждения не загружены. Дождись полной синхронизации.",
@@ -140,7 +154,8 @@ function project(record,row,{proposals=[],unavailable=false}={},details=true) {
     "Archive guidance is unavailable. Check the archive analysis."));
   if (card.mixed) warnings.push(t("В заявке несколько изменений. Проверь каждое отдельно.",
     "This ECN contains several changes. Review each one separately."));
-  const basis=digest([rules,unavailable]);
+  // Verification is tied to these specific threads, independent of UI language.
+  const basis=digest([rules,unavailable,...conversations.map(c=>[c.action,c.sourceId,c.replyId,c.state])]);
   const ready=commentsAvailable && !unavailable && items.every(i=>resolved(i.state));
   const verified=ready && record.manual.verify?.basis===basis;
   items.push({action:"verify",label:label("verify"),state:verified ? "completed" : ready ? "open" : "blocked",
@@ -159,7 +174,7 @@ function project(record,row,{proposals=[],unavailable=false}={},details=true) {
     createdAt,updatedAt,progress};
   if (details) task.checklist={status:row.status,description:row.description,site:card.site,commentsAvailable,
     warning:warnings.join(" "),items,available,history:record.history.map(entry=>({...entry,label:label(entry.action)}))};
-  return {task,basis};
+  return {task,basis,conversations};
 }
 
 export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
@@ -260,7 +275,8 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
       if (!step || resolved(step.state) || step.state==="blocked") fail(400);
       const at=timestamp();
       record.assignments ??= {};
-      if (owner || dueDate) record.assignments[action]={owner,dueDate,at};
+      if (owner || dueDate) record.assignments[action]={owner,dueDate,at,
+        ...(owner && guide?.conversationEnabled ? {checkReplies:true} : {})};
       else delete record.assignments[action];
       return saveDecision(record,action,owner || dueDate ? "assign" : "unassign",at);
     });
@@ -269,11 +285,13 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
     return all.all(keys).map(({value})=>{
       const record=JSON.parse(value);
       const row=JSON.parse(snapshot.get(record.rowId).snapshot);
-      return {row,task:project(record,row,guide).task,assignments:record.assignments || {},
+      const {task,conversations}=project(record,row,guide);
+      return {row,task,conversations,assignments:record.assignments || {},
         facts:record.facts,cutoffs:record.cutoffs || {}};
     });
   }
   return {observe,list,get:(id,guide)=>view(find(id),guide,true).task,act,
     assign,monitoringRows,stamp:()=>digest(all.all(keys)),
+    assignmentsFor:rowId=>getMeta(CHECKLIST_PREFIX+rowId)?.assignments || {},
     has:id=>!!byId.get(keys,id),any:()=>!!exists.get(keys),hasRow:id=>!!hasRow.get(CHECKLIST_PREFIX+id)};
 }

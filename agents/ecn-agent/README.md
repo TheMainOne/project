@@ -11,6 +11,16 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Conversation Intelligence Agent
+
+Open [Conversation Intelligence](http://127.0.0.1:4310/jarvis/conversations) from Command Center. Filter by ECN, action or status to see the request, recipient, reply, timestamps, explanation and next step. Follow the links to the original ECN comments, checklist or an open implementation step.
+
+- JARVIS checks synced discussions on active, numbered ECNs. It compares the topic, thread, recipient, timing and edits. Use one `@email` and one action per request for reliable matching. An explicit review dispatch without a recipient can sometimes use the manually assigned owner.
+- If the recipient answers **Please review open purchase orders** with **No open orders. We are good to proceed.** in the same thread, the post-approval Purchasing Review step completes when there are no conflicts or other outstanding requests for that action. Its matching reminder drops out. Planning stays separate.
+- The agent also recognizes Pricing, drawings, SAP updates, customer notifications, cost rolls and packaging specifications. It looks for confirmation of the specific work. Promises, blockers and ambiguous replies require review. Use the checklist to override the result.
+- Analysis uses local English and Russian rules. It makes no model calls, sends no messages, does not close ECNs and does not write to Smartsheet or SAP. Existing Follow-up delivery settings still apply. The queue rechecks the request before sending. Stale snapshots hide suggestions in the conversations view.
+- Enabled by default with JARVIS. Switch it off under **Control Panel → Conversation Intelligence** or set `JARVIS_CONVERSATION_INTELLIGENCE_ENABLED=false` in `.env` and restart. No migration or archive scan is needed.
+
 ## Intelligent Learning 4.0
 
 Open [Intelligent Learning 4.0](http://127.0.0.1:4310/jarvis/implementation) from Command Center. A current ECN Archive study can be used immediately after upgrading.

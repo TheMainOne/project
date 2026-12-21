@@ -123,6 +123,8 @@ function showSystem(status) {
   el("implementation-link").hidden=!status.implementationEnabled;
   el("implementation-link").textContent=ui("Обучение 4.0","Intelligent Learning 4.0");
   el("implementation-monitor-link").hidden=!status.implementationMonitorEnabled;
+  el("conversations-link").hidden=!status.conversationIntelligenceEnabled;
+  el("conversations-link").textContent=ui("Разбор диалогов","Conversation Intelligence");
   el("implementation-monitor-link").textContent=ui("Контроль исполнения","Implementation Monitor");
   el("rules-link").textContent=ui("Правила согласования","Approval Rules Center");
   el("shadow-link").hidden=!status.shadowEnabled;
@@ -167,7 +169,7 @@ async function refresh(force = false) {
   try {
     const [status, list] = await Promise.all([api("/api/jarvis/status"), api("/api/jarvis/tasks")]);
     if (ticket !== listTicket || busy) return;
-    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled,system.implementationEnabled,system.implementationMonitorEnabled,system.sapPlanEnabled].join();
+    const flags=()=>[system.actionsEnabled,system.paused,system.learningStamp,system.chatEnabled,system.implementationEnabled,system.implementationMonitorEnabled,system.conversationIntelligenceEnabled,system.sapPlanEnabled].join();
     const previousFlags=flags();
     system = status; tasks = list;
     showSystem(status);

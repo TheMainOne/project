@@ -56,10 +56,14 @@ function validateProposal(input) {
   fail(400);
 }
 
-export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation, checklists, implementationMonitor }) {
+export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, actionsEnabled, telegram, archive, approvalMonitor, chat, control, learning, learningEnabled, withGuidance, proactive, proactiveEnabled, preview, rules, shadow, implementation, checklists, implementationMonitor, conversations, readGuide=fresh=>implementation?.checklistRules(fresh) }) {
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="conversations") {
+      if (!conversations || req.method!=="GET" || id!==undefined) fail(404);
+      return sendJson(res,200,await conversations.overview());
+    }
     if (area==="implementation-monitor") {
       if (!implementationMonitor || command!==undefined) fail(404);
       if (req.method==="GET" && id===undefined) return sendJson(res,200,await implementationMonitor.overview());
@@ -180,6 +184,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
           ...(proactive ? {proactive:await preview(execution)} : {}),
           ...(execution ? {implementationMonitorEnabled:true,implementationSummary:execution.summary} : {}),
+          ...(conversations ? {conversationIntelligenceEnabled:true} : {}),
           ...(rules ? {rulesEnabled:true} : {}),
           ...(implementation ? {implementationEnabled:true} : {}),
           ...(shadow ? {shadowEnabled:true} : {}),
@@ -190,12 +195,12 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
       }
       if (area === "tasks" && !id) {
         const tasks=await jarvis.listTasks();
-        const follow=checklists?.any() ? checklists.list(await implementation?.checklistRules()) : [];
+        const follow=checklists?.any() ? checklists.list(await readGuide()) : [];
         return sendJson(res,200,[...tasks,...follow]);
       }
       if (area === "tasks" && id && (!command || command === "actions")) {
         if (checklists?.has(id)) return sendJson(res,200,command ? [] :
-          checklists.get(id,await implementation?.checklistRules()));
+          checklists.get(id,await readGuide()));
         const task = await jarvis.getTask(id);
         if (!task) fail(404);
         if (command) return sendJson(res,200,await jarvis.actions?.list(id) || []);
@@ -208,7 +213,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
       if (!checklists?.has(id)) fail(404);
       if (!fields(input,["version","action","decision"]) || typeof input.version!=="string" ||
           !/^[a-f0-9]{64}$/.test(input.version) || typeof input.action!=="string" || typeof input.decision!=="string") fail(400);
-      return sendJson(res,200,checklists.act(id,input,await implementation?.checklistRules(true)));
+      return sendJson(res,200,checklists.act(id,input,await readGuide(true)));
     }
     if (area==="tasks" && checklists?.has(id)) fail(409);
     if (area === "tasks" && command === "actions") {

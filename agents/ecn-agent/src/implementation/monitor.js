@@ -45,8 +45,16 @@ function monitorStep({task,row,assignments,facts,cutoffs},step,ctx) {
   const {action,state,reason,label,evidence,ruleKey}=step;
   const saved=assignments[action];
   const reopened=step.manual?.decision==="reopen" ? step.manual.at : null;
+  const conversation=step.conversation;
   const track=trackImplementation(row,step,{...ctx.settings,now:ctx.now,ownEmail:ctx.ownEmail,
     assignedEmail:saved?.owner,since:reopened || cutoffs[action]});
+  // A direct request may describe the work without naming the department.
+  // Never replace a prior dispatch clock or undo a manual reset.
+  if (conversation?.state==="open" && conversation.recipient && !track.sent && !track.ambiguous &&
+      !reopened && (!cutoffs[action] || cutoffs[action]<conversation.since)) {
+    Object.assign(track,{sent:true,email:conversation.recipient,emailSource:"discussion",since:conversation.since,
+      sinceSource:"discussion",discussionId:conversation.discussionId,commentId:conversation.sourceId,quote:conversation.request});
+  }
   const ambiguous=step.state==="conflict" || step.state==="unclear" || !task.checklist.commentsAvailable ||
     action==="purchasingPlanning" || track.replyPending || (track.ambiguous && (!track.sent || !saved?.owner));
   const phase=ambiguous ? "review" : track.sent && !reopened ? "waiting" : "todo";
@@ -65,10 +73,11 @@ function monitorStep({task,row,assignments,facts,cutoffs},step,ctx) {
   const item={id:task.id,version:task.sourceVersion,rowId:task.rowId,number:task.ecnNumber,site:task.checklist.site,
     description:task.checklist.description,priority:task.priority,action,state,label,reason,evidence,ruleKey,
     since,sinceSource,days,level,phase,dueDate,customDueDate,overdue,owner,ownerSource,assignedOwner,
-    commentId:track.commentId,discussionId:track.discussionId};
+    commentId:conversation?.sourceId || track.commentId,discussionId:conversation?.discussionId || track.discussionId,
+    ...(conversation ? {conversationState:conversation.state} : {})};
   if (phase==="todo" && ["requested","pending"].includes(state) && ["planning","purchasing","pricing"].includes(action))
     item.label=t("Проверить отправку на ","Check dispatch for ")+action[0].toUpperCase()+action.slice(1)+" Review";
-  item.next=actionHint(item,track);
+  item.next=conversation && phase==="review" && !reopened ? step.reason : actionHint(item,track);
   item.draft=ctx.warning || track.ambiguous ? "" : reminder(item);
   return item;
 }
@@ -111,7 +120,8 @@ export function createImplementationMonitor({store,config,monitor,readGuide,now=
       .filter(step=>!inactive.has(step.state)).map(step=>monitorStep(entry,step,ctx)));
     items.sort((a,b)=>Number(b.overdue)-Number(a.overdue) || b.level-a.level || b.priority-a.priority ||
       (a.dueDate || "~").localeCompare(b.dueDate || "~") || a.number.localeCompare(b.number) || a.action.localeCompare(b.action));
-    const data={lastSyncAt,paused,error,warning,timeZone,thresholds,today,items,summary:summarize(items)};
+    const data={lastSyncAt,paused,error,warning,timeZone,thresholds,today,items,summary:summarize(items),
+      conversationIntelligenceEnabled:!!guide?.conversationEnabled};
     cache={key,data};
     return data;
   }

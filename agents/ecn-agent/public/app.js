@@ -782,6 +782,9 @@ async function openRow(id, tab) {
   $("row-implementation").hidden = !current?.implementationEnabled || !current.rows.some(r=>r.id===id && r.ecnNumber && r.active);
   $("row-implementation").href = "/jarvis/implementation?rowId=" + encodeURIComponent(id);
   $("row-implementation").textContent = t("Дополнительные действия ↗","Implementation ↗");
+  $("row-conversations").hidden = !current?.conversationIntelligenceEnabled || !current.rows.some(r=>r.id===id && r.ecnNumber && r.active);
+  $("row-conversations").href = "/jarvis/conversations?rowId=" + encodeURIComponent(id);
+  $("row-conversations").textContent = t("Разбор диалогов ↗","Conversation Intelligence ↗");
   if (isNew) {
     $("row-checklist").hidden = true;
     selectedRow = null;

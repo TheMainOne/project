@@ -6,6 +6,8 @@ import { clean } from "../rules/topics.js";
 import { buildImplementationStudy, exampleMatches, implementationCard, indexStudy, proposalsFor, reliabilityCriteria,
   revision, sourceFilters } from "./analysis.js";
 import { createImplementationReader } from "./reader.js";
+import { conversationsFor } from "../communication/outcomes.js";
+import { policyMode } from "../core/policy-engine.js";
 
 const invalid=()=>{throw Object.assign(new Error(),{status:400});};
 const stale=()=>{throw new AiError(409,t("Результаты изменились. Обнови страницу и проверь примеры снова.",
@@ -15,7 +17,7 @@ const enabled=config=>config.jarvisEnabled && config.jarvisLearningEnabled!==fal
 const filters=["all","support","completed","requested","notRequired","conflicts","unclear","unknown","exceptions",...sourceFilters];
 const latest=events=>new Map(events.map(e=>[e.key,e]));
 
-export function createImplementationService({config,store,reader,now=Date.now}) {
+export function createImplementationService({config,store,reader,now=Date.now,followupIds}) {
   const source=config.knowledgeSource;
   let job=null, cache, ruleCache;
   const progress=()=>({busy:!!job,...(job || {phase:"idle",current:0,total:0})});
@@ -58,7 +60,10 @@ export function createImplementationService({config,store,reader,now=Date.now}) 
       version:study?.version,at:study?.at,totals:ready ? study.totals : null,proposals,
       rows:active.map(r=>({id:r.id,number:r.ecnNumber,status:r.status})),
       selected:row ? {...implementationCard(row,proposals,{sapEnabled:!!config.jarvisSapPlanEnabled,
-        commentsAvailable:row.commentsLoaded ?? (store.getMeta?.("commentsInitialized")===true)}),
+        commentsAvailable:row.commentsLoaded ?? (store.getMeta?.("commentsInitialized")===true &&
+          store.getMeta("commentsSyncAt")===store.getMeta("lastSyncAt")),
+        conversations:conversationsFor(row,{conversationEnabled:policyMode("conversation.analyze",config)==="AUTO",
+          ownEmail:config.followupEmail,now:now(),followupIds},store.checklists?.assignmentsFor?.(row.id))}),
         checklistActive:!!store.checklists?.hasRow(row.id),
         implementationMonitorEnabled:config.jarvisImplementationMonitorEnabled!==false} : null};
   }

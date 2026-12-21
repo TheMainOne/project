@@ -12,6 +12,7 @@ import { createChat } from "./chat/service.js";
 import { createRuleCenter } from "./rules/service.js";
 import { createImplementationService } from "./implementation/service.js";
 import { createImplementationMonitor } from "./implementation/monitor.js";
+import { createConversationIntelligence } from "./communication/intelligence.js";
 import { policyMode } from "./core/policy-engine.js";
 import { language, withLanguage } from "./i18n.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
@@ -27,11 +28,15 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
   const learningAvailable=()=>learning && config.jarvisLearningEnabled!==false;
   const rules=jarvis && learning && config.knowledgeSource?.ruleSnapshot ? createRuleCenter({config,store}) : null;
   const implementation=jarvis && learning && config.knowledgeSource?.implementationSnapshot
-    ? createImplementationService({config,store}) : null;
+    ? createImplementationService({config,store,followupIds:comments?.followupIds}) : null;
   const implementationAvailable=()=>implementation && learningAvailable() && config.jarvisArchiveEnabled;
-  const implementationMonitor=jarvis && store?.checklists ? createImplementationMonitor({
-    config,store,monitor,readGuide:fresh=>implementationAvailable() ? implementation.checklistRules(fresh) : undefined,
-  }) : null;
+  const conversationEnabled=()=>policyMode("conversation.analyze",config)==="AUTO";
+  const readGuide=async fresh=>{
+    const guide=implementationAvailable() ? await implementation.checklistRules(fresh) : undefined;
+    return conversationEnabled() ? {...guide,conversationEnabled:true,ownEmail:config.followupEmail,followupIds:comments?.followupIds} : guide;
+  };
+  const conversations=jarvis && store?.checklists ? createConversationIntelligence({config,store,monitor,readGuide}) : null;
+  const implementationMonitor=jarvis && store?.checklists ? createImplementationMonitor({config,store,monitor,readGuide}) : null;
   const activeMonitor=()=>policyMode("implementation.monitor",config)==="AUTO" ? implementationMonitor : null;
   const proactiveAvailable=()=>proactive && config.jarvisProactiveEnabled!==false;
   let cachedPreview;
@@ -80,7 +85,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
-    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation],["implementation-monitor",implementationMonitor]]) {
+    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation],["implementation-monitor",implementationMonitor],["conversations",conversations]]) {
       if (!service) continue;
       files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
       files.set("/"+name+".js",[name+".js","text/javascript; charset=utf-8"]);
@@ -184,7 +189,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         return await serveJarvisApi({req,res,url,origin,sendJson,jarvis,telegram,control,learning,withGuidance,
           rules:learningAvailable() && config.jarvisArchiveEnabled ? rules : null,
           implementation:implementationAvailable() ? implementation : null,
-          checklists:store?.checklists,implementationMonitor:activeMonitor(),
+          checklists:store?.checklists,implementationMonitor:activeMonitor(),readGuide,
+          conversations:conversationEnabled() ? conversations : null,
           shadow:approvals?.shadow,
           proactive,proactiveEnabled:Boolean(proactiveAvailable()),preview,
           learningEnabled:Boolean(learningAvailable()),
@@ -211,6 +217,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           jarvisEnabled: Boolean(jarvis),
           chatEnabled: Boolean(chatAvailable()),
           ...(implementationAvailable() ? {implementationEnabled:true} : {}),
+          ...(conversations && conversationEnabled() ? {conversationIntelligenceEnabled:true} : {}),
           controlEnabled: Boolean(control),
           ...(proactive ? {proactive:await preview()} : {}),
           learningEnabled: Boolean(learningAvailable()),

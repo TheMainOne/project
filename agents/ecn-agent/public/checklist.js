@@ -63,13 +63,15 @@ function button(item,decision,update) {
   button.onclick=()=>update(item.action,decision);
   return button;
 }
-function step(item,system,update,open) {
+function step(item,system,update,open,row) {
   const el=node("li",null,"check-step");
   el.dataset.state=item.state;
   const title=node("h3",item.label);
   const badge=node("span",states[item.state] || item.state,"check-status");
   const body=group("check-body",group("check-line",title,badge));
   if (item.reason) body.append(node("p",item.reason));
+  if (item.conversation && system.conversationIntelligenceEnabled) body.append(link(t("Запрос и ответ","Request and reply"),
+    "/jarvis/conversations?rowId="+row+"&sourceId="+encodeURIComponent(item.conversation.sourceId)+"&action="+encodeURIComponent(item.action)));
   if (item.manual) body.append(node("small",[t("Вручную","Manual"),decisionLog[item.manual.decision],when(item.manual.at)].filter(Boolean).join(" · ")));
   if (item.evidence?.length) {
     const refs=details(item.action,t("Источники","Evidence")+" · "+item.evidence.length,open);
@@ -101,6 +103,8 @@ export function checklistPanel(task,system,update,open) {
   const links=group("buttons",source);
   if (system.implementationMonitorEnabled) links.append(link(t("Контроль исполнения","Implementation Monitor"),
     "/jarvis/implementation-monitor?rowId="+row));
+  if (system.conversationIntelligenceEnabled) links.append(link(t("Разбор диалогов","Conversation Intelligence"),
+    "/jarvis/conversations?rowId="+row));
   if (system.implementationEnabled) links.append(link(t("Дополнительные действия","Implementation Intelligence"),
     "/jarvis/implementation?rowId="+row));
   if (system.sapPlanEnabled) links.append(link(t("План SAP","SAP plan"),"/?row="+row+"&tab=sap"));
@@ -132,7 +136,7 @@ export function checklistPanel(task,system,update,open) {
   if (c.warning || c.commentsAvailable===false)
     panel.append(node("p",c.warning || t("Обсуждения ещё не загружены.","Discussions are not available yet."),"check-warning"));
   const list=node("ol",null,"check-steps");
-  list.append(...c.items.map(item=>step(item,system,update,open)));
+  list.append(...c.items.map(item=>step(item,system,update,open,row)));
   panel.append(list);
   if (c.available?.length) {
     const more=details("available",t("Добавить действие","Add an action"),open);

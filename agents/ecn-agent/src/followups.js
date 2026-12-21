@@ -4,6 +4,8 @@ import { normalizeDiscussions, normalizeSheet } from "./smartsheet.js";
 import { AiError } from "./ai/attachments.js";
 import { buildHistory, classifyHistory, DAY, hash, verifyTopics } from "./ai/followup-analysis.js";
 import { applyAnswers, channels, defaultStyle, emailDraft, styledQuestion, trackTopics } from "./communication/topics.js";
+import { conversationActions } from "./communication/conversations.js";
+import { conversationsFor } from "./communication/outcomes.js";
 import { policyMode } from "./core/policy-engine.js";
 
 function operationKey(...parts) {
@@ -35,6 +37,44 @@ function draftForThread(topics, ecnNumber,style) {
   return [...lines].map(([audience,questions]) => [audience,...questions].filter(Boolean).join(" ")).join("\n");
 }
 
+// Reconcile at read time. Keep the verified AI result and the coordinator's
+// decisions intact, including when Intelligence is later switched off.
+function reviewReplies(row,topics,comments,options,assignments) {
+  // A generated reminder is not a new request and must not displace the
+  // original source ID if it happens to use very similar wording.
+  const reminders=new Set(comments.filter(c=>c.reminder).map(c=>c.id.slice(1)));
+  const signals=conversationsFor(row,{...options,followupIds:()=>reminders},assignments)
+    .filter(s=>s.action!=="other" && s.state!=="open");
+  if (!signals.length) return topics;
+  // A single comment can contain a second, independent question. Match
+  // only the original wording, never the generated subject or draft.
+  const clauses=new Map(topics.map(topic=>{
+    const quote=topic.requestQuote || topic.evidence.find(e=>e.id==="C"+topic.sourceId)?.quote;
+    return [topic,conversationActions(quote)];
+  }));
+  return topics.map(topic=>{
+    if (topic.status!=="open") return topic;
+    const matches=signals.filter(s=>s.sourceId===topic.sourceId && s.discussionId===topic.discussionId);
+    if (!matches.length) return topic;
+    const peersFor=s=>topics.filter(t=>t.sourceId===topic.sourceId && clauses.get(t).includes(s.action));
+    const matching=matches.filter(s=>clauses.get(topic).includes(s.action));
+    if (!matching.length && matches.some(s=>peersFor(s).length)) return topic;
+    // An abbreviated quote may identify no topic at all. Hold for review
+    // rather than treating that as confirmation or sending another prompt.
+    const signal=matching[0] || matches[0];
+    const reply=comments.find(c=>c.id==="C"+signal.replyId && c.thread===topic.discussionId);
+    const exact=matching.length===1 && peersFor(signal).length===1 &&
+      (!topic.recipients.length || (topic.recipients.length===1 && topic.recipients[0]===signal.recipient));
+    const resolved=exact && signal.state==="completed" && reply && !reply.reminder && Date.parse(reply.createdAt)>topic.since;
+    const evidence=[...topic.evidence];
+    if (reply && !evidence.some(e=>e.id===reply.id)) evidence.push({id:reply.id,label:reply.name || reply.author || tr("Комментарий","Comment"),
+      at:reply.createdAt,day:null,quote:signal.reply});
+    const reason=resolved || signal.state!=="completed" ? signal.reason :
+      tr("Проверь, на какую часть просьбы получен ответ.","Check which part of this request the reply answers.");
+    return {...topic,status:resolved ? "resolved" : "uncertain",reason,evidence,question:""};
+  });
+}
+
 export function createFollowups({store,comments,config,reader,refresh,canAutoSend=()=>false,onDecision,classify = classifyHistory,now = Date.now}) {
   let running = null, stopped = false, lastError = null, cooldown = 0;
   const failures = new Map();
@@ -43,6 +83,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
   const history = row => row && buildHistory(row,settings(),now(),comments.followupIds(row,config.followupEmail));
   const style=()=>config.jarvisCommunicationEnabled && config.followupEmail ? store.communication.style(config.followupEmail) : defaultStyle;
   const sendMode=()=>policyMode("followup.send",config);
+  const intelligence=()=>policyMode("conversation.analyze",config)==="AUTO";
 
   function visible(item) {
     if (store.followupHidden(item.sourceId,config.followupEmail)) return null;
@@ -93,7 +134,9 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
         waiting.push({ecn:row.ecnNumber,rowId:row.id,reason:ctx.problem || (failure?.basis===ctx.basis ? failure.message() : "")});
         continue;
       }
-      const topics=config.jarvisCommunicationEnabled || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
+      const tracked=config.jarvisCommunicationEnabled || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
+      const topics=intelligence() && tracked.some(t=>t.status==="open") ? reviewReplies(row,tracked,ctx.data.comments,
+        {conversationEnabled:true,now:now(),ownEmail:config.followupEmail},store.checklists?.assignmentsFor?.(row.id)) : tracked;
       items.push(...openItems(row,ctx.basis,topics,preferences));
       if (includeAudit && config.jarvisCommunicationEnabled) for (const topic of topics.filter(t=>t.status!=="resolved")) {
         requests.push({...topic,rowId:row.id,ecn:row.ecnNumber,due:new Date(topic.since+config.followupDays*DAY).toISOString()});
@@ -170,12 +213,13 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     }).finally(()=>{running=null;});
     return {status:"running"};
   }
+  const needsReview=(report,item)=>report.audit.some(t=>t.rowId===item.rowId && t.sourceId===item.sourceId && t.status==="uncertain");
   async function sendDue() {
     const report=overview(store.readRows());
     for (const item of report.items) {
       if (stopped || store.getMeta("paused") || sendMode()!=="AUTO") break;
       if (item.blocked || item.previousError || item.topics.some(t=>!t.autoAddressed) ||
-          report.audit.some(t=>t.rowId===item.rowId && t.sourceId===item.sourceId && t.status==="uncertain") || !canAutoSend(item)) continue;
+          needsReview(report,item) || !canAutoSend(item)) continue;
       try {await act("automatic",{...item,text:item.draft});}
       catch (error) {if (error.status!==409) throw error;}
     }
@@ -211,7 +255,12 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
   function act(action,input,beforeWrite) {
     if (["answer","reopen","email-draft","preferences"].includes(action)) return communicationAction(action,input);
     const row = store.row(input?.rowId);
-    const item = row && overview([row],false).items.find(i=>i.discussionId===input.discussionId && i.basis===input.basis && i.operationId===input.operationId);
+    function currentItem(current) {
+      const report=overview([current],action==="automatic");
+      return report.items.find(i=>i.discussionId===input.discussionId && i.basis===input.basis && i.operationId===input.operationId &&
+        (action!=="automatic" || !needsReview(report,i)));
+    }
+    const item = row && currentItem(row);
     if (!item) throw changed();
     if (action === "dismiss") {
       store.hideFollowup(item.sourceId,config.followupEmail);
@@ -245,12 +294,13 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
         const live = normalizeSheet({id:config.sheetId,columns,rows:[liveRow]}).rows[0];
         live.discussions = threads;
         if (history(live)?.basis!==expected) invalidate();
+        if (intelligence() && !currentItem(live)) throw changed();
         if(beforeWrite)await beforeWrite();
         else if (config.operations) await config.operations.refresh();
         checkPolicy();
         if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
-        if (!overview([store.row(row.id)],false).items.some(i=>i.operationId===item.operationId && i.basis===item.basis)) throw changed();
+        if (!currentItem(store.row(row.id))) throw changed();
       },{followup:true,automatic:action==="automatic"});
   }
   return {overview,list:rows=>overview(rows,false).items,act,start, idle:()=>running || Promise.resolve(),

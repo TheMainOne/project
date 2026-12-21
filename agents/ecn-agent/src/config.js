@@ -33,6 +33,7 @@ export function jarvisSettings(env) {
     jarvisChatAiEnabled: flag(env.JARVIS_CHAT_AI_ENABLED ?? "true", "JARVIS_CHAT_AI_ENABLED"),
     jarvisApprovalMonitorEnabled: flag(env.JARVIS_APPROVAL_MONITOR_ENABLED ?? "true","JARVIS_APPROVAL_MONITOR_ENABLED"),
     jarvisImplementationMonitorEnabled: flag(env.JARVIS_IMPLEMENTATION_MONITOR_ENABLED ?? "true","JARVIS_IMPLEMENTATION_MONITOR_ENABLED"),
+    jarvisConversationIntelligenceEnabled: flag(env.JARVIS_CONVERSATION_INTELLIGENCE_ENABLED ?? "true","JARVIS_CONVERSATION_INTELLIGENCE_ENABLED"),
     jarvisApprovalRemindersEnabled: flag(env.JARVIS_APPROVAL_REMINDERS_ENABLED,"JARVIS_APPROVAL_REMINDERS_ENABLED"),
     approvalMonitor: monitorSettings(env),
     jarvisAutoAnalyze: flag(env.JARVIS_AUTO_ANALYZE, "JARVIS_AUTO_ANALYZE"),

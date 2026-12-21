@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JARVIS · Conversation Intelligence</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/conversations.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/conversations.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav>
+      <a href="/jarvis">Command Center</a>
+      <a id="sheet" href="/">Лист ECN</a>
+      <a href="/followups">Follow-up</a>
+      <a id="monitor" href="/jarvis/implementation-monitor" hidden></a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button>
+      <button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div>
+        <span class="eyebrow" id="stage"></span>
+        <h1 id="title"></h1>
+      </div>
+      <button id="refresh" type="button"></button>
+    </div>
+    <div class="system" id="snapshot" role="status"></div>
+    <p id="feedback" role="alert"></p>
+    <div id="dashboard" hidden>
+      <div id="metrics" role="group"></div>
+      <div class="workspace">
+        <section class="queue" aria-labelledby="heading">
+          <div class="queue-heading">
+            <h2 id="heading"></h2>
+            <button id="reset" type="button"></button>
+          </div>
+          <input id="search" type="search" autocomplete="off">
+          <select id="action"></select>
+          <span id="count" role="status"></span>
+          <div id="threads"></div>
+        </section>
+        <article class="task" id="detail" tabindex="-1" aria-labelledby="subject" hidden></article>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

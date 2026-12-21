@@ -129,6 +129,8 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
           ...(config.jarvisApprovalMonitorEnabled ? [{id:"approval-monitor",taskType:"approval.monitor"}] : []),
           ...(store.checklists && policyMode("implementation.monitor",config)==="AUTO" ?
             [{id:"implementation-monitor",taskType:"implementation.monitor"}] : []),
+          ...(policyMode("conversation.analyze",config)==="AUTO" ?
+            [{id:"conversation-intelligence",taskType:"conversation.analyze"}] : []),
           ...(config.jarvisSapPlanEnabled ? [sapAgent] : []),...(config.jarvisCommunicationEnabled ? [communicationAgent] : []),
           ...(config.jarvisArchiveEnabled ? [{id:"ecn-archive",taskType:"archive.analyze"}] : [])],
         ...limits, usage: tasks.budgetUsage(),

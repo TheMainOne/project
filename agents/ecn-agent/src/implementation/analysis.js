@@ -3,6 +3,7 @@ import { t } from "../i18n.js";
 import { classify, clean, dimensions, revision as topicRevision, topicById } from "../rules/topics.js";
 import { decision, trackedDepartments } from "../approval-monitor/tracking.js";
 import { actions, extractActions } from "./extract.js";
+import { applyConversations } from "../communication/outcomes.js";
 
 // Increment for changes to the extractor or the interpretation of evidence.
 export const revision="1."+topicRevision;
@@ -169,7 +170,7 @@ function explanation(state,action,proposal) {
   return t("Нет подтверждения. Сверь процедуру и похожие ECN.","No evidence. Check the procedure and similar ECNs.");
 }
 
-export function implementationCard(row,proposals,{sapEnabled=false,commentsAvailable=true}={}) {
+export function implementationCard(row,proposals,{sapEnabled=false,commentsAvailable=true,conversations=[]}={}) {
   const {id:topic,mixed}=classify(row), site=dimensions(row).site;
   const evidence=extractActions(row);
   const applicable=proposals.filter(p=>p.topic===topic && p.mixed===mixed && (!p.site || p.site===site));
@@ -185,7 +186,8 @@ export function implementationCard(row,proposals,{sapEnabled=false,commentsAvail
     if (state==="unknown" && approved && !mixed && commentsAvailable) state="recommended";
     const reason=commentsAvailable ? explanation(state,action,proposal) :
       t("Обсуждения не загружены. Проверь данные в Smartsheet.","Discussions are unavailable. Check Smartsheet.");
-    return {action,state,reason,evidence:facts,proposal};
+    const step={action,state,reason,evidence:facts,proposal};
+    return commentsAvailable && conversations.length ? applyConversations(step,conversations) : step;
   });
   const tracked=trackedDepartments(row).filter(a=>a.available!==false);
   const reviewClosure=commentsAvailable && !mixed && clean(row.status)==="approved" &&

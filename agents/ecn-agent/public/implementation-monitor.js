@@ -210,6 +210,9 @@ function showDetail(i) {
   links.append(link(t("Чек-лист","Checklist"),"/jarvis?implementation="+rowId),
     link(t("Карточка ECN","ECN details"),"/?row="+rowId));
   if (i.ruleKey) links.append(link(t("Правило из архива","Archive rule"),"/jarvis/implementation?key="+encodeURIComponent(i.ruleKey)));
+  if (report.conversationIntelligenceEnabled && i.conversationState)
+    links.append(link(t("Запрос и ответ","Request and reply"),"/jarvis/conversations?rowId="+rowId+
+      "&sourceId="+encodeURIComponent(i.commentId)+"&action="+encodeURIComponent(i.action)));
   detail.append(back,heading,step,links);
   if (i.next) detail.append(node("p",i.next,"next"));
   const facts=node("dl");
