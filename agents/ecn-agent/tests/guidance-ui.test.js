@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as settle} from "node:timers/promises";
+import {registerHooks} from "node:module";
 import {guidancePanel} from "../public/guidance.js";
 
 // The agent has no browser dependencies. This small DOM double deliberately
@@ -11,20 +12,32 @@ class Element {
   attributes=new Map();
   events={};
   constructor(tag) { this.tag=tag; }
-  set textContent(text) { this.text=String(text); }
+  set textContent(text) { this.text=String(text); this.children=[]; }
   get textContent() { return [this.text,...this.children.map(c=>c.textContent)].join(" "); }
+  get firstElementChild() { return this.children[0]; }
   set innerHTML(_) { throw new Error("Expected plain text"); }
   append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children=nodes; }
+  replaceChildren(...nodes) { this.text=""; this.children=nodes; }
   setAttribute(name,value) { this.attributes.set(name,value); }
   removeAttribute(name) { this.attributes.delete(name); }
   addEventListener(type,fn) { this.events[type]=fn; }
+  focus() { this.focused=true; }
+  scrollIntoView() { this.scrolled=true; }
+  querySelectorAll(selector) {
+    const key={"[data-guide-stage]":"guideStage","[data-guide-action]":"guideAction"}[selector];
+    assert.ok(key,selector);
+    return this.all("details").filter(el=>el.dataset[key]);
+  }
+  querySelector(selector) {
+    assert.equal(selector,".guide-refresh");
+    return this.all("button").find(el=>el.className==="guide-refresh");
+  }
   all(tag) { return [...(this.tag===tag ? [this] : []),...this.children.flatMap(c=>c.all(tag))]; }
 }
 
 function mock(ctx,load) {
   const old=globalThis.document;
-  globalThis.document={createElement:tag=>new Element(tag)};
+  globalThis.document={createElement:tag=>new Element(tag),getElementById:()=>null};
   ctx.after(()=>{ if (old===undefined) delete globalThis.document; else globalThis.document=old; });
   return ctx.mock.method(globalThis,"fetch",async (url,options)=>({ok:true,json:()=>load(url,options)}));
 }
@@ -91,4 +104,217 @@ test("a late response from another ECN cannot replace the current guidance",asyn
   await settle();
   assert.match(before.textContent,/Old topic/);
   assert.doesNotMatch(current.textContent,/Old topic/);
+});
+
+function execution(version="p1") {
+  const data=fixture();
+  const planning={...data.actions[0],editable:true,sources:["DWKID-7206"],
+    examples:[{...data.actions[0].examples[0],archived:true,number:"A & B"}]};
+  const next={id:"planning",label:planning.label,stage:"review",reason:planning.reason};
+  data.report=true;
+  data.executionPlan={
+    version,total:4,completed:1,editable:true,history:[],next,
+    impacts:[{id:"packaging",label:"Packaging",source:"Description",quote:"New box"},
+      {id:"supplier",label:"Supplier",quote:"Maybe a new vendor",conditional:true}],
+    stages:[
+      {id:"preApproval",label:"Pre-Approval",items:[{id:"approve",label:"Review route",status:"completed",editable:false}]},
+      {id:"implementation",label:"Implementation",items:[]},
+      {id:"review",label:"Review",items:[planning]},
+      {id:"notification",label:"Notification",items:[{id:"letter",label:"Letter approval",status:"check",editable:true}]},
+      {id:"closure",label:"Closure",items:[{id:"finish",label:"Close ECN",status:"blocked",editable:false}]}
+    ]
+  };
+  return data;
+}
+function step(panel,id) {
+  return panel.all("details").find(item=>item.dataset.guideAction===id);
+}
+function stage(panel,id) {
+  return panel.all("details").find(item=>item.dataset.guideStage===id);
+}
+function click(panel,name) {
+  const b=panel.all("button").find(button=>button.textContent.trim()===name || button.className===name);
+  assert.ok(b,name);
+  assert.equal(b.type,"button");
+  assert.ok(!b.disabled);
+  return b.events.click({currentTarget:b});
+}
+
+test("open reviews are visible and accessible while the approval route is the next step",async ctx=>{
+  const data=execution();
+  data.executionPlan.next={stage:"preApproval",id:"approve",label:"Check route"};
+  mock(ctx,()=>data);
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  assert.equal(stage(panel,"review").open,false);
+  click(panel,"guide-shortcut");
+  assert.equal(step(panel,"planning").open,true);
+  assert.equal(stage(panel,"review").open,true);
+});
+
+test("execution plan opens the current stage, jumps to the next step and links to safely encoded case histories",async ctx=>{
+  const fetch=mock(ctx,()=>execution());
+  const panel=guidancePanel(Number(rowId),number,{expanded:false,approvals:true});
+  await settle();
+  assert.equal(panel.open,false);
+  panel.open=true;
+  for (const text of ["План выполнения ECN","Следующий шаг","New box","Supplier · уточнить","DWKID-7206","Заблокировано"])
+    assert.ok(panel.textContent.includes(text),text);
+  assert.equal(panel.all("progress")[0].max,4);
+  assert.equal(panel.all("progress")[0].value,1);
+  assert.equal(panel.querySelectorAll("[data-guide-stage]").length,5);
+  assert.equal(stage(panel,"review").open,true);
+  assert.equal(step(panel,"planning").open,false);
+  assert.equal(stage(panel,"notification").open,false);
+  assert.deepEqual(step(panel,"finish").all("button"),[]);
+  assert.deepEqual(step(panel,"approve").all("button"),[]);
+  stage(panel,"review").open=false;
+  click(panel,"guide-next");
+  assert.equal(stage(panel,"review").open,true);
+  assert.equal(step(panel,"planning").open,true);
+  assert.equal(step(panel,"planning").firstElementChild.focused,true);
+  assert.equal(step(panel,"planning").scrolled,true);
+  assert.deepEqual(panel.all("a").map(a=>a.href),["/approvals?row=11001","https://app.smartsheet.com/sheets/ABC?rowId=1",
+    "/jarvis/action-matrix?case=A%20%26%20B","/jarvis/action-matrix","/jarvis/guidance"]);
+  assert.equal(fetch.mock.callCount(),1);
+});
+
+test("execution decisions require a reason, stay with their ECN through a refresh and advance the plan once",async ctx=>{
+  const saving=Promise.withResolvers();
+  const fetch=mock(ctx,(_url,options)=>options.method==="POST" ? saving.promise : execution());
+  const panel=guidancePanel(rowId,number,{version:"1"});
+  await settle();
+  click(panel,"guide-next");
+  const planning=step(panel,"planning");
+  click(planning,"Отметить выполненным");
+  const input=planning.all("textarea")[0];
+  assert.ok(input.attributes.has("data-draft"));
+  assert.equal(input.maxLength,500);
+  for (const value of ["   ","x".repeat(501)]) {
+    input.value=value;
+    await click(planning,"Сохранить");
+    assert.match(planning.textContent,/Укажи причину/);
+  }
+  assert.equal(fetch.mock.callCount(),1);
+  input.value="  Confirmed <ok>  ";
+  assert.equal(guidancePanel(rowId,number,{version:"2",previous:panel}),panel);
+  const request=click(planning,"Сохранить");
+  assert.equal(input.disabled,true);
+  await planning.all("button").find(b=>b.className==="guide-save").events.click();
+  assert.equal(fetch.mock.callCount(),2);
+  const [url,options]=fetch.mock.calls[1].arguments;
+  assert.equal(url,"/api/guidance/11001/decision?lang=ru");
+  assert.equal(options.method,"POST");
+  assert.equal(options.headers["X-ECN-UI"],"1");
+  assert.equal(options.headers["Content-Type"],"application/json");
+  assert.deepEqual(JSON.parse(options.body),{action:"planning",decision:"complete",reason:"Confirmed <ok>",version:"p1"});
+  const response=execution("p2");
+  const plan=response.executionPlan;
+  const item=plan.stages[2].items[0];
+  item.manual={decision:"complete",at:"2026-12-22T12:00:00Z",reason:"Confirmed <ok>"};
+  item.status="completed";
+  plan.history.push({...item.manual,label:item.label});
+  plan.completed=2;
+  plan.next={stage:"notification",id:"letter",label:"Letter approval"};
+  saving.resolve(response);
+  await request;
+  assert.equal(panel.all("textarea").length,0);
+  assert.equal(panel.all("progress")[0].value,2);
+  assert.equal(stage(panel,"notification").open,true);
+  assert.equal(step(panel,"planning").open,true);
+  assert.match(panel.textContent,/План обновлён/);
+  assert.match(panel.textContent,/История решений · 1/);
+  assert.match(step(panel,"planning").textContent,/Ручная отметка · Выполнено · Confirmed <ok>/);
+  assert.doesNotMatch(step(panel,"planning").textContent,/Отметить выполненным/);
+  click(step(panel,"planning"),"Вернуть автоопределение");
+  assert.equal(panel.all("textarea")[0].required,false);
+  fetch.mock.mockImplementationOnce(async()=>({ok:true,json:()=>execution("p3")}));
+  await click(panel,"Сохранить");
+  assert.deepEqual(JSON.parse(fetch.mock.calls[2].arguments[1].body),{action:"planning",decision:"reset",reason:"",version:"p2"});
+  assert.doesNotMatch(step(panel,"planning").textContent,/Ручная отметка/);
+});
+
+test("a conflict preserves the draft, requires a fresh check and never retries a decision automatically",async ctx=>{
+  const fetch=mock(ctx,()=>execution());
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  click(step(panel,"planning"),"Исключить из плана");
+  const why="Already reviewed by planning";
+  panel.all("textarea")[0].value=why;
+  fetch.mock.mockImplementationOnce(async()=>({ok:false,status:409}));
+  await click(panel,"Сохранить");
+  assert.match(panel.textContent,/Статус мог измениться/);
+  assert.equal(panel.all("textarea")[0].value,why);
+  assert.equal(panel.all("button").find(b=>b.className==="guide-save").disabled,true);
+  const fresh=execution("p9");
+  fresh.executionPlan.stages[2].items[0].recheck=true;
+  fetch.mock.mockImplementationOnce(async()=>({ok:true,json:()=>fresh}));
+  await click(step(panel,"planning"),"Обновить план");
+  assert.match(panel.textContent,/Проверь новые данные и черновик/);
+  assert.match(step(panel,"planning").textContent,/Перепроверить/);
+  assert.equal(panel.all("textarea")[0].value,why);
+  assert.equal(step(panel,"planning").open,true);
+  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[1].method || "GET"),["GET","POST","GET"]);
+  await click(panel,"Сохранить");
+  assert.deepEqual(JSON.parse(fetch.mock.calls[3].arguments[1].body),{version:"p9",decision:"waive",action:"planning",reason:why});
+});
+
+test("a refreshed read-only plan cannot save a pending draft or show edit buttons",async ctx=>{
+  const data=execution();
+  const fetch=mock(ctx,()=>data);
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  click(step(panel,"planning"),"Исключить из плана");
+  panel.all("textarea")[0].value="Old draft <safe>";
+  data.executionPlan.editable=false;
+  await click(panel,"guide-refresh");
+  assert.match(panel.textContent,/Черновик · Old draft <safe>/);
+  assert.equal(panel.all("textarea").length,0);
+  assert.equal(stage(panel,"review").all("button").length,0);
+  assert.equal(fetch.mock.callCount(),2);
+});
+
+test("final verification can only be completed and reset, never waived",async ctx=>{
+  const data=execution();
+  const verify={id:"verify",label:"Verify",status:"required",editable:true};
+  data.executionPlan.stages[4].items.unshift(verify);
+  mock(ctx,()=>data);
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  const choices=()=>step(panel,"verify").all("button").map(b=>b.textContent.trim());
+  assert.deepEqual(choices(),["Отметить выполненным"]);
+  verify.manual={decision:"complete",reason:"Verified"};
+  verify.status="completed";
+  await click(panel,"guide-refresh");
+  assert.deepEqual(choices(),["Вернуть автоопределение"]);
+  verify.recheck=true;
+  await click(panel,"guide-refresh");
+  assert.deepEqual(choices(),["Отметить выполненным","Вернуть автоопределение"]);
+});
+
+test("English execution and decision controls use the same selected request language",async ctx=>{
+  const fetch=mock(ctx,()=>execution());
+  document.documentElement={lang:"en"};
+  // Load the same browser module with a separate i18n instance, as on a page reload.
+  const hooks=registerHooks({
+    resolve(specifier,context,next) {
+      return next(specifier==="./i18n.js" && context.parentURL?.endsWith("guidance.js?en") ? "./i18n.js?en" : specifier,context);
+    }
+  });
+  let english;
+  try { english=await import("../public/guidance.js?en"); }
+  finally { hooks.deregister(); }
+  const panel=english.guidancePanel(rowId,number);
+  await settle();
+  for (const s of ["ECN execution plan","Next step","Supplier · check","Case history","Action matrix","Blocked"])
+    assert.ok(panel.textContent.includes(s),s);
+  click(step(panel,"planning"),"Mark complete");
+  assert.match(panel.textContent,/Nothing will be sent to Smartsheet/);
+  click(panel,"Cancel");
+  assert.equal(panel.all("textarea").length,0);
+  click(step(panel,"planning"),"Exclude from plan");
+  panel.all("textarea")[0].value="Not applicable";
+  await click(panel,"Save");
+  assert.match(panel.textContent,/Plan updated. Excluded/);
+  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[0]),["/api/guidance/11001?lang=en","/api/guidance/11001/decision?lang=en"]);
 });

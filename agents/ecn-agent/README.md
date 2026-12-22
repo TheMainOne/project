@@ -13,7 +13,11 @@ For a new installation, see the [setup guide](README_RU.md) and [knowledge base 
 
 ## Routing and next steps
 
-Open an ECN in the grid, Approvals, Command Center or Orchestrator. Expand **Routing and next steps** to inspect approval roles, contacts, review steps, sources and examples. [Archive findings](http://127.0.0.1:4310/jarvis/guidance) compares actions, topics and all published DWKID-7206 rows. Internal completion recipients are separate from customer notification.
+Open an ECN in the grid, Approvals, Command Center or Orchestrator. **ECN execution plan** starts at Initial Review and covers Pre-Approval, implementation, reviews and signatures, notifications and closure. Click **Next step** or an item under **Reviews and documents** to inspect the reasons, roles, sources and examples. A compound request can have several factors. Each action appears once. Internal completion notices, customer letters, signatures and delivery are separate steps.
+
+Use **Mark complete**, **Exclude from plan** or **Restore automatic status** to adjust an individual step. Decisions and reasons are saved per ECN in the existing operations store. The plan shows the latest 100 decisions. New evidence can trigger a recheck. Decisions in this plan do not modify the implementation checklist, trigger messages, change approvals or close the ECN in Smartsheet. Verify all open steps and the final result before closing the ECN manually.
+
+The [action matrix](http://127.0.0.1:4310/jarvis/action-matrix) compares actions across change factors. Open a factor, an action or an ECN number for examples, exceptions and a timeline. The report separates events with unknown dates and flags abbreviated timelines. Differences between groups are descriptive. [Archive findings](http://127.0.0.1:4310/jarvis/guidance) compares actions, topics and published DWKID-7206 rows.
 
 Only unique closed ECNs with descriptions enter the sample. Complete routes require an approval from each assigned department. Each ECN counts once per action. A combined Purchasing/Planning flag stays separate. A blank field supplies no waiver. A “Likely” label requires at least six comparable examples with 80% documented activity, 70% completion and no explicit waivers or conflicts. Check applicability, site and exceptions before sending.
 

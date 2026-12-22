@@ -154,7 +154,7 @@ function extraActions(row,add) {
         function emit(action,done) {
           const state=uncertain.test(text) || /\bcan (?:the )?(?:customer|sales) orders? be\b/.test(text) ? "unclear" :
             waiver.test(text) && !(action==="customerOrders" && /\bcancel\w*/.test(text)) ||
-            /\bno (?:customer notifications?|packaging spec|specification)\b(?: (?:update|approval))?(?: (?:needed|required|necessary))?(?:[.!]|$)/.test(text) ? "notRequired" :
+            /\bno (?:customer notifications?|packaging spec|specification)\b(?: (?:update|approval))?(?: (?:is |are )?(?:needed|required|necessary))?(?:[.!]|$)/.test(text) ? "notRequired" :
             pending.test(text) ? "pending" : /\b(?:no|not|never)\b|(?:^| )не /u.test(text) ? "unclear" :
             done && !prospective.test(text) && !/^sent to .*?\bto (?:review|have|create|update)\b/.test(text) ? "completed" : "requested";
           if (source==="description" && ["completed","pending"].includes(state)) return;
@@ -196,10 +196,15 @@ export function actionEvidence(row) {
     groups.get(action).push({...event,quote});
   }
   structured(row,add);
+  // The extractor separates clauses. Keep "if needed, update the drawing"
+  // conditional even when the comma separated the condition from the verb.
+  const tentative=clean(row.description).split(/(?<=[.!?])\s+|;/)
+    .filter(s=>uncertain.test(normalize(s)) || /\b(?:may need|consider|potentially)\b/i.test(s));
   for (const {action,...event} of extractActions(row)) {
     // The implementation extractor historically combines approvals with
     // notification delivery and specification preparation. Split these below.
     if (action==="customerNotification" || action==="packagingSpec") continue;
+    if (event.source==="description" && tentative.some(s=>s.includes(event.quote))) event.state="unclear";
     if (reviewNames.has(action) && event.source!=="field" && /\b(?:pricing (?:file|worksheet)|planning (?:to|on)|purchasing info)\b/i.test(event.quote)) continue;
     if (["planning","purchasing"].includes(action) && /\b(?:purchasing planning|planning purchasing) review\b/i.test(event.quote)) {
       add("purchasingPlanning",event);

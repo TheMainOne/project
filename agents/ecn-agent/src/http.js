@@ -18,6 +18,7 @@ import { language, withLanguage } from "./i18n.js";
 import { guidanceFor } from "./guidance/service.js";
 import { compatibleStudy } from "./guidance/study.js";
 import { guidanceReport, reportCss } from "./guidance/report.js";
+import { actionMatrixReport, actionMatrixCss } from "./guidance/action-report.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
 
 function smartsheetErrorStatus(error) {
@@ -238,11 +239,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           monitor: status,
         });
       }
-      if (req.method==="GET" && url.pathname==="/guidance-report.css") {
+      if (req.method==="GET" && ["/guidance-report.css","/action-matrix.css"].includes(url.pathname)) {
         res.writeHead(200,{"Content-Type":"text/css; charset=utf-8"});
-        return res.end(reportCss);
+        return res.end(url.pathname==="/action-matrix.css" ? actionMatrixCss : reportCss);
       }
-      if (req.method==="GET" && url.pathname==="/jarvis/guidance" && implementationAvailable()) {
+      if (req.method==="GET" && ["/jarvis/guidance","/jarvis/action-matrix"].includes(url.pathname) && implementationAvailable()) {
         const source=config.knowledgeSource;
         await source.refresh();
         const study=await source.guidanceStudy?.(), kb=source.official();
@@ -250,16 +251,36 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           res.writeHead(303,{Location:"/jarvis/implementation"});
           return res.end();
         }
-        const html=guidanceReport(study,kb.sections);
-        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
+        const lang=url.searchParams.get("lang");
+        const locale=["en","ru"].includes(lang) ? lang : language();
+        const html=withLanguage(locale,()=>url.pathname==="/jarvis/action-matrix"
+          ? actionMatrixReport(study,url.searchParams) : guidanceReport(study,kb.sections));
+        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Content-Language":locale,
+          "Content-Security-Policy":"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
         return res.end(html);
       }
-      const guidanceRoute=/^\/api\/guidance\/([1-9]\d{0,15})$/.exec(url.pathname);
-      if (req.method==="GET" && guidanceRoute) {
+      const guidanceRoute=/^\/api\/guidance\/([1-9]\d{0,15})(\/decision)?$/.exec(url.pathname);
+      if (guidanceRoute && req.method===(guidanceRoute[2] ? "POST" : "GET")) {
         const lang=url.searchParams.get("lang");
         const locale=["en","ru"].includes(lang) ? lang : language();
         res.setHeader("Content-Language",locale);
-        const data=await withLanguage(locale,()=>guidanceFor(guidanceRoute[1],{config,store,approvals}));
+        let input;
+        if (guidanceRoute[2]) {
+          if (req.headers.origin!==origin || req.headers["x-ecn-ui"]!=="1") return sendJson(res,403,{error:"Используй локальную панель."});
+          if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
+          const chunks=[];
+          let size=0;
+          for await (const chunk of req) {
+            size+=chunk.length;
+            if (size>8192) return sendJson(res,413,{error:"Слишком большой запрос."});
+            chunks.push(chunk);
+          }
+          try {input=JSON.parse(Buffer.concat(chunks).toString());} catch {return sendJson(res,400,{error:"Некорректный JSON."});}
+          if (!input || typeof input!=="object" || Array.isArray(input)) return sendJson(res,400,{error:"Некорректный запрос."});
+          await config.knowledgeSource?.refresh?.();
+          await config.operations?.refresh();
+        }
+        const data=await withLanguage(locale,()=>guidanceFor(guidanceRoute[1],{config,store,approvals,followupIds:comments?.followupIds},input));
         return data ? sendJson(res,200,data) : sendJson(res,404,{error:"ECN unavailable"});
       }
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {

@@ -10,7 +10,7 @@ function sameSet(vote,departments) {
     [...new Set(vote.map(d=>["Production","Operations","Production Auto-Pack"].includes(d) ? "Production/Operations" : d))] : vote;
   return mapped.length===departments.length && mapped.every(d=>departments.includes(d));
 }
-const sample=c=>({number:c.number,link:c.link,source:"Pre-Approval",excerpt:c.description});
+const sample=c=>({number:c.number,link:c.link,source:"Pre-Approval",excerpt:c.description,archived:true});
 const freq=(n,total)=>n+t(" из "," of ")+total;
 
 // An old email address is not a directory. Historical contacts must resolve

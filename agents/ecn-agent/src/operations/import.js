@@ -393,7 +393,7 @@ export function mergeOperational(current, incoming) {
   const keep = old => old;
   // These user decisions have their own revisions independent of sheet sync.
   const independent=key=>key.startsWith(CHAT_PREFIX) || key.startsWith(SHADOW_PREFIX) || key.startsWith(CHECKLIST_PREFIX) || key.startsWith("jarvisWorkflow/v1/") ||
-    ["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key);
+    key.startsWith("jarvisExecution/v1/") || ["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key);
   merge("main", "meta", (old, row, key) => independent(old.key) ? conflict("meta", key) : row,
     local.meta.filter(row => !cloudSnapshot || independent(row.key)));
   if (!cloudSnapshot) {

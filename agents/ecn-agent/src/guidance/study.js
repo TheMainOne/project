@@ -2,10 +2,12 @@ import { contactKey } from "../archive/analysis.js";
 import { canonicalDepartments } from "../learning/intent.js";
 import { classify, clean, dimensions, topicById } from "../rules/topics.js";
 import { digest } from "../ai/knowledge.js";
-import { actionEvidence } from "./actions.js";
+import { recordedWork, buildActionMatrix } from "./history.js";
+import { reconstructCase } from "./timeline.js";
+import { detectImpacts } from "./impact.js";
 import { matrixGuidance } from "./matrix.js";
 
-export const revision = 1;
+export const revision = 2;
 export const positive = x => ["requested","pending","completed"].includes(x?.state);
 const excerpt = text => String(text || "").replace(/@?[\w.+-]+@[\w.-]+\.[a-z]+/gi,"[…]")
   .replace(/\s+/g," ").trim().slice(0,240);
@@ -72,10 +74,11 @@ export function buildGuidanceStudy({rows,counts},{version,official,sections,shee
     if (r.closed) totals.closed++;
     const why=!r.closed ? "excluded" : !n || !clean(r.description) ? "incomplete" :
       numbers.get(n)!==1 ? "duplicates" : "";
-    const signals=actionEvidence(r);
+    const signals=recordedWork(r);
+    const history=reconstructCase(r,signals);
     if (why) {
       totals[why]++;
-      excluded.push({number:r.number,reason:why,status:r.status,link:safeLink(r.link),
+      excluded.push({rowId:r.id,number:r.number,reason:why,status:r.status,link:safeLink(r.link),history,
         actions:signals.map(a=>[a.action,a.state])});
       continue;
     }
@@ -93,13 +96,20 @@ export function buildGuidanceStudy({rows,counts},{version,official,sections,shee
     if (route.length) totals.routes++;
     if (info.site) totals.withSite++;
     if (signals.some(positive)) totals.withActions++;
-    cases.push({...info,number:r.number,description:excerpt(r.description),link:safeLink(r.link),
+    const factors=detectImpacts(r);
+    const impacts=[...new Set(factors.filter(f=>!f.conditional).map(f=>f.id))];
+    cases.push({...info,number:r.number,description:excerpt(r.description),link:safeLink(r.link),history,impacts,
+      possible:[...new Set(factors.filter(f=>f.conditional && !impacts.includes(f.id)).map(f=>f.id))],
       completed:r.completed,route,contacts,actions:Object.fromEntries(signals.map(compactAction)),
       lines:matches.map(m=>m.line),exact:matches.filter(m=>m.confidence==="exact").map(m=>m.line)});
   }
   cases.sort((a,b)=>b.number.localeCompare(a.number));
   totals.eligible=cases.length;
-  const content={version,revision,official,sheetId:String(sheetId),archiveSheetId:String(archiveSheetId),totals,cases,excluded};
+  totals.withImpacts=cases.filter(c=>c.impacts.length).length;
+  totals.compound=cases.filter(c=>c.impacts.length>1).length;
+  totals.events=cases.reduce((n,c)=>n+c.history.events.length,0);
+  const actionMatrix=buildActionMatrix(cases);
+  const content={version,revision,official,sheetId:String(sheetId),archiveSheetId:String(archiveSheetId),totals,cases,excluded,actionMatrix};
   return {format:1,at:new Date(now).toISOString(),signature:digest(content),...content};
 }
 

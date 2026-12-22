@@ -83,3 +83,72 @@ details.guidance {
   .guide-action-label { flex-basis: calc(100% - 22px); }
   .guide-action summary .guide-badge { margin-left: 17px; }
 }
+
+/* One reusable plan sits inside both narrow side panes and full page forms. */
+details.guidance { container-type: inline-size; min-width: 0; }
+.guidance .guide-overview { display: grid; gap: 2px; margin: 10px 0; }
+.guidance .guide-overview > strong { font-size: 12px; color: #465f75; }
+.guidance .guide-shortcut { display: flex; gap: 8px; justify-content: space-between; align-items: center; text-align: left;
+  margin: 0; padding: 4px 5px; height: auto; background: transparent; border: 0; border-radius: 4px;
+  white-space: normal; font: 13px/1.35 "Segoe UI",Arial,sans-serif; color: #175481; cursor: pointer; }
+.guidance .guide-shortcut:hover { background: #eff6fb; text-decoration: underline; }
+.guidance .guide-shortcut .guide-badge { flex: none; white-space: nowrap; }
+.guidance .guide-body > *, .guidance .guide-stage > * { min-width: 0; }
+.guidance .guide-notice:not(:empty) { border-left: 3px solid #218373; color: #0d6050; background: #e7f7f3; margin-bottom: 9px; padding: 7px 10px; }
+.guidance .guide-notice[data-error=true] { border-color: #bc4c3c; color: #84271d; background: #fff1ee; }
+.guidance .guide-notice[data-error=true] .guide-note { color: inherit; }
+.guidance .guide-progress { align-items: center; font-size: 12px; color: #475f73; font-variant-numeric: tabular-nums; }
+.guidance .guide-refresh { color: #165b9d; background: none; border: 0; margin: 0; padding: 4px; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+.guidance [aria-busy=true] .guide-refresh { opacity: .6; cursor: wait; }
+.guide-progress progress { flex: 1; min-width: 60px; width: 0; height: 6px; accent-color: #218373; background: #e3ecf3; border: 0; border-radius: 6px; overflow: hidden; }
+.guide-progress progress::-webkit-progress-bar { background: #e3ecf3; }
+.guide-progress progress::-webkit-progress-value { background: #218373; border-radius: 6px; }
+.guidance button.guide-next {
+  position: relative; display: grid; text-align: left; gap: 3px; min-height: 0; height: auto; width: 100%;
+  border: 1px solid #b6dbdb; background: #edf9f8; border-radius: 5px; margin: 0; padding: 9px 30px 9px 12px;
+  color: #0d5f57; font: inherit; white-space: normal; overflow-wrap: anywhere;
+}
+.guidance button.guide-next::after { content: "↓"; position: absolute; top: calc(50% - 12px); right: 10px; font-size: 16px; }
+.guidance button.guide-next:hover { background: #def4f1; border-color: #52968e; }
+.guidance .guide-next > span:first-child { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.guidance .guide-next strong { font-size: 15px; }
+.guidance .guide-impacts { display: flex; flex-wrap: wrap; gap: 5px; align-items: start; }
+.guide-impacts details { max-width: 100%; }
+.guidance .guide-impacts summary { font-size: 12px; padding: 4px 8px; border-radius: 4px; background: #ebf1f7; }
+.guidance .guide-impacts details[data-conditional=true] summary { color: #704413; background: #fff2d9; }
+.guide-impacts details > div { margin: 5px 8px; font-size: 12px; }
+.guidance .guide-stages { border-block: 1px solid #dce6ed; }
+.guidance .guide-stage + .guide-stage { border-top: 1px solid #dce6ed; }
+.guidance .guide-stage > summary { display: flex; flex-wrap: wrap; padding: 8px 4px; }
+.guidance .guide-stage > summary strong { min-width: 80px; flex: 1; }
+.guide-index { display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: #edf2f7; font-size: 12px; color: #37526e; }
+.guide-stage[data-current=true] .guide-index { background: #10766b; color: white; }
+.guide-count { font-size: 12px; color: #465f75; font-variant-numeric: tabular-nums; }
+.guidance .guide-stage > .guide-route, .guidance .guide-stage > .guide-action, .guidance .guide-stage > .guide-note { margin: 0 4px 5px 20px; }
+.guidance .guide-stage > .guide-action { margin-bottom: 0; }
+.guidance .guide-stage > .guide-action > summary { padding: 6px 0; }
+.guidance .guide-action[open] { padding-bottom: 6px; }
+.guidance .guide-action .guide-badge[data-level=blocked] { color: #9d2b20; background: #ffe7e3; }
+.guidance .guide-stage > .guide-action > .guide-warnings { padding: 5px 7px; margin: 5px 0; }
+.guide-manual { border-left: 2px solid #428f83; padding-left: 8px; color: #185d52; margin: 6px 0 6px 17px; }
+.guidance .guide-decision { margin: 5px 0 3px 17px; font-size: 12px; }
+.guidance .guide-decision:has(textarea) { background: #f3f7fa; border-radius: 4px; padding: 9px; }
+.guidance .guide-decision label { display: block; margin-top: 6px; font: inherit; }
+.guidance .guide-decision textarea { display: block; box-sizing: border-box; font: 13px/1.4 "Segoe UI",Arial,sans-serif; background: #fff; border: 1px solid #a6bfd1; border-radius: 4px; min-height: 54px; width: 100%; resize: vertical; margin: 4px 0; padding: 7px; color: #15344d; }
+.guidance .guide-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.guidance .guide-buttons button, .guidance .guide-error button { white-space: normal; font: 600 12px/1.4 "Segoe UI",Arial,sans-serif; height: auto; margin: 4px 0 0; padding: 5px 8px; border-radius: 4px; }
+.guidance .guide-buttons .guide-save { background: #115985; border-color: #115985; color: white; }
+.guidance .guide-buttons button:not(:disabled):hover { background: #083e64; border-color: #083e64; color: white; }
+.guidance button:disabled { opacity: .6; cursor: default; }
+.guidance .guide-error:not(:empty) { margin: 6px 0; color: #962d22; }
+.guidance .guide-history > div { padding: 5px 0 5px 16px; }
+.guide-sources a + a { margin-left: 8px; }
+@container (max-width: 420px) {
+  .guidance .guide-stage > .guide-route, .guidance .guide-stage > .guide-action, .guidance .guide-stage > .guide-note { margin-inline: 2px; }
+  .guidance .guide-stage .guide-action-label { flex-basis: calc(100% - 22px); }
+  .guidance .guide-stage .guide-action summary > .guide-badge { margin-left: 17px; }
+  .guidance .guide-stage .guide-action summary > .guide-badge + .guide-badge { margin-left: 0; }
+  .guidance .guide-matrix dl { grid-template-columns: minmax(0,1fr); }
+  .guidance .guide-decision { margin-inline: 0; }
+  .guidance .guide-stage .guide-buttons button { min-height: 34px; }
+}

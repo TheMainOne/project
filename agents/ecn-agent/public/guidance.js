@@ -1,4 +1,4 @@
-import { language, t } from "./i18n.js";
+import { language, locale, t } from "./i18n.js";
 
 const title = t("Маршрут и действия", "Routing and next steps");
 const confidence = {
@@ -8,6 +8,7 @@ const confidence = {
   manual:t("Нужна проверка", "Needs review"),
 };
 const states = {
+  blocked:t("Заблокировано","Blocked"),
   required:t("Требуется", "Required"),
   pending:t("В ожидании", "Pending"),
   likely:t("Вероятно", "Likely"),
@@ -53,6 +54,7 @@ function examples(items) {
     entry.append(url?.origin === "https://app.smartsheet.com" && !url.username && !url.password &&
       /^\/sheets\/[\w-]+$/.test(url.pathname)
       ? link(label, url.href) : node("strong", label));
+    if (item.archived === true) entry.append(link(t("История ECN ↗","Case history ↗"),"/jarvis/action-matrix?case="+encodeURIComponent(item.number)));
     if (item.source) entry.append(node("span", " · " + item.source));
     if (item.excerpt) entry.append(node("div", item.excerpt));
     list.append(entry);
@@ -131,15 +133,16 @@ function preApproval(route, approvalUrl) {
   return box;
 }
 
-function actionRow(action) {
+function actionRow(action, plan=false) {
   const status = Object.hasOwn(states,action.status) ? action.status : "check";
-  const detail = Boolean(action.reason || action.examples?.length);
+  const detail = plan || Boolean(action.reason || action.examples?.length);
   const row = node(detail ? "details" : "div", null, "guide-action");
   const heading = node(detail ? "summary" : "div");
   const text = node("span", null, "guide-action-label");
   text.append(node("strong", action.label));
   if (action.departments?.length) text.append(node("span", action.departments.join(", "), "guide-note"));
   heading.append(text, badge(states[status], status));
+  if (action.recheck) heading.append(badge(t("Перепроверить","Recheck"),"check"));
   const stats = frequency(action);
   if (stats) heading.append(node("span", stats, "guide-frequency"));
   row.append(heading);
@@ -148,7 +151,200 @@ function actionRow(action) {
   return row;
 }
 
-function content(data, approvalUrl) {
+
+const decisions={
+  complete:t("Отметить выполненным","Mark complete"),
+  waive:t("Исключить из плана","Exclude from plan"),
+  reset:t("Вернуть автоопределение","Restore automatic status"),
+};
+const decisionNames={
+  complete:t("Выполнено","Completed"),
+  waive:t("Исключено","Excluded"),
+  reset:t("Автоопределение","Automatic status"),
+};
+function button(text,onClick,css) {
+  const b=node("button",text,css);
+  b.type="button";
+  b.addEventListener("click",onClick);
+  return b;
+}
+function decisionText(entry) {
+  const date=entry.at && new Date(entry.at);
+  const stamp=date && Number.isFinite(date.getTime()) ? date.toLocaleString(locale,{dateStyle:"medium",timeStyle:"short"}) : "";
+  return [decisionNames[entry.decision],entry.reason,stamp].filter(Boolean).join(" · ");
+}
+
+// Local plan editing is separate from the Smartsheet composer and approval form.
+function decisionControls(item,ctx) {
+  const controls=node("div",null,"guide-decision");
+  function choices() {
+    const bar=node("div",null,"guide-buttons");
+    for(const decision of Object.keys(decisions)) {
+      if (decision==="waive" && item.id==="verify") continue;
+      if (decision==="reset" && !item.manual) continue;
+      if (item.manual?.decision===decision && !item.recheck) continue;
+      bar.append(button(decisions[decision],()=>edit(decision)));
+    }
+    controls.replaceChildren(bar);
+  }
+  function edit(decision,reason="") {
+    if (ctx.saving) return;
+    const field=node("label",t("Причина отметки","Reason for this decision") + (decision==="reset" ? t(" (необязательно)"," (optional)") : ""));
+    const input=node("textarea");
+    input.rows=2;
+    input.maxLength=500;
+    input.value=reason;
+    input.required=decision!=="reset";
+    input.setAttribute("data-draft","");
+    field.append(input);
+    const issue=node("div",null,"guide-error");
+    issue.setAttribute("role","alert");
+    const cancel=button(t("Отмена","Cancel"),()=>{
+      ctx.edits.delete(item.id);
+      choices();
+    });
+    const save=button(t("Сохранить","Save"),async()=>{
+      if (ctx.saving) return;
+      const value=input.value.trim();
+      if ((input.required && !value) || value.length>500) {
+        issue.textContent=t("Укажи причину длиной до 500 символов.","Enter a reason of up to 500 characters.");
+        input.focus();
+        return;
+      }
+      save.disabled=cancel.disabled=input.disabled=true;
+      issue.textContent="";
+      try {
+        const error=await ctx.send(item.id,decision,value);
+        if (error==="reload") {
+          issue.append(node("div",t("Статус мог измениться. Обнови план и сверь данные перед повторным сохранением.",
+            "The status may have changed. Refresh and check the plan before saving again.")),
+            button(t("Обновить план","Refresh plan"),ctx.load));
+        } else if (error) {
+          issue.textContent=error;
+          save.disabled=false;
+        }
+      } finally { cancel.disabled=input.disabled=false; }
+    },"guide-save");
+    const bar=node("div",null,"guide-buttons");
+    bar.append(save,cancel);
+    controls.replaceChildren(node("strong",decisions[decision]),field,node("div",
+      t("Изменится только план этой ECN в JARVIS. В Smartsheet ничего не отправится.",
+        "Only this ECN plan in JARVIS will change. Nothing will be sent to Smartsheet."),"guide-note"),issue,bar);
+    ctx.edits.set(item.id,{decision,input});
+    if (!reason) input.focus();
+  }
+  const draft=ctx.edits.get(item.id);
+  if (draft) edit(draft.decision,draft.input.value);
+  else choices();
+  return controls;
+}
+
+function planSummary(plan,body,targets,ctx) {
+  const summary=node("div",null,"guide-line guide-progress");
+  const bar=node("progress");
+  bar.max=Math.max(1,plan.total);
+  bar.value=plan.completed;
+  bar.setAttribute("aria-label",t("Прогресс по плану","Execution plan progress"));
+  summary.append(node("strong",t("Прогресс","Progress")),bar,node("strong",plan.completed+" / "+plan.total),
+    button(t("Обновить план","Refresh plan"),ctx.load,"guide-refresh"));
+  body.append(summary);
+  function reveal(id) {
+    const target=targets.get(id);
+    if (!target) return;
+    target.stage.open=target.action.open=true;
+    target.action.firstElementChild.focus();
+    target.action.scrollIntoView({block:"nearest"});
+  }
+  if (plan.next) {
+    const next=plan.next;
+    const jump=button("",()=>reveal(next.id),"guide-next");
+    jump.append(node("span",t("Следующий шаг","Next step")),node("strong",next.label));
+    if (next.reason) jump.append(node("span",next.reason,"guide-note"));
+    body.append(jump);
+    // Keep downstream work visible even when Pre-Approval is still open.
+    const focus=["planning","purchasing","purchasingPlanning","drawings","drawingApproval","spec","specApproval",
+      "packagingSpec","packagingSpecApproval","packagingSpecRelease","customerNotificationDraft",
+      "customerNotificationApproval","customerNotification","customerSignoff"];
+    const pending=plan.stages.flatMap(s=>s.items).filter(i=>focus.includes(i.id) && i.id!==next.id &&
+      (i.recheck || !["completed","notRequired","blocked"].includes(i.status)));
+    if (pending.length) {
+      const overview=node("div",null,"guide-overview");
+      overview.append(node("strong",t("Проверки и документы","Reviews and documents")));
+      for (const item of pending.sort((a,b)=>focus.indexOf(a.id)-focus.indexOf(b.id))) {
+        const control=button("",()=>reveal(item.id),"guide-shortcut");
+        control.append(node("span",item.label),item.recheck ? badge(t("Перепроверить","Recheck"),"check") :
+          badge(states[item.status],item.status));
+        overview.append(control);
+      }
+      body.append(overview);
+    }
+  }
+  if (plan.impacts?.length) {
+    const factors=node("div",null,"guide-impacts");
+    for (const {label,source,quote,conditional} of plan.impacts) {
+      const factor=fold(label+(conditional ? " · "+t("уточнить","check") : ""));
+      factor.dataset.conditional=String(!!conditional);
+      factor.append(node("div",[source,quote].filter(Boolean).join(" · ")));
+      factors.append(factor);
+    }
+    body.append(factors);
+  }
+}
+
+function planStages(data,body,targets,approvalUrl,ctx) {
+  const plan=data.executionPlan;
+  const groups=node("div",null,"guide-stages");
+  for (const [index,section] of plan.stages.entries()) {
+    const items=section.items;
+    const done=items.filter(item=>["completed","notRequired"].includes(item.status) && !item.recheck).length;
+    const stage=node("details",null,"guide-stage");
+    stage.dataset.guideStage=section.id;
+    const active=section.id===plan.next?.stage;
+    stage.dataset.current=String(active);
+    // Expand the newly active section after a decision or evidence refresh.
+    const newlyActive=active && ctx.currentStage!==section.id;
+    stage.open=newlyActive || (ctx.open.get("stage-"+section.id) ?? (active || (!plan.next && section.id==="preApproval")));
+    const heading=node("summary");
+    heading.append(node("span",String(index+1),"guide-index"),node("strong",section.label));
+    if (items.some(item=>item.recheck)) heading.append(badge(t("Перепроверить","Recheck"),"check"));
+    heading.append(node("span",done+" / "+items.length,"guide-count"));
+    stage.append(heading);
+    if (section.id==="preApproval") stage.append(preApproval(data.route,approvalUrl));
+    if (!items.length) stage.append(node("div",t("Пока нет шагов.","No steps identified yet."),"guide-note"));
+    for (const item of items) {
+      const action=actionRow(item,true);
+      action.dataset.guideAction=item.id;
+      action.open=ctx.open.get("step-"+item.id) ?? false;
+      if (ctx.edits.has(item.id)) stage.open=action.open=true;
+      if (item.sources?.length) action.append(node("div",item.sources.join(" · "),"guide-note guide-reason"));
+      if (item.manual) action.append(node("div",t("Ручная отметка · ","Manual decision · ")+decisionText(item.manual),"guide-manual"));
+      if (item.recheck) action.append(node("div",t("Сведения изменились. Проверь прежнюю отметку.","Evidence changed. Review the previous decision."),"guide-warnings"));
+      if (plan.editable && item.editable) action.append(decisionControls(item,ctx));
+      stage.append(action);
+      targets.set(item.id,{stage,action});
+    }
+    groups.append(stage);
+  }
+  body.append(groups);
+  if (plan.history?.length) {
+    const history=fold(t("История решений","Decision history")+" · "+plan.history.length,"guide-history");
+    for (const entry of plan.history) {
+      const line=node("div");
+      line.append(node("strong",entry.label),node("div",decisionText(entry),"guide-note"));
+      history.append(line);
+    }
+    body.append(history);
+  }
+  if (data.report) {
+    const links=node("div",null,"guide-line");
+    links.append(link(t("Матрица действий ↗","Action matrix ↗"),"/jarvis/action-matrix"),
+      link(t("Разбор архива ↗","Archive findings ↗"),"/jarvis/guidance"));
+    body.append(node("div",t("В статистику входят только зафиксированные действия. Отсутствие записи не исключает шаг.",
+      "Counts reflect documented actions only. A missing record does not rule out a step."),"guide-note"),links);
+  }
+}
+
+function content(data, approvalUrl, ctx) {
   const body = node("div", null, "guide-body");
   if (data.topic || data.scope) {
     const context = node("div", null, "guide-line");
@@ -156,11 +352,18 @@ function content(data, approvalUrl) {
     if (data.scope) context.append(node("span", data.scope, "guide-note"));
     body.append(context);
   }
-  body.append(preApproval(data.route, approvalUrl));
+  const plan=data.executionPlan;
+  const targets=new Map();
+  if (plan) planSummary(plan,body,targets,ctx);
+  else body.append(preApproval(data.route, approvalUrl));
   if (data.warnings?.length) {
     const warnings = node("ul", null, "guide-warnings");
     for (const warning of data.warnings) warnings.append(node("li", warning));
     body.append(warnings);
+  }
+  if (plan) {
+    planStages(data,body,targets,approvalUrl,ctx);
+    return body;
   }
   const steps = node("div", null, "guide-steps");
   steps.append(node("strong", t("Дополнительные действия и подписи", "Additional steps and signatures")));
@@ -171,7 +374,7 @@ function content(data, approvalUrl) {
   }
   if (resolved.length) {
     const group = fold(t("Выполнено или не требуется", "Completed or not required") + " · " + resolved.length);
-    group.append(...resolved.map(actionRow));
+    group.append(...resolved.map(action=>actionRow(action)));
     steps.append(group);
   }
   if (!data.actions.length) steps.append(node("div", t("Недостаточно данных. Проверь дополнительные действия вручную.",
@@ -184,33 +387,104 @@ function content(data, approvalUrl) {
 }
 
 // Each request owns its DOM node. A late response cannot replace another ECN or any form fields.
+const sessions=new WeakMap();
 export function guidancePanel(rowId, number, {previous, version, approvals = false, expanded = true} = {}) {
-  const key = JSON.stringify([rowId,number,version]);
-  if (previous?.dataset.guide === key && version) return previous;
-  const panel = fold(title, "guidance");
-  panel.dataset.guide = key;
-  panel.dataset.rowId = rowId;
-  panel.open = previous?.dataset.rowId === rowId ? previous.open : expanded;
-  const slot = node("div");
+  rowId=String(rowId);
+  number=String(number);
+  const key=JSON.stringify([rowId,number,version,approvals]);
+  if (previous?.dataset.guide===key && version) return previous;
+  const prior=sessions.get(previous);
+  const same=previous?.dataset.rowId===rowId && previous.dataset.number===number;
+  // Keep the draft during background updates. The server compares the original
+  // version on save, and a changed version requires the user to review again.
+  if (same && prior?.edits.size) return previous;
+  const panel=fold(title,"guidance");
+  panel.dataset.guide=key;
+  panel.dataset.rowId=rowId;
+  panel.dataset.number=number;
+  panel.open=same ? previous.open : expanded;
+  const slot=node("div");
+  const notice=node("div",null,"guide-notice");
+  notice.setAttribute("role","status");
   panel.append(slot);
-  async function load() {
-    slot.setAttribute("aria-busy", "true");
-    slot.replaceChildren(node("div", t("Сверяем с матрицей и архивом…", "Checking the matrix and archive…"), "guide-note"));
+  const lang="?lang="+language;
+  const path="/api/guidance/"+encodeURIComponent(rowId);
+  const ctx={open:new Map(),edits:new Map(),saving:false,send,load};
+  sessions.set(panel,ctx);
+  let plan;
+  function remember(view) {
+    for (const group of view.querySelectorAll?.("[data-guide-stage]") || []) {
+      ctx.open.set("stage-"+group.dataset.guideStage,group.open);
+      if (group.dataset.current==="true") ctx.currentStage=group.dataset.guideStage;
+    }
+    for (const step of view.querySelectorAll?.("[data-guide-action]") || []) ctx.open.set("step-"+step.dataset.guideAction,step.open);
+  }
+  if (same) remember(previous);
+  function show(data,message="") {
+    if (data.rowId!==rowId || data.number!==number || !data.route || !Array.isArray(data.actions)) throw new Error();
+    plan=data.executionPlan;
+    remember(slot);
+    const body=content(data,approvals ? "/approvals?row="+encodeURIComponent(rowId) : null,ctx);
+    panel.children[0].textContent=plan ? t("План выполнения ECN","ECN execution plan") : title;
+    ctx.currentStage=plan?.next?.stage;
+    notice.replaceChildren();
+    notice.removeAttribute("data-error");
+    if (message) notice.append(node("div",message));
+    for (const [id,draft] of ctx.edits) {
+      if (!plan?.editable || !plan.stages.some(stage=>stage.items.some(i=>i.id===id && i.editable))) {
+        notice.append(node("div",t("Шаг больше недоступен. Черновик · ","Step unavailable. Previous draft · ")+draft.input.value));
+        ctx.edits.delete(id);
+      }
+    }
+    slot.replaceChildren(notice,body);
+  }
+  async function send(action,decision,reason) {
+    if (ctx.saving || !plan?.version) return "reload";
+    ctx.saving=true;
+    slot.setAttribute("aria-busy","true");
     try {
-      const response = await fetch("/api/guidance/" + encodeURIComponent(rowId) + "?lang=" + language,
-        {cache:"no-store",signal:AbortSignal.timeout(15000)});
+      const response=await fetch(path+"/decision"+lang,{
+        method:"POST",headers:{"X-ECN-UI":"1","Content-Type":"application/json"},
+        body:JSON.stringify({action,decision,reason,version:plan.version}),
+        signal:AbortSignal.timeout(25000)
+      });
+      if (response.status===400) return t("Проверь причину отметки и повтори попытку.","Check the reason and try again.");
+      if (!response.ok) return "reload";
+      const data=await response.json();
+      if (data.rowId!==rowId || data.number!==number || !data.executionPlan) return "reload";
+      ctx.saving=false;
+      ctx.edits.delete(action);
+      show(data,t("План обновлён. ","Plan updated. ")+decisionNames[decision]+".");
+      const current=[...(slot.querySelectorAll?.("[data-guide-action]") || [])].find(step=>step.dataset.guideAction===action);
+      current?.firstElementChild.focus({preventScroll:true});
+      return "";
+    } catch { return "reload"; }
+    finally {
+      ctx.saving=false;
+      slot.removeAttribute("aria-busy");
+    }
+  }
+  async function load(event) {
+    if (ctx.saving) return;
+    ctx.saving=true;
+    slot.setAttribute("aria-busy","true");
+    if (!plan) slot.replaceChildren(node("div",t("Сверяем с матрицей и архивом…","Checking the matrix and archive…"),"guide-note"));
+    try {
+      const response=await fetch(path+lang,{cache:"no-store",signal:AbortSignal.timeout(20000)});
       if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (data.rowId !== rowId || data.number !== number || !data.route || !Array.isArray(data.actions)) throw new Error();
-      slot.replaceChildren(content(data, approvals ? "/approvals?row=" + encodeURIComponent(rowId) : null));
+      const data=await response.json();
+      ctx.saving=false;
+      show(data,ctx.edits.size ? t("План обновлён. Проверь новые данные и черновик.","Plan refreshed. Review the new data and your draft.") :
+        event && plan ? t("План обновлён.","Plan refreshed.") : "");
+      if (event) slot.querySelector?.(".guide-refresh")?.focus({preventScroll:true});
     } catch {
-      const note = node("div", t("Нет актуальных подсказок. Проверь маршрут и действия вручную.",
-        "No current guidance. Check the route and actions manually."), "guide-note");
-      const retry = node("button", t("Повторить", "Retry"));
-      retry.type = "button";
-      retry.addEventListener("click", load);
-      slot.replaceChildren(note,retry);
+      const note=node("div",t("Нет актуальных подсказок. Проверь маршрут и действия вручную.",
+        "No current guidance. Check the route and actions manually."),"guide-note");
+      const retry=button(t("Повторить","Retry"),load);
+      if (plan) notice.setAttribute("data-error","true");
+      (plan ? notice : slot).replaceChildren(note,retry);
     } finally {
+      ctx.saving=false;
       slot.removeAttribute("aria-busy");
     }
   }

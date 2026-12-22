@@ -141,7 +141,8 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
       get:getMeta,
       revision:key=>db.prepare("SELECT json_extract(value,'$.revision') AS revision FROM meta WHERE key=?").get(key)?.revision ?? 0,
       update(key, change) {
-        if (!["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key)) throw new RangeError("Unexpected shared state key");
+        if (!["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key) &&
+            !/^jarvisExecution\/v1\/[1-9]\d{0,15}$/.test(key)) throw new RangeError("Unexpected shared state key");
         return transaction(()=>{
           const next=change(getMeta(key));
           if (!next || typeof next!=="object" || next.then) throw new TypeError("Expected synchronous shared state");

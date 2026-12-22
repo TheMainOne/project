@@ -6,7 +6,7 @@ import { actionStats } from "./similar.js";
 function example(c,event) {
   const labels={discussion:t("Комментарий","Comment"),note:"Comment/Updates",field:"Smartsheet",
     description:t("Описание","Description")};
-  return {number:c.number,link:c.link,source:labels[event.source] || event.source,excerpt:event.quote};
+  return {number:c.number,link:c.link,source:labels[event.source] || event.source,excerpt:event.quote,archived:!!c.actions};
 }
 
 // The handbook distinguishes a component change, a packaging specification,
@@ -69,8 +69,8 @@ function stateOf(signal) {
   return ["notRequired","pending","completed"].includes(signal.state) ? signal.state : "check";
 }
 
-export function nextSteps({row,cohort,matrix,sections,byStep={}}) {
-  const current=new Map(actionEvidence(row).map(e=>[e.action,e]));
+export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEvidence(row)}) {
+  const current=new Map(signals.map(e=>[e.action,e]));
   const stats=Object.fromEntries(Object.keys(names).map(id=>[id,byStep[id] || actionStats(cohort.rows,id)]));
   const notes=procedure(row,matrix,sections,current,stats);
   const result=[];
