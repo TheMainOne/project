@@ -16,7 +16,7 @@ import {
 } from "./model.js";
 
 const leaseDuration = 45_000;
-const roles = new Set(["monitor", "analysis", "preparation", "telegram"]);
+const roles = new Set(["monitor", "analysis", "preparation", "telegram", "workflow"]);
 const corrupt = () => new OperationalError(503, "Нарушена целостность рабочего хранилища MongoDB.");
 
 export async function connectOperations(settings, sheet) {

@@ -2,6 +2,8 @@
 export function policyMode(type, config) {
   if (!config.jarvisEnabled) return "DISABLED";
   switch (type) {
+    case "workflow.preview":
+      return config.jarvisWorkflowMode==="manual" ? "MANUAL" : config.jarvisWorkflowMode==="shadow" ? "AUTO" : "DISABLED";
     case "approval.monitor":
       return config.jarvisApprovalMonitorEnabled ? "AUTO" : "DISABLED";
     case "implementation.monitor":

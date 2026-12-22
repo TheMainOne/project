@@ -23,10 +23,16 @@ function flag(value, name) {
 }
 
 export function jarvisSettings(env) {
+  const workflowMode=(env.JARVIS_WORKFLOW_MODE || "shadow").trim().toLowerCase();
+  if (!["shadow","manual","disabled"].includes(workflowMode)) throw new Error("JARVIS_WORKFLOW_MODE must be shadow, manual or disabled");
   const followupSendMode=(env.JARVIS_FOLLOWUP_SEND_MODE || "confirm").trim().toLowerCase();
   if (!["disabled","confirm","auto"].includes(followupSendMode)) throw new Error("JARVIS_FOLLOWUP_SEND_MODE must be disabled, confirm or auto");
   return {
     jarvisEnabled: flag(env.JARVIS_ENABLED, "JARVIS_ENABLED"),
+    jarvisWorkflowMode:workflowMode,
+    jarvisWorkflowAiAllowed:String(env.JARVIS_WORKFLOW_AI_ENABLED ?? "").trim().toLowerCase()!=="false",
+    jarvisWorkflowAiEnabled:flag(env.JARVIS_WORKFLOW_AI_ENABLED,"JARVIS_WORKFLOW_AI_ENABLED"),
+    jarvisWorkflowFilesEnabled:flag(env.JARVIS_WORKFLOW_FILES_ENABLED,"JARVIS_WORKFLOW_FILES_ENABLED"),
     jarvisChatEnabled: flag(env.JARVIS_CHAT_ENABLED ?? "true", "JARVIS_CHAT_ENABLED"),
     jarvisLearningEnabled: flag(env.JARVIS_LEARNING_ENABLED ?? "true", "JARVIS_LEARNING_ENABLED"),
     jarvisProactiveEnabled: flag(env.JARVIS_PROACTIVE_ENABLED ?? "true", "JARVIS_PROACTIVE_ENABLED"),

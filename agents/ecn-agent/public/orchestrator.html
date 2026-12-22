@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JARVIS · Orchestrator 2.0</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/orchestrator.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/orchestrator.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <strong>JARVIS</strong>
+    <nav>
+      <a href="/jarvis">Command Center</a>
+      <a id="sheet" href="/">Лист ECN</a>
+      <a id="approvals" href="/approvals">Согласования</a>
+      <a id="control" href="/jarvis/control">Control Panel</a>
+    </nav>
+    <div id="language-switch" role="group" aria-label="Language">
+      <button type="button" lang="en" title="English">EN</button>
+      <button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div class="title">
+        <svg viewBox="0 0 36 36" width="42" height="42" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M18 10v8m-11 7v-7h22v7M18 18v7"/>
+          <circle cx="18" cy="7" r="4"/>
+          <circle cx="7" cy="28" r="3"/><circle cx="18" cy="28" r="3"/><circle cx="29" cy="28" r="3"/>
+        </svg>
+        <h1 id="title">Orchestrator 2.0</h1>
+      </div>
+      <button id="refresh" type="button">Обновить</button>
+    </div>
+    <div class="system" id="snapshot" role="status"></div>
+    <p id="feedback" role="alert"></p>
+    <div id="dashboard" hidden>
+      <div class="mode-bar">
+        <strong id="mode"></strong>
+        <span id="scope"></span>
+      </div>
+      <div id="metrics" role="group"></div>
+      <div class="workspace">
+        <section class="queue" aria-labelledby="heading">
+          <div class="queue-heading">
+            <h2 id="heading"></h2>
+            <button id="reset" type="button"></button>
+          </div>
+          <input id="search" type="search" autocomplete="off">
+          <div id="count" role="status"></div>
+          <div id="rows"></div>
+        </section>
+        <article class="task" id="detail" tabindex="-1" aria-labelledby="subject">
+          <p id="notice" role="status"></p>
+          <div id="report"></div>
+        </article>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

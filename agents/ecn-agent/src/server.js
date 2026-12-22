@@ -21,6 +21,9 @@ import { createReviewService } from "./ai/reviews.js";
 import { createSapService } from "./sap/service.js";
 import { analysisContextVersion } from "./core/agent-registry.js";
 import { createOrchestrator } from "./core/orchestrator.js";
+import { createWorkflow } from "./workflow/service.js";
+import { createEvidenceWorkers } from "./workflow/evidence.js";
+import { createRouteWorker } from "./workflow/route.js";
 import { createActionExecutor } from "./core/action-executor.js";
 import { createTelegramService } from "./telegram/service.js";
 import { createControl } from "./control/service.js";
@@ -126,7 +129,9 @@ try {
     if (policyMode("archive.analyze",config)==="MANUAL")
       archive=knowledge ? createSharedArchiveService(config,knowledge) : createArchiveService(config);
     const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
-    jarvis = createOrchestrator({ config, store, reviews, monitor, actions });
+    const workers={...createEvidenceWorkers({config,store,reviews}),...createRouteWorker({config,store,approvals})};
+    const workflow=createWorkflow({config,store,monitor,reviews,workers});
+    jarvis = createOrchestrator({ config, store, reviews, monitor, actions, workflow });
   }
   const approvalMonitor=policyMode("approval.monitor",config)==="AUTO" ?
     createApprovalMonitor({config,store,comments,reader,monitor,approvals}) : null;

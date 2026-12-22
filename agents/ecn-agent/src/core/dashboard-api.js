@@ -60,6 +60,16 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="orchestrator") {
+      if (!jarvis.workflow || command!==undefined) fail(404);
+      if (req.method==="GET" && id===undefined) return sendJson(res,200,jarvis.workflow.overview());
+      if (req.method!=="POST" || id!=="run") fail(404);
+      const input=await readInput(req,origin);
+      if (!fields(input,["rowId","version"]) || typeof input.rowId!=="string" ||
+          !/^[1-9]\d{0,18}$/.test(input.rowId) || typeof input.version!=="string" ||
+          (!validId(input.version) && !/^[a-f0-9]{64}$/.test(input.version))) fail(400);
+      return sendJson(res,200,jarvis.workflow.run(input));
+    }
     if (area==="conversations") {
       if (!conversations || req.method!=="GET" || id!==undefined) fail(404);
       return sendJson(res,200,await conversations.overview());
@@ -182,6 +192,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
       if (area === "status" && !id) {
         const execution=await implementationMonitor?.overview();
         return sendJson(res, 200, { ...await jarvis.getStatus(), actionsEnabled:canPropose,
+          ...(jarvis.workflow ? {workflowAvailable:true} : {}),
           ...(proactive ? {proactive:await preview(execution)} : {}),
           ...(execution ? {implementationMonitorEnabled:true,implementationSummary:execution.summary} : {}),
           ...(conversations ? {conversationIntelligenceEnabled:true} : {}),

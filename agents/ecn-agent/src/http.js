@@ -85,6 +85,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/row-dialog.css", ["row-dialog.css", "text/css; charset=utf-8"]],
   ]);
   if (jarvis) {
+    if (jarvis.workflow) {
+      files.set("/jarvis/orchestrator",["orchestrator.html","text/html; charset=utf-8"]);
+      files.set("/orchestrator.js",["orchestrator.js","text/javascript; charset=utf-8"]);
+      files.set("/orchestrator.css",["orchestrator.css","text/css; charset=utf-8"]);
+    }
     for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation],["implementation-monitor",implementationMonitor],["conversations",conversations]]) {
       if (!service) continue;
       files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
@@ -215,6 +220,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
           jarvisEnabled: Boolean(jarvis),
+          workflowEnabled: Boolean(jarvis?.workflow && policyMode("workflow.preview",config)!=="DISABLED"),
           chatEnabled: Boolean(chatAvailable()),
           ...(implementationAvailable() ? {implementationEnabled:true} : {}),
           ...(conversations && conversationEnabled() ? {conversationIntelligenceEnabled:true} : {}),

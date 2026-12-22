@@ -6,6 +6,7 @@ import { createAiBudget } from "./core/ai-budget.js";
 import { commentEntries, commentFingerprints, commentRevision, summarizeComments } from "./comments.js";
 import { createTaskStore } from "./core/task-store.js";
 import { createChecklistStore } from "./implementation/checklist.js";
+import { createWorkflowStore } from "./workflow/store.js";
 import { communicationStore } from "./communication/store.js";
 import { observeApprovals } from "./approval-monitor/tracking.js";
 import { chatHistory } from "./chat/history.js";
@@ -151,6 +152,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
     },
     recentErrors:()=>db.prepare("SELECT at,message FROM events WHERE kind LIKE '%error%' OR kind LIKE '%failed%' ORDER BY id DESC LIMIT 8").all(),
     tasks: jarvis?.api || null,
+    workflows:jarvis ? createWorkflowStore({db,transaction,getMeta,putMeta}) : null,
     checklists,
     reserveNumberedApproval(id,basis,limits) {
       numberingBudget ??= createAiBudget(db,transaction,jarvisNow);
@@ -280,6 +282,9 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
           db.prepare("DELETE FROM comment_views WHERE row_id = ?").run(id);
         }
         if (jarvis) {
+          // Two saves can share the same millisecond. Comparing sync times
+          // alone cannot prove that the latest snapshot includes both sets.
+          putMeta("workflowSnapshotComplete",sheet.commentsLoaded===true && sheet.attachmentsLoaded===true);
           checklists.observe(sheet.rows,sheet.commentsLoaded===true);
           saveTaskInputs(sheet.rows, taskContext(sheet.commentsLoaded || getMeta("commentsInitialized"), sheet.attachmentsLoaded || getMeta("attachmentsInitialized")));
         } else if (getMeta("jarvisAppliedContext")) {

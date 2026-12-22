@@ -15,7 +15,7 @@ class Waiting extends AiError {
   constructor(reason) { super(409, reason); }
 }
 
-export function createOrchestrator({ config, store, reviews, monitor, actions }) {
+export function createOrchestrator({ config, store, reviews, monitor, actions, workflow }) {
   const tasks = store.tasks;
   const registry = createAgentRegistry(reviews);
   const limits = { get dailyLimit(){return config.jarvisDailyLimit;}, get monthlyLimit(){return config.jarvisMonthlyLimit;} };
@@ -79,15 +79,17 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
   }
   function wake() {
     if (stopped) return Promise.resolve();
+    // A separate lease keeps long model calls out of the approval dry run.
+    const preview=workflow?.wake();
     if (!running) {
       running = Promise.resolve().then(() => config.operations ? config.operations.withLease("analysis",drain) : drain()).then(() => { lastError = null; })
         .catch(error => { lastError = error instanceof AiError || error.name==="OperationalError" ? error.message : "Очередь задач недоступна."; })
         .finally(() => { running = null; activeTaskId = null; });
     }
-    return running;
+    return preview ? Promise.all([running,preview]) : running;
   }
   return {
-    actions, wake,
+    actions, workflow, wake,
     start() {
       if (stopped || timer) return;
       timer = setInterval(wake, 5000);
@@ -126,6 +128,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
         sapPlanEnabled:Boolean(config.jarvisSapPlanEnabled),
         communicationEnabled:Boolean(config.jarvisCommunicationEnabled),
         agents:[...registry.list(),...(config.jarvisApprovalReviewEnabled ? routingAgents.map(({id,taskType})=>({id,taskType})) : []),
+          ...(workflow && policyMode("workflow.preview",config)!=="DISABLED" ? workflow.agents : []),
           ...(config.jarvisApprovalMonitorEnabled ? [{id:"approval-monitor",taskType:"approval.monitor"}] : []),
           ...(store.checklists && policyMode("implementation.monitor",config)==="AUTO" ?
             [{id:"implementation-monitor",taskType:"implementation.monitor"}] : []),
@@ -140,7 +143,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions })
     async close() {
       stopped = true;
       clearInterval(timer);
-      await Promise.all([running, actions?.close()]);
+      await Promise.all([running, actions?.close(), workflow?.close()]);
     },
   };
 }

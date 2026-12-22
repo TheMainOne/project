@@ -785,6 +785,9 @@ async function openRow(id, tab) {
   $("row-conversations").hidden = !current?.conversationIntelligenceEnabled || !current.rows.some(r=>r.id===id && r.ecnNumber && r.active);
   $("row-conversations").href = "/jarvis/conversations?rowId=" + encodeURIComponent(id);
   $("row-conversations").textContent = t("Разбор диалогов ↗","Conversation Intelligence ↗");
+  $("row-workflow").hidden = !current?.workflowEnabled || !current.rows.some(r=>r.id===id && r.ecnNumber && /^initial review$/i.test(r.status));
+  $("row-workflow").href = "/jarvis/orchestrator?rowId=" + encodeURIComponent(id);
+  $("row-workflow").textContent = t("Оркестратор ↗","Orchestrator ↗");
   if (isNew) {
     $("row-checklist").hidden = true;
     selectedRow = null;
@@ -986,5 +989,7 @@ setInterval(() => { if (!document.hidden) void update(); }, 4000);
 changeSheetView(sheetView);
 void update().then(() => {
   const query=new URLSearchParams(location.search),id=query.get("row");
-  if (id && current?.rows?.some(row => row.id === id)) void openRow(id,query.get("tab")==="sap" && current.sapPlanEnabled ? "sap" : "comments");
+  const tab=query.get("tab");
+  if (id && current?.rows?.some(row => row.id === id)) void openRow(id,
+    ["ai","attachments"].includes(tab) || (tab==="sap" && current.sapPlanEnabled) ? tab : "comments");
 });

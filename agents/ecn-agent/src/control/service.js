@@ -24,6 +24,8 @@ function catalog(base) {
   const proactive=base.jarvisProactiveEnabled!==false;
   const implementation=base.jarvisImplementationMonitorEnabled!==false;
   const conversations=base.jarvisConversationIntelligenceEnabled!==false;
+  const workflow=base.jarvisWorkflowMode || "disabled";
+  const workflowAi=workflow!=="disabled" && hasAi && base.jarvisWorkflowAiAllowed!==false;
   const chat=base.jarvisChatEnabled!==false;
   const chatAi=hasAi && base.jarvisChatAiEnabled!==false;
   const followup=Boolean(base.jarvisCommunicationEnabled && base.jarvisActionsEnabled && base.followupEmail);
@@ -35,6 +37,24 @@ function catalog(base) {
       description:text("Только Initial Review без номера. Дата создания, затем порядковый номер.","Initial Review with a blank number only. Uses creation date and daily sequence."),
       options:availableNumbering ? ["disabled","auto"] : disabled,initial:availableNumbering ? "auto" : "disabled",
       locked:!availableNumbering && installed("ECN_AUTO_NUMBER=true + SMARTSHEET_API_TOKEN"),risk:true,
+    },
+    workflow:{
+      label:text("Оркестратор 2.0","Orchestrator 2.0"),
+      description:text("Разбор и проверка маршрута Initial Review без отправки. Можно запускать вручную или автоматически.",
+        "Analyze and check Initial Review routes without dispatch. Run manually or automatically."),
+      options:workflow==="disabled" ? disabled : ["disabled","manual","shadow"],initial:workflow,
+      locked:workflow==="disabled" && installed("JARVIS_WORKFLOW_MODE=shadow"),
+    },
+    workflowAi:{
+      label:text("ИИ-проверка маршрута в оркестраторе","Orchestrator AI routing"),
+      description:text("Если нет точного правила, отправлять данные заявки и выдержки из процедур модели для подбора и независимой проверки. Расходует общий лимит ИИ.",
+        "When no exact rule applies, send ECN details and procedure excerpts to the model for routing and independent review. Uses the shared AI budget."),
+      options:workflowAi ? ["disabled","auto"] : disabled,initial:workflowAi && base.jarvisWorkflowAiEnabled ? "auto" : "disabled",
+      locked:!workflowAi && (!hasAi ? missingAi : installed(workflow==="disabled" ? "JARVIS_WORKFLOW_MODE=shadow" : "JARVIS_WORKFLOW_AI_ENABLED=true")),
+      note:base.jarvisWorkflowFilesEnabled ? text("Включена также передача поддерживаемых обязательных файлов модели.",
+        "Required supported files will also be submitted to the model.") :
+        text("Автоматическая передача файлов выключена.","Automatic file submission is off."),
+      risk:true,
     },
     analysis:{
       label:text("Разбор ECN","ECN analysis"),
@@ -155,6 +175,8 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
   // Services hold the config object. Getters ensure the next authorization
   // reads the current operations projection, including remote updates.
   const bindings={
+    jarvisWorkflowMode:["workflow"],
+    jarvisWorkflowAiEnabled:["workflowAi","auto"],
     autoNumber:["numbering","auto"],jarvisAutoAnalyze:["analysis","auto"],jarvisAutoApprovals:["routing","auto"],
     jarvisPreparationMode:["routing"],jarvisAutoSapPlans:["sap","auto"],followupAiAuto:["communication","auto"],
     jarvisApprovalMonitorEnabled:["monitoring","auto"],jarvisApprovalRemindersEnabled:["reminders","confirm"],

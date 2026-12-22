@@ -115,6 +115,8 @@ function revealSelection() {
 function showSystem(status) {
   showAttention(status.proactive);
   el("chat-link").hidden=!status.chatEnabled;
+  el("workflow-link").hidden=!status.workflowAvailable;
+  el("workflow-link").textContent=ui("Оркестратор 2.0","Orchestrator 2.0");
   el("control-link").hidden=!status.controlEnabled;
   el("control-link").textContent=ui("Управление","Control Panel");
   el("learning-link").hidden=!status.learningEnabled;

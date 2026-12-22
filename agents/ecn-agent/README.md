@@ -11,6 +11,20 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Orchestrator 2.0
+
+Open the [Orchestrator dashboard](http://127.0.0.1:4310/jarvis/orchestrator) from Command Center. When JARVIS is enabled, the default shadow mode evaluates numbered **Initial Review** rows from a fresh, complete snapshot. The existing numberer retains responsibility for assigning numbers.
+
+1. Intake checks eligibility and the description. The analyst identifies the change and uses current cited review results when available.
+2. Three workers concurrently inspect applicable procedures, archived examples and attachment coverage. Historical examples alone cannot establish a required department.
+3. The router proposes Pre-Approval recipients. The reviewer rechecks deterministic sources or independently assesses a model draft, with up to two revisions. The orchestrator checks source freshness, contacts and unresolved issues before releasing the result to the dashboard.
+4. **Route ready** indicates a checked proposal. **Needs review** indicates a human decision. Inspect the step evidence and history, review required files on the ECN and use **Run again**. Review recipients separately on the existing Approvals page. This workflow does not prefill the live form, dispatch requests, change statuses or send messages.
+5. When an unchanged request moves to **Sent for Approvals**, JARVIS compares the ready prediction with actual assignments. Changed inputs invalidate prior results. The workflow retries temporary failures a limited number of times and resumes from saved steps. With MongoDB enabled, each row has a separate `meta` record in `ecn_operations` under `jarvisWorkflow/v1/<rowId>`. No migration is required.
+
+Use [Control Panel](http://127.0.0.1:4310/jarvis/control) to choose automatic dry runs, manual runs or off. The environment default is `JARVIS_WORKFLOW_MODE=shadow`. Alternatives are `manual` and `disabled`. An explicit `disabled` locks the feature off.
+
+Additional model requests are off by default. With a configured OpenAI key, **Orchestrator AI routing** can send ECN data and procedure excerpts to the model for ambiguous cases, subject to the shared JARVIS budget. In shadow mode this covers all eligible requests. Set `JARVIS_WORKFLOW_AI_ENABLED=false` to lock it off or `true` to enable it by default. File coverage uses metadata and existing citations unless AI routing and `JARVIS_WORKFLOW_FILES_ENABLED=true` are both enabled, allowing required supported files to be sent to the model. Other automations keep their existing settings.
+
 ## Conversation Intelligence Agent
 
 Open [Conversation Intelligence](http://127.0.0.1:4310/jarvis/conversations) from Command Center. Filter by ECN, action or status to see the request, recipient, reply, timestamps, explanation and next step. Follow the links to the original ECN comments, checklist or an open implementation step.

@@ -11,6 +11,7 @@ const node=(tag,text,cls)=>{
 const datetime=new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short"});
 const when=stamp=>stamp && Number.isFinite(new Date(stamp).getTime()) ? datetime.format(new Date(stamp)) : "—";
 const modes={
+  shadow:t("Автоматически без отправки","Automatic dry run"),
   manual:t("Вручную","Manual"),auto:t("Автоматически","Automatic"),disabled:t("Отключено","Off"),
   confirm:t("С подтверждением","With confirmation"),advisory:t("Рекомендации","Advisory"),
   enabled:t("Включено","On"),local:t("Локально","Local only"),ai:t("С ИИ","With AI"),
