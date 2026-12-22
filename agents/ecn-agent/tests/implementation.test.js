@@ -30,7 +30,13 @@ function fixture(t) {
     async putJson(value){const hash=digest(value);blobs.set(hash,structuredClone(value));return hash;},
     async json(key){return structuredClone(blobs.get(key));},
     async commit(expected,changes) {
-      assert.deepEqual(Object.keys(changes).filter(k=>!["implementationReview","implementationStudy"].includes(k)),[]);
+      assert.deepEqual(Object.keys(changes).filter(k=>!["implementationReview","implementationStudy","guidanceStudy"].includes(k)),[]);
+      if (changes.implementationStudy) {
+        const guidance=blobs.get(changes.guidanceStudy), study=blobs.get(changes.implementationStudy);
+        assert.equal(guidance.version,study.version);
+        assert.equal(guidance.cases.length,study.totals.valid);
+        assert.equal(guidance.official,study.official);
+      } else assert.equal(changes.guidanceStudy,undefined);
       for(const [key,value] of Object.entries(expected))
         assert.deepEqual(head[key] ?? {$exists:false},value);
       commits.push(changes);Object.assign(head,changes);
@@ -125,12 +131,15 @@ test("re-scan notices comment changes, retires old decisions and preserves evide
   const {service,reader,rows,head,commits,config}=fixture(t);
   const run=async()=>service.scan({token:(await service.overview()).token});
   await run();const initial=await service.overview();
+  const previousGuidance=head.guidanceStudy;
   const p=initial.proposals[0];
   await service.decide({token:initial.token,key:p.key,action:"approve",reason:"Check"});
   assert.equal((await run()).unchanged,true);
   rows[1].discussions[0].comments[1].text="Planning review completed.";
   await run();
   const changed=await service.overview();
+  assert.notEqual(head.guidanceStudy,previousGuidance);
+  const savedGuidance=head.guidanceStudy;
   assert.equal(changed.proposals.find(x=>x.key===p.key).status,"stale");
   assert.equal(changed.selected.actions.some(a=>a.state==="recommended"),false);
   assert.equal(commits.length,3);
@@ -141,6 +150,7 @@ test("re-scan notices comment changes, retires old decisions and preserves evide
   let version=4;reader.version=async()=>version++;reader.snapshot=async()=>raw(rows);
   await assert.rejects(run(),{status:409});
   assert.equal((await service.overview()).token,changed.token);
+  assert.equal(head.guidanceStudy,savedGuidance);
   assert.equal(service.progress().busy,false);
   head.official="new";
   assert.equal((await service.overview()).refreshRequired,true);

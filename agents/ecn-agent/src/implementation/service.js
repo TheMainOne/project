@@ -6,6 +6,7 @@ import { clean } from "../rules/topics.js";
 import { buildImplementationStudy, exampleMatches, implementationCard, indexStudy, proposalsFor, reliabilityCriteria,
   revision, sourceFilters } from "./analysis.js";
 import { createImplementationReader } from "./reader.js";
+import { buildGuidanceStudy } from "../guidance/study.js";
 import { conversationsFor } from "../communication/outcomes.js";
 import { policyMode } from "../core/policy-engine.js";
 
@@ -119,7 +120,7 @@ export function createImplementationService({config,store,reader,now=Date.now,fo
       const version=await archive.version(signal);
       // Read discussions even if only comments have changed. The sheet
       // version alone does not describe the contents of a thread.
-      const result=await archive.snapshot(version,signal,progress=>{check();job=progress;});
+      const result=await archive.snapshot(version,signal,progress=>{check();job=progress;},{includeExcluded:true});
       job={phase:"analysis",current:0,total:result.rows.size};
       const next=buildImplementationStudy(result,{version,official:head.official,sheetId:config.sheetId,
         archiveSheetId:config.archiveSheetId,now:now()});
@@ -134,12 +135,15 @@ export function createImplementationService({config,store,reader,now=Date.now,fo
         if (["approved","rejected"].includes(event.status) && index.get(event.key)?.signature!==event.signature)
           log.push({...event,status:"stale",reason:"",at:next.at});
       }
+      const guidance=source.guidanceStudy && buildGuidanceStudy(result,{version,official:head.official,
+        sections:source.official().sections,sheetId:config.sheetId,archiveSheetId:config.archiveSheetId,now:now()});
+      const sameGuidance=!guidance || (await source.guidanceStudy())?.signature===guidance.signature;
       if (await archive.version(signal)!==version) stale();
       check();
-      if (ready && study.version===version && digest([study.totals,study.cases])===digest([next.totals,next.cases]))
+      if (sameGuidance && ready && study.version===version && digest([study.totals,study.cases])===digest([next.totals,next.cases]))
         return {ok:true,unchanged:true};
       job={phase:"saving",current:next.totals.valid,total:next.totals.valid};
-      await source.commitImplementation(head,{study:next,events:log});
+      await source.commitImplementation(head,{study:next,events:log,guidance});
       return {ok:true};
     } catch (error) {
       if (signal.aborted) throw new AiError(504,t("Превышено время чтения архива. Повтори анализ.",

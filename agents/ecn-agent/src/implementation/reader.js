@@ -29,7 +29,7 @@ export function createImplementationReader(config,fetchImpl=fetch) {
 
   // One sheet-wide list includes the bodies of both initial messages and replies.
   // Fetch bounded batches and preserve page order regardless of network timing.
-  async function discussions(rows,signal,onProgress) {
+  async function discussions(rows,signal,onProgress,includeExcluded) {
     async function page(n,first) {
       const url=new URL(endpoint);
       url.search=new URLSearchParams({include:"comments",pageSize:"500",page:String(n)});
@@ -63,7 +63,10 @@ export function createImplementationReader(config,fetchImpl=fetch) {
         }
         const row=rows.get(thread.parentId);
         if (!row) inconsistent();
-        if (!row.closed || !row.number || !row.description) continue;
+        if (!row.closed || !row.number || !row.description) {
+          if (includeExcluded) row.discussions.push(thread);
+          continue;
+        }
         row.discussions.push(thread);
         counts.threads++;
         counts.comments+=thread.comments.length;
@@ -81,22 +84,24 @@ export function createImplementationReader(config,fetchImpl=fetch) {
     if (first.totalPages>1 && digest((await page(1,first)).threads)!==digest(first.threads)) inconsistent();
     counts.totalThreads=threadIds.size;
     counts.totalComments=commentIds.size;
-    for (const row of rows.values()) if (row.discussions.some(d=>d.comments.length)) counts.rowsWithComments++;
+    for (const row of rows.values()) if (row.closed && row.number && row.description &&
+        row.discussions.some(d=>d.comments.length)) counts.rowsWithComments++;
     return counts;
   }
 
   return {
     version:(signal=AbortSignal.timeout(90000))=>archive.version(signal),
-    async snapshot(expected,signal=AbortSignal.timeout(15*60000),onProgress) {
+    async snapshot(expected,signal=AbortSignal.timeout(15*60000),onProgress,{includeExcluded=false}={}) {
       const stop=new AbortController();
       const deadline=AbortSignal.any([signal,stop.signal]);
       try {
         deadline.throwIfAborted();
         onProgress?.({phase:"rows",current:0,total:0});
-        const rows=await archive.snapshot(expected,deadline);
+        const rows=await archive.snapshot(expected,deadline,["Purchasing/Planning","Purchasing","Planning","Pricing",
+          "Customer Dependent?","Customer Depenant?","Effective When","ECN START DATE","Priority"]);
         onProgress?.({phase:"rows",current:rows.size,total:rows.size});
         for (const row of rows.values()) row.discussions=[];
-        const counts=await discussions(rows,deadline,onProgress);
+        const counts=await discussions(rows,deadline,onProgress,includeExcluded);
         deadline.throwIfAborted();
         if (await archive.version(deadline)!==expected) inconsistent();
         return {rows,counts};

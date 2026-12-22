@@ -3,6 +3,7 @@ import { approvalForm } from "./approval-form.js";
 import { routingPanel } from "./approval-routing.js";
 import { learningPanel } from "./learning-links.js";
 import { showAttention } from "./attention.js";
+import { guidancePanel } from "./guidance.js";
 import { checklistPanel, checklistTitle, isChecklist, requiredActions } from "./checklist.js";
 
 const el = id => document.getElementById(id);
@@ -122,6 +123,8 @@ function showSystem(status) {
   el("learning-link").hidden=!status.learningEnabled;
   el("learning-link").textContent=ui("Обучение","Learning");
   el("rules-link").hidden=!status.rulesEnabled;
+  el("guidance-link").hidden=!status.implementationEnabled;
+  el("guidance-link").textContent=ui("Разбор архива","Archive findings");
   el("implementation-link").hidden=!status.implementationEnabled;
   el("implementation-link").textContent=ui("Обучение 4.0","Intelligent Learning 4.0");
   el("implementation-monitor-link").hidden=!status.implementationMonitorEnabled;
@@ -406,11 +409,15 @@ function editDeadline(task) {
 }
 function drawTask(task, actions) {
   displayedActions = JSON.stringify(actions);
-  if (isChecklist(task)) {
+  const checklist=isChecklist(task);
+  const guide=task.rowId && task.ecnNumber && !["STALE","CANCELLED"].includes(task.status) ?
+    guidancePanel(task.rowId,task.ecnNumber,{previous:el("task").querySelector(".guidance"),version:task.sourceVersion,
+      expanded:!checklist}) : null;
+  if (checklist) {
     linkedEdit=null;linkedAction=null;linkedPrepare=null;linkedDepartment=null;linkedSources=false;
     const open=new Set([...el("task").querySelectorAll("details[data-group][open]")].map(item=>item.dataset.group));
     const update=(action,decision)=>mutate(()=>api(taskPath(task.id)+"/checklist",{version:task.sourceVersion,action,decision}));
-    el("task").replaceChildren(checklistPanel(task,system,update,open));
+    el("task").replaceChildren(checklistPanel(task,system,update,open,guide));
     return;
   }
   const row=node("a",ui("Открыть строку ECN", "Open ECN row"));row.href="/?row="+encodeURIComponent(task.rowId);
@@ -427,6 +434,7 @@ function drawTask(task, actions) {
     chat.target="_blank";chat.rel="noopener";
     content.push(node("span"," · "),chat);
   }
+  if (guide) content.push(guide);
   if (Array.isArray(task.learningGuide)) {
     content.push(learningPanel(task.rowId,task.learningGuide,undefined,({kind})=>
       kind==="comment" ? {original:task.result?.analysis?.draftComment} : null));

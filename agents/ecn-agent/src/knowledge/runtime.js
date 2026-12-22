@@ -171,7 +171,19 @@ export function createKnowledgeRuntime(store) {
         (review?.format!==1 || review.study!==pointer || !Array.isArray(review.events)))) throw unavailable();
     return {head,study,review};
   }
-  function commitImplementation(head,{study,events}) {
+  // Fetch the evidence on demand. Routine polling only reads the version pointer.
+  let guidanceCache;
+  function guidanceStudy() {
+    const pointer=ready().head.guidanceStudy;
+    if (!pointer) return null;
+    if (guidanceCache?.pointer!==pointer) {
+      const data=readOrWrite(()=>store.json(pointer));
+      guidanceCache={pointer,data};
+      data.catch(()=>{if (guidanceCache?.data===data) guidanceCache=undefined;});
+    }
+    return guidanceCache.data;
+  }
+  function commitImplementation(head,{study,events,guidance}) {
     return enqueue(async()=>{
       await readOrWrite(async()=>{
         const expected={official:head.official,implementationStudy:head.implementationStudy ?? {$exists:false},
@@ -182,6 +194,14 @@ export function createKnowledgeRuntime(store) {
           const saved=await store.json(pointer);
           if (saved.format!==1 || saved.official!==head.official || !saved.cases?.length) throw unavailable();
           changes.implementationStudy=pointer;
+        }
+        if (guidance) {
+          if (!study || guidance.official!==head.official || guidance.version!==study.version ||
+              guidance.cases?.length!==study.totals.valid || !guidance.cases.length) throw unavailable();
+          expected.guidanceStudy=head.guidanceStudy ?? {$exists:false};
+          changes.guidanceStudy=await store.putJson(guidance);
+          const saved=await store.json(changes.guidanceStudy);
+          if (saved.signature!==guidance.signature || saved.format!==1) throw unavailable();
         }
         const pointer=changes.implementationStudy || head.implementationStudy;
         if (!pointer || !Array.isArray(events)) throw unavailable();
@@ -196,7 +216,7 @@ export function createKnowledgeRuntime(store) {
 
   return {
     refresh, memoryDb, mutateMemory, archiveSnapshot, commitArchive, ruleSnapshot, commitRules,
-    implementationSnapshot,commitImplementation,
+    implementationSnapshot,commitImplementation,guidanceStudy,
     implementationHead:()=>ready().head,
     official:() => ready().official,
     coordinatorRules:() => ready().coordinator,

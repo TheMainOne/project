@@ -1,4 +1,5 @@
 import {locale,t} from "./i18n.js";
+import {guidancePanel} from "./guidance.js";
 
 const endpoint="/api/jarvis/orchestrator";
 const el=id=>document.getElementById(id);
@@ -212,7 +213,8 @@ function allowRun(item) {
 function showDetail(item) {
   shown=item;
   const same=item && report.dataset.id===String(item.id);
-  const expanded=same ? [...report.querySelectorAll("details[open]")].map(d=>d.dataset.key) : [];
+  const expanded=same ? [...report.querySelectorAll("details[data-key][open]")].map(d=>d.dataset.key) : [];
+  const previous=same ? report.querySelector(".guidance") : null;
   report.replaceChildren();
   report.dataset.id=item ? String(item.id) : "";
   if (!item) {
@@ -261,9 +263,11 @@ function showDetail(item) {
   }
   if (item.choices?.length || item.comparison || ["READY","HUMAN_REVIEW","VERIFIED"].includes(item.state))
     report.append(route(item));
+  if (item.number && !["VERIFIED","STALE"].includes(item.state))
+    report.append(guidancePanel(item.rowId,item.number,{previous,version:item.version}));
   if (item.steps?.length) report.append(timeline(item.steps));
   if (item.history?.length) report.append(historyPanel(item.history));
-  for (const detail of report.querySelectorAll("details")) detail.open=expanded.includes(detail.dataset.key);
+  for (const detail of report.querySelectorAll("details[data-key]")) detail.open=expanded.includes(detail.dataset.key);
 }
 
 function availability() {

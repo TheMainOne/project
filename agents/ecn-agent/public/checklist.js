@@ -95,7 +95,7 @@ function step(item,system,update,open,row) {
   return el;
 }
 
-export function checklistPanel(task,system,update,open) {
+export function checklistPanel(task,system,update,open,guide) {
   const c=task.checklist;
   const row=encodeURIComponent(task.rowId);
   const panel=node("section",null,"check-panel");
@@ -113,6 +113,7 @@ export function checklistPanel(task,system,update,open) {
   panel.append(head,node("small",[c.site && t("Площадка ","Site ")+c.site,updated && t("Обновлено ","Updated ")+updated].filter(Boolean).join(" · ")));
   if (c.description) panel.append(node("p",c.description,"text"));
   panel.append(links);
+  if (guide) panel.append(guide);
   const {done,total,attention}=task.progress;
   const counts=group("check-line",node("strong",t("Готово · ","Done · ")+done+" / "+total));
   if (attention) counts.append(node("strong",t("Проверить · ","Needs review · ")+attention,"check-attention"));

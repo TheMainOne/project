@@ -3,6 +3,7 @@ import { createReviewPanel } from "./review.js";
 import { sapPanel } from "./sap-plan.js";
 import { learningPanel } from "./learning-links.js";
 import { showAttention } from "./attention.js";
+import { guidancePanel } from "./guidance.js";
 const $ = id => document.getElementById(id);
 let current = null;
 let page = 0;
@@ -385,6 +386,9 @@ function rowFact(label, value, type) {
 function renderDetails(row) {
   const advice=Array.isArray(row.learningGuide)
     ? [learningPanel(row.id,row.learningGuide,undefined,({kind})=>kind==="comment" ? {text:drafts.get(row.id)?.text} : null)] : [];
+  if (row.ecnNumber && row.active!==false) advice.unshift(guidancePanel(row.id,row.ecnNumber,{
+    approvals:/^initial review$/i.test(row.status), previous:$("detail-content").querySelector(".guidance"),
+  }));
   const facts = element("dl", undefined, "facts");
   if (row.fields?.length) {
     for (const field of row.fields) {

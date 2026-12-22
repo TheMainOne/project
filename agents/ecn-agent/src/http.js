@@ -15,6 +15,9 @@ import { createImplementationMonitor } from "./implementation/monitor.js";
 import { createConversationIntelligence } from "./communication/intelligence.js";
 import { policyMode } from "./core/policy-engine.js";
 import { language, withLanguage } from "./i18n.js";
+import { guidanceFor } from "./guidance/service.js";
+import { compatibleStudy } from "./guidance/study.js";
+import { guidanceReport, reportCss } from "./guidance/report.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
 
 function smartsheetErrorStatus(error) {
@@ -67,6 +70,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+    ["/guidance.js", ["guidance.js", "text/javascript; charset=utf-8"]],
+    ["/guidance.css", ["guidance.css", "text/css; charset=utf-8"]],
     ["/followups", ["followups.html", "text/html; charset=utf-8"]],
     ["/followups.js", ["followups.js", "text/javascript; charset=utf-8"]],
     ["/communication.js", ["communication.js", "text/javascript; charset=utf-8"]],
@@ -232,6 +237,30 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           ...store.state(followups),
           monitor: status,
         });
+      }
+      if (req.method==="GET" && url.pathname==="/guidance-report.css") {
+        res.writeHead(200,{"Content-Type":"text/css; charset=utf-8"});
+        return res.end(reportCss);
+      }
+      if (req.method==="GET" && url.pathname==="/jarvis/guidance" && implementationAvailable()) {
+        const source=config.knowledgeSource;
+        await source.refresh();
+        const study=await source.guidanceStudy?.(), kb=source.official();
+        if (!compatibleStudy(study,config,kb.version)) {
+          res.writeHead(303,{Location:"/jarvis/implementation"});
+          return res.end();
+        }
+        const html=guidanceReport(study,kb.sections);
+        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
+        return res.end(html);
+      }
+      const guidanceRoute=/^\/api\/guidance\/([1-9]\d{0,15})$/.exec(url.pathname);
+      if (req.method==="GET" && guidanceRoute) {
+        const lang=url.searchParams.get("lang");
+        const locale=["en","ru"].includes(lang) ? lang : language();
+        res.setHeader("Content-Language",locale);
+        const data=await withLanguage(locale,()=>guidanceFor(guidanceRoute[1],{config,store,approvals}));
+        return data ? sendJson(res,200,data) : sendJson(res,404,{error:"ECN unavailable"});
       }
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {
         const row = store.row(url.pathname.split("/").at(-1));

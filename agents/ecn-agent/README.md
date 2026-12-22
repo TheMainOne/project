@@ -11,6 +11,14 @@
 
 For a new installation, see the [setup guide](README_RU.md) and [knowledge base instructions](AI_RU.md) in Russian before enabling integrations.
 
+## Routing and next steps
+
+Open an ECN in the grid, Approvals, Command Center or Orchestrator. Expand **Routing and next steps** to inspect approval roles, contacts, review steps, sources and examples. [Archive findings](http://127.0.0.1:4310/jarvis/guidance) compares actions, topics and all published DWKID-7206 rows. Internal completion recipients are separate from customer notification.
+
+Only unique closed ECNs with descriptions enter the sample. Complete routes require an approval from each assigned department. Each ECN counts once per action. A combined Purchasing/Planning flag stays separate. A blank field supplies no waiver. A “Likely” label requires at least six comparable examples with 80% documented activity, 70% completion and no explicit waivers or conflicts. Check applicability, site and exceptions before sending.
+
+Run the archive scan under [Intelligent Learning 4.0](http://127.0.0.1:4310/jarvis/implementation) to refresh the evidence. MongoDB updates `kb_state.guidanceStudy` with the verified implementation snapshot. Opening a card or report does not write to Smartsheet or call a model. Evidence comes from sheet fields and conversations. Review attachment contents separately.
+
 ## Orchestrator 2.0
 
 Open the [Orchestrator dashboard](http://127.0.0.1:4310/jarvis/orchestrator) from Command Center. When JARVIS is enabled, the default shadow mode evaluates numbered **Initial Review** rows from a fresh, complete snapshot. The existing numberer retains responsibility for assigning numbers.

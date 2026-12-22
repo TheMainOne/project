@@ -11,7 +11,7 @@ export function archiveDay(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? value : "";
 }
 
-function archiveSchema(columns, numberId) {
+function archiveSchema(columns, numberId, extraFields = []) {
   if (!Array.isArray(columns)) throw invalid();
   const titles = new Map();
   for (const c of columns) {
@@ -42,8 +42,9 @@ function archiveSchema(columns, numberId) {
     const decision = column(title, true);
     if (decision) groups.push({department,stage,decision});
   }
-  const ids = [...new Set([...Object.values(fields), ...notes, ...groups.flatMap(g => [g.decision,g.contact,g.date])].filter(Boolean))];
-  return {fields, notes, groups, ids};
+  const extra = extraFields.map(title=>({title,id:column(title,true)})).filter(f=>f.id);
+  const ids = [...new Set([...Object.values(fields), ...notes, ...extra.map(f=>f.id), ...groups.flatMap(g => [g.decision,g.contact,g.date])].filter(Boolean))];
+  return {fields, notes, groups, ids, extra};
 }
 
 function normalize(row, schema) {
@@ -77,7 +78,8 @@ function normalize(row, schema) {
     const url = new URL(row.permalink || row.permaLink);
     if (url.origin === "https://app.smartsheet.com" && !url.username && !url.password) link = url.href;
   } catch {}
-  return {id, ...result, notes, decisions, link};
+  const fields=schema.extra.map(f=>({title:f.title,value:value(f.id)}));
+  return {id, ...result, notes, decisions, link,...(fields.length ? {fields} : {})};
 }
 
 export function createArchiveReader({archiveSheetId, archiveNumberColumnId, token}, fetchImpl = fetch) {
@@ -102,7 +104,7 @@ export function createArchiveReader({archiveSheetId, archiveNumberColumnId, toke
   }
   return {
     version,
-    async snapshot(expected, signal) {
+    async snapshot(expected, signal, extraFields = []) {
       const size = 250, rows = new Map();
       let schema, count;
       for (let page = 1; ; page++) {
@@ -112,7 +114,7 @@ export function createArchiveReader({archiveSheetId, archiveNumberColumnId, toke
         const raw = await get(url, signal);
         if (String(raw?.id) !== sheetId || raw.version !== expected || !Array.isArray(raw.rows) ||
           !Number.isSafeInteger(raw.totalRowCount) || raw.totalRowCount < 0) throw invalid();
-        if (!schema) { schema = archiveSchema(raw.columns, numberId); count = raw.totalRowCount; }
+        if (!schema) { schema = archiveSchema(raw.columns, numberId, extraFields); count = raw.totalRowCount; }
         if (raw.totalRowCount !== count || raw.rows.length !== Math.min(size, count - rows.size)) throw invalid();
         for (const source of raw.rows) {
           const row = normalize(source, schema);

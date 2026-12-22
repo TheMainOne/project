@@ -1,0 +1,85 @@
+details.guidance {
+  margin: 12px 0 16px;
+  border: 1px solid #c0d3e1;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  font: 13px/1.42 "Segoe UI", Arial, sans-serif;
+  color: #223d53;
+  background: #fff;
+}
+.drawer details.guidance { margin-top: 0; }
+.guidance summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: #175481;
+}
+.guidance summary::-webkit-details-marker { display: none; }
+.guidance summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  flex: 0 0 auto;
+  margin-right: 3px;
+}
+.guidance[open] > summary::before, .guidance details[open] > summary::before { transform: rotate(45deg); }
+.guidance summary:hover { color: #07395c; text-decoration: underline; }
+.guidance :focus-visible { outline: 2px solid #2d76b9; outline-offset: 1px; }
+.guidance > summary { font-size: 15px; color: #153e60; background: #edf5fb; border-radius: 5px; padding: 9px 13px; }
+.guidance > div { margin: 0; padding: 10px 13px; }
+.guidance .guide-body, .guidance .guide-route { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; }
+.guidance .guide-route { gap: 5px; }
+.guidance .guide-line { display: flex; align-items: baseline; gap: 5px 9px; flex-wrap: wrap; }
+.guidance .guide-line a { margin-left: auto; }
+.guidance a { text-decoration: underline; text-underline-offset: 2px; color: #165b9d; font-size: 13px; }
+.guidance ul { padding: 0; margin: 0; list-style: none; }
+.guidance .guide-people { display: flex; flex-wrap: wrap; gap: 5px; }
+.guidance .guide-people li { padding: 3px 7px; border-radius: 4px; background: #eef4f8; }
+.guidance .guide-people summary { font-weight: 400; font-size: 12px; }
+.guidance .guide-people details[open] span { margin-top: 4px; max-width: 38ch; }
+.guidance .guide-matrix > .guide-line { margin-top: 8px; }
+.guidance .guide-matrix dl { margin: 6px 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.guidance .guide-matrix dt, .guidance .guide-matrix dd { padding: 5px 7px; margin: 0; border-top: 1px solid #dce6ed; }
+.guidance .guide-matrix dt { background: #f2f6fa; font-weight: 600; }
+.guidance .guide-people span, .guidance .guide-note, .guidance .guide-frequency {
+  display: block; font-size: 12px; font-weight: 400; color: #475f73;
+}
+.guidance .guide-warnings { border-left: 3px solid #cf8727; padding: 7px 10px; background: #fff6e4; color: #76410a; }
+.guide-warnings li + li { margin-top: 5px; }
+.guidance details { margin: 0; padding: 0; }
+.guidance .guide-steps > strong { display: block; margin-bottom: 4px; }
+.guidance .guide-steps > details:last-child:not(.guide-action) { margin-top: 6px; }
+.guidance .guide-action { border-top: 1px solid #dce6ed; }
+.guidance .guide-action > :first-child { padding: 7px 0; display: flex; align-items: center; gap: 5px 8px; flex-wrap: wrap; }
+.guide-action-label { flex: 1 1 165px; min-width: 0; }
+.guide-frequency { font-variant-numeric: tabular-nums; }
+.guide-badge {
+  display: inline-block; font-weight: 600; font-size: 12px;
+  padding: 2px 6px; border-radius: 4px; color: #155781; background: #e5f2fe;
+}
+.guide-badge[data-level=manual], .guide-badge[data-level=check], .guide-badge[data-level=pending] {
+  color: #75410c; background: #fff1d3;
+}
+.guide-badge[data-level=completed], .guide-badge[data-level=confirmed] { color: #066453; background: #e1f5ee; }
+.guide-badge[data-level=historical], .guide-badge[data-level=likely] { color: #584395; background: #f1edfc; }
+.guide-badge[data-level=notRequired] { color: #4c6574; background: #e8edf2; }
+.guidance .guide-reason { margin: 0 0 7px 17px; }
+.guidance .guide-sources { margin: 6px 0 9px 17px; padding-left: 10px; border-left: 2px solid #a4bfd4; }
+.guide-sources li + li { margin-top: 7px; }
+.guide-sources span { color: #475f73; }
+.guide-sources div { white-space: pre-line; }
+.guidance button { margin-top: 6px; font-size: 13px; padding: 4px 9px; background: white; color: #155781; border: 1px solid #b0c4d4; cursor: pointer; }
+@media (max-width: 540px) {
+  .guidance > div { padding: 9px; }
+  .guidance .guide-matrix dl { grid-template-columns: minmax(0,1fr); }
+  .guidance .guide-matrix dd { border: 0; }
+  .guide-action-label { flex-basis: calc(100% - 22px); }
+  .guide-action summary .guide-badge { margin-left: 17px; }
+}

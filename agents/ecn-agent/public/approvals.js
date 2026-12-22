@@ -2,6 +2,7 @@ import { t, calendarDate } from "./i18n.js";
 import { approvalForm } from "./approval-form.js";
 import { rulesPanel } from "./approval-memory.js";
 import { routingPanel } from "./approval-routing.js";
+import { guidancePanel } from "./guidance.js";
 const queue = document.querySelector("#queue");
 const editor = document.querySelector("#editor");
 const feedback = document.querySelector("#feedback");
@@ -83,7 +84,8 @@ async function done() {
 function render(data) {
   const id=data.id, ticket=++revision;
   let recipientEdits=false;
-  editor.replaceChildren(node("h2","ECN "+data.number),node("p",data.description));
+  const guide=guidancePanel(id,data.number,{previous:editor.querySelector(".guidance"),version:data.basis});
+  editor.replaceChildren(node("h2","ECN "+data.number),node("p",data.description),guide);
   if (data.precedents?.length) {
     const cases=node("details"); cases.className="approval-memory";
     cases.append(node("summary",t("Похожие случаи из архива (", "Similar archived cases (")+data.precedents.length+")"));
