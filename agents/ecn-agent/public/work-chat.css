@@ -1,0 +1,24 @@
+.sheet.side[open]:has(>.work-chat){display:flex;flex-direction:column;overflow:hidden;max-width:100vw}
+.sheet.side>.work-chat{padding:0;gap:0;min-height:0;flex:1;display:flex;flex-direction:column;font-size:14px;overflow-wrap:anywhere}
+.work-chat [hidden],.work-chat [role=status]:empty{display:none}
+.wc-top{padding:14px 20px;background:var(--canvas);border-bottom:1px solid var(--faint)}
+.wc-top .link{flex:none}
+.wc-log{position:relative;flex:1;min-height:80px;padding:16px 20px 24px;overflow:auto;overscroll-behavior:contain}
+.wc-log>*+*{margin-top:14px}
+.wc-log .choice{margin-top:10px;font-size:13px;border-radius:10px}
+.wc-log article{padding-top:6px}
+.wc-log summary{cursor:pointer;color:var(--link);font-weight:600}
+.wc-log article svg{color:var(--tone,#7250d1)}
+.wc-log .wc-question,.wc-log .wc-answer{white-space:pre-wrap;line-height:1.55}
+.wc-log .wc-question{width:fit-content;margin:0 0 16px auto;max-width:93%;background:var(--light);color:#164798;padding:10px 13px;border-radius:14px 14px 2px 14px}
+.wc-log .wc-answer{margin-top:6px;color:var(--ink)}
+.wc-compose{display:grid;gap:10px;padding:16px 20px;border-top:1px solid var(--line);overflow:auto}
+.wc-compose textarea{resize:vertical;max-height:25dvh;width:100%;padding:11px 13px;border:1px solid #ccd7e7;border-radius:11px}
+.wc-compose input{margin:0;accent-color:var(--blue)}
+.wc-compose p{line-height:1.35}
+.wc-compose [role=status]{color:var(--link)}
+.wc-compose button{margin-left:auto}
+@media(max-width:405px){
+  .wc-top,.wc-compose,.wc-log{padding-inline:14px}
+  .wc-compose .between{flex-wrap:wrap}
+}

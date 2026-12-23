@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><title>JARVIS 7.0</title><style>
+:root{--ink:#172741;--sub:#596a82;--mute:#697c96;--line:#e1e7f0;--faint:#eff2f7;--blue:#235fe5;--link:#2057ce;--light:#edf4ff;--paper:#fff;--canvas:#f6f8fc;--rail:225px;--max:1540px;--pad:clamp(26px,2.7vw,48px);--shadow:0 2px 5px #15274803,0 1px 2px #15274803}
+*{box-sizing:border-box}html{background:var(--canvas);color:var(--ink);font:14px/1.45 "Segoe UI",Arial,sans-serif;scrollbar-gutter:stable}
+body,h1,h2,h3,p{margin:0}button,input,select,textarea{font:inherit;color:inherit}button,a,input,select,textarea{outline-offset:3px;outline-color:var(--blue)}
+button,a{cursor:pointer;text-decoration:none;color:inherit;transition:color .15s,background .15s,border-color .15s}
+button{background:transparent;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-align:inherit}
+button:disabled{cursor:default;opacity:.5}svg{flex:none;vertical-align:middle}a{color:var(--link)}button:hover:not(:disabled),a:hover{color:var(--blue)}
+b,strong,.bold{font-weight:600}small,.small{font-size:12px}h1{font-size:clamp(26px,2.1vw,34px);font-weight:650;line-height:1.25;letter-spacing:-.85px;color:#13253f}
+h2{font-size:18px;letter-spacing:-.36px;line-height:1.36;font-weight:650}h3{font-size:15px;font-weight:600}p{color:var(--sub);line-height:1.55}
+.row,.between,.stack,.inline,.type,.tag,.avatar,.navitem,.logo,.brand,.times,.dim,.button,.switch,.tabs,.stat,.heading,.meta,.flag,.cell,.actionrow,.cardfoot,.toolrow,.eventHead,.search,.rightside,.heroTitle{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}.grow{flex:1;min-width:0}.wrap{flex-wrap:wrap}.stack{align-items:stretch;flex-direction:column;gap:16px}.inline,.tag,.meta,.dim,.times,.button,.avatar,.flag,.cell{display:inline-flex}
+.sub{color:var(--sub)}.muted,.times,.dim{color:var(--mute)}.ellipsis{min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.right{text-align:right}.center{text-align:center}.wide{width:100%}.spacer{flex:1}.gap4{gap:4px}.gap6{gap:6px}.gap8{gap:8px}.gap16{gap:16px}.mt{margin-top:16px}.mt8{margin-top:8px}.mt4{margin-top:4px}.mb{margin-bottom:16px}
+.primary,.button,.iconbtn,.switch button,.chip{border-radius:8px;font-size:13px;line-height:1.2;white-space:nowrap;font-weight:600}
+.button,.iconbtn,.switch button,.chip{justify-content:center}
+.button,.chip{border:1px solid #dbe2ec;background:white;min-height:36px;padding:0 13px;gap:7px;box-shadow:0 1px 2px #15274805}
+.button:hover:not(:disabled),.chip:hover:not(:disabled){border-color:#adc9fb;background:#f6faff;color:var(--link)}
+.button.primary{color:white;background:var(--blue);border-color:var(--blue);box-shadow:0 2px 4px #2059e41c}
+.button.primary:hover:not(:disabled){background:#144fcf;color:white;border-color:#144fcf}
+.button.big{font-size:14px;min-height:42px;padding-inline:19px}
+.link{color:var(--link);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.iconbtn{padding:7px;color:#546780;position:relative}.iconbtn:hover,.ghost:hover{background:var(--faint)}
+.panel,.stat{background:var(--paper);border-radius:14px;border:1px solid var(--line);box-shadow:var(--shadow)}
+.panel{overflow:hidden}.pad{padding:22px 24px}.panelHead{padding:19px 22px;min-height:66px;border-bottom:1px solid var(--faint);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.caps{font-size:11px;font-weight:600;color:#7889a2;letter-spacing:.85px;text-transform:uppercase}
+.num{font-variant-numeric:tabular-nums}.avatar,.type{background:var(--pale,#eef3fb);color:var(--tone,#41639b);flex:none;justify-content:center;line-height:1}
+.avatar{width:33px;height:33px;border-radius:50%;font-size:12px;font-weight:650;letter-spacing:-.15px}
+.type{width:39px;height:39px;border-radius:11px}.tag,.flag{font-size:12px;padding:4px 9px;font-weight:550;white-space:nowrap;gap:6px;line-height:1.2;color:var(--tone);background:var(--pale);border-radius:6px}
+.tag:before,.tinyDot:before{content:"";display:inline-block;height:6px;width:6px;background:var(--lightDot,currentColor);border-radius:50%;flex:none}
+.blue{--pale:#eaf2ff;--tone:#205eda;--lightDot:#3879ff}.purple{--pale:#f1edff;--tone:#734fc4;--lightDot:#9674ea}
+.orange{--pale:#fff3df;--tone:#a96004;--lightDot:#e6981f}.green{--pale:#e3f7ee;--tone:#157858;--lightDot:#25a879}
+.red{--pale:#ffedec;--tone:#c33e36;--lightDot:#e15d50}.gray{--pale:#f0f3f8;--tone:#56677e;--lightDot:#8292a9}
+.cyan{--pale:#def5f7;--tone:#02788a;--lightDot:#18a4b5}.indigo{--pale:#e8eefe;--tone:#485ace;--lightDot:#6275dc}
+.rail{position:fixed;width:var(--rail);inset:0 auto 0 0;background:white;border-right:1px solid var(--line);padding:0 14px 20px;display:flex;flex-direction:column;gap:4px;z-index:12;overflow-y:auto}
+.brand{height:72px;min-height:72px;margin:0 11px 22px;gap:11px;color:#112644;justify-content:flex-start}
+.logo{font-size:21px;font-weight:750;letter-spacing:1.2px}.version{font-size:11px;border-radius:5px;background:#f1f4fa;color:#697c99;padding:2px 6px;font-weight:600}
+.navitem,.pin{justify-content:flex-start;width:100%;border-radius:9px;padding:0 13px;min-height:44px;font-weight:500;color:#445772;gap:13px}
+.navitem:hover,.pin:hover{background:#f5f8fe}.navitem.active,.navitem.active:hover{background:#eaf2ff;color:#1c58d7;font-weight:600}
+.navcount{font-size:12px;font-weight:600;background:#f0f3f9;min-width:23px;padding:2px 6px;border-radius:6px;margin-left:auto;text-align:center;color:#4e617c}
+.active .navcount,.navcount.hot{background:#e7efff;color:var(--link)}.active .navcount{background:white}
+.rail hr{border:0;border-top:1px solid var(--line);width:calc(100% - 22px);margin:21px auto 18px}
+.rail .caps{padding:0 13px;margin-bottom:6px}.pin{display:flex;align-items:center;color:#5e718a;font-size:13px;gap:11px;min-height:35px;padding-left:16px}
+.pin:before{content:"";height:7px;width:7px;background:var(--lightDot);border-radius:50%}
+.rail .spacer{min-height:20px}.askBtn,.askBtn:hover{color:#5447bf}.askBtn svg{color:#6a55df}
+.account{border-top:1px solid var(--line);padding:20px 6px 0;margin:12px 5px 0;gap:10px;font-size:13px}
+.account .avatar{width:35px;height:35px;background:#e2edff;color:#2158c0;border:1px solid #d4e3fe}
+.app{margin-left:var(--rail)}.top{height:72px;display:flex;align-items:center;justify-content:space-between;background:white;border-bottom:1px solid var(--line);padding:0 var(--pad);position:sticky;top:0;z-index:9;gap:16px}
+.search{border-radius:9px;border:1px solid #e4eaf2;justify-content:flex-start;padding:0 11px 0 14px;height:39px;color:#7a8ba3;background:#f7f9fc;width:min(450px,46%);font-size:13.5px}
+.search:hover{border-color:#ccd9ed}.search kbd{border:1px solid #e0e6ef;padding:2px 6px;background:white;border-radius:5px;color:#71829a;font:11px/1.5 "Segoe UI",sans-serif;white-space:nowrap;margin-left:auto}
+.rightside{gap:17px}.demo{color:#556984;font-size:12px;gap:7px;padding:5px 10px;background:#f1f5fa;border-radius:20px}
+.lang{color:#394e6c;font-size:13px;font-weight:600;gap:5px;padding:6px}.sep{height:22px;width:1px;background:var(--line)}.bell:after{content:"";width:7px;height:7px;background:#f26753;border-radius:50%;position:absolute;top:6px;right:7px;outline:2px solid white}
+.main{max-width:var(--max);margin:auto;padding:31px var(--pad) 40px}.heading{justify-content:space-between;margin-bottom:24px;gap:14px;flex-wrap:wrap}.heading p{margin-top:7px;font-size:14px}
+.date{color:var(--sub);font-size:13.5px;gap:8px}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:23px}
+.stat{padding:20px;gap:15px;text-align:left;justify-content:flex-start;position:relative;color:var(--ink)}
+.stat .type{height:46px;width:46px;border-radius:13px}.stat b{display:block;font-weight:650;font-size:27px;line-height:1.12;letter-spacing:-.65px;margin-bottom:4px}
+.stat span{font-size:13.5px;color:#50637d}.stat>svg{margin-left:auto;color:#99a9bf}.stat:hover{border-color:#b8cdf2;box-shadow:0 4px 14px #23467709}
+.split{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(295px,1fr);gap:21px;align-items:start}
+.count{display:inline-flex;align-items:center;justify-content:center;color:#5b7090;min-width:25px;background:#edf2f8;border-radius:7px;font-size:12px;font-weight:600;padding:3px 7px}
+.ghost{display:inline-flex;color:#4c607e;padding:6px 8px;border-radius:6px;gap:7px;font-size:13px;white-space:nowrap}
+.actionrow{padding:17px 22px;min-height:82px;gap:15px;border-bottom:1px solid var(--faint);cursor:pointer}
+.actionrow:hover,.itemlink:hover,.trow:hover{background:#f8fbff}.actionrow:last-child{border:0}.actionrow .type{width:40px;height:40px}
+.proseTitle{font-size:14.5px;line-height:1.4;color:#20344f;font-weight:600;letter-spacing:-.13px}
+.ecn{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px;letter-spacing:.06px;color:var(--link);white-space:nowrap}
+.line2{display:flex;align-items:center;color:var(--mute);gap:9px;font-size:13px;margin-top:5px}.minidot{width:3px;height:3px;border-radius:50%;background:#a2afc2;flex:none}
+.line2 .red,.line2 .orange{color:var(--tone)}.cardfoot{justify-content:center;padding:15px 20px}
+.insight{padding:21px 22px;background:linear-gradient(118deg,#eff5ff 0%,#f0f3ff 45%,#eeeaff 100%);border-radius:14px;border:1px solid #dce4ff;position:relative;overflow:hidden}
+.insight>*{position:relative}.insight .ribbon{position:absolute;bottom:0;right:0;z-index:0;pointer-events:none;height:86px;width:195px}
+.heroTitle{font-weight:650;font-size:16px;color:#363e8e;gap:8px;margin-bottom:11px;letter-spacing:-.25px}.heroTitle svg{color:#6156db}
+.insight p{font-size:14px;line-height:1.56;color:#384870;margin-bottom:15px}.insight .link{color:#334fbd}
+.event{display:flex;gap:11px;align-items:flex-start;margin-top:19px;line-height:1.45;font-size:13px}
+.event p{font-size:13px;color:#415470}.event strong{color:var(--ink)}.event .avatar{width:30px;height:30px;font-size:11px;margin-top:2px}.times{font-size:12px;gap:6px;margin-top:4px}
+.wEvents h2{font-size:17px}.wEvents .ecn{font-size:12.5px}.wEvents .link{font-weight:550}.mobile{display:none}
+.actionrow{min-height:72px;padding-block:13px}
+.switch{padding:4px;border-radius:10px;background:#e9eef6;gap:3px;flex-wrap:wrap}.switch button{color:#56708a;padding:0 13px;min-height:33px;gap:7px;font-size:13px}
+.switch button.selected{color:#2059cc;background:white;box-shadow:0 1px 4px #24375814}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;font-size:13.5px}
+td,th{border-top:1px solid #e8edf5;white-space:nowrap;padding:14px 15px}th{background:#f7f9fc;color:#50637e;font-size:12.5px;font-weight:600;padding-block:12px}th:first-child,td:first-child{padding-left:22px}
+td:nth-child(2){white-space:normal;min-width:180px}.trow{cursor:pointer}td .proseTitle{font-size:14px}td .line2{font-size:12px;margin-top:2px}td .avatar{width:28px;height:28px;font-size:10px}td .dim{font-size:12px;margin-right:6px}
+.toolrow{padding:16px 20px;color:var(--sub)}select{cursor:pointer;border:1px solid #dae3ee;border-radius:7px;padding:7px 9px;background:white;font-size:13px}
+.board{display:grid;grid-template-columns:repeat(4,minmax(237px,1fr));align-items:start;gap:14px;overflow:auto;padding:4px 0 16px}.board section{display:grid;gap:12px;padding:12px;background:#ebeff6;border-radius:12px}
+.kanbanItem{padding:16px;background:white;display:grid;gap:10px;justify-content:stretch;min-height:160px;border-radius:10px;text-align:left}.kanbanItem .proseTitle{align-self:start;min-height:40px}
+.detail{padding-bottom:64px}.back{margin-bottom:17px;font-size:13px}.detail h1{font-size:26px;margin-right:4px}.detailName{font-weight:500;margin:6px 0 10px;letter-spacing:-.24px}
+.metaRow{font-size:13px;color:#5e728e;gap:13px}.metaRow span{display:inline-flex;align-items:center;gap:6px}
+.tabs{margin:21px 0 23px;border-bottom:1px solid #dbe3ee;gap:26px;overflow:auto;scrollbar-width:thin}
+.tabs button{font-size:14px;padding:10px 0 13px;white-space:nowrap;color:#556880;border-bottom:3px solid transparent;font-weight:550;gap:7px}
+.tabs .selected{color:#185bdb;border-color:var(--blue);font-weight:600}.tabs .count{border-radius:6px;min-width:20px;background:#e6ebf3;padding:3px 5px;font-size:11px}
+.panelHead p{font-size:13px}.approvers{padding-inline:23px}.approver{display:flex;gap:15px;min-height:75px;align-items:center;padding:14px 0}.approver+.approver{border-top:1px solid var(--faint)}
+.approver strong{flex:1;min-width:112px}.approver.off{opacity:.55}.approver.off input{opacity:1}
+input[type=checkbox]{margin:0;width:17px;height:17px;accent-color:var(--blue);cursor:pointer;flex:none}
+.selectBox{display:flex;align-items:center;position:relative;flex-basis:53%;max-width:375px}
+.selectBox .avatar,.selectBox svg{pointer-events:none;position:absolute}.selectBox .avatar{height:27px;width:27px;left:10px;font-size:10px}.selectBox svg{right:12px;color:#62758e}
+.selectBox select{border:1px solid #d4deec;appearance:none;padding:10px 32px 10px 46px;width:100%;height:43px;border-radius:8px;font-size:14px}
+.selectBox select:hover{border-color:#83affc}.approver>.inline{width:38%}.addDept{display:flex;align-items:center;justify-content:space-between;padding:18px 23px;gap:10px;flex-wrap:wrap;background:#fafcff;border-top:1px solid var(--faint)}
+.divider{border-top:1px solid var(--line)}progress{width:100%;height:7px;background:#e6edf7;border:none;border-radius:6px;overflow:hidden}
+progress::-webkit-progress-bar{background:#e6edf7}progress::-webkit-progress-value{background:var(--lightDot,var(--blue));border-radius:6px}
+.start{align-self:flex-start}.score progress{max-width:50%}.score .tag{margin-right:auto}.score{gap:19px;padding-block:9px}
+.workRow,.file{display:flex;align-items:center;gap:13px;cursor:pointer;min-height:58px;border-bottom:1px solid var(--faint);padding:12px 22px}
+.workRow:has(input:checked) strong{color:var(--mute);text-decoration:line-through}.workRow:hover,.file:hover{background:#f7faff}.workLink{justify-content:space-between}.file{padding-inline:0;overflow-wrap:anywhere}.message{white-space:pre-wrap;overflow-wrap:anywhere}.startLine{align-items:flex-start}
+textarea,.query{border:1px solid #d6e1ee;resize:vertical;padding:12px;border-radius:9px;width:100%;background:#fcfdff}.bar{position:fixed;bottom:0;left:var(--rail);right:0;background:white;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px max(var(--pad),calc((100vw - var(--rail) - var(--max))/2 + var(--pad)));z-index:6}
+.bar .muted{font-size:13px}.sheet{border:none;padding:0;width:min(475px,94vw);max-height:90vh;color:var(--ink);border-radius:16px;box-shadow:0 18px 100px #0b254331;outline:none}.sheet::backdrop{background:#12254152;backdrop-filter:blur(3px)}
+.sheet .panelHead{padding:15px 19px 15px 24px}.sheet .panelHead h2{font-size:18px}.sheet .pad{padding-block:19px 23px}.sheet .button{min-height:39px}.sheet.side{margin:0 0 0 auto;height:100dvh;max-height:100dvh;border-radius:15px 0 0 15px;width:min(398px,100vw)}
+.choice,.itemlink{min-height:41px;padding:10px 12px;text-align:left;width:100%;display:flex;align-items:center;justify-content:flex-start;color:var(--ink);gap:11px;border:1px solid var(--line);border-radius:9px}
+.choice:hover{background:#f6faff}.choice.selected{color:var(--blue);background:var(--light);border-color:#c9dcfa}
+.itemlink{border:none;border-bottom:1px solid var(--faint);border-radius:0;padding-inline:3px}.itemlink:last-child{border-bottom:none}
+.note{background:#edf4ff;padding:12px 13px;color:#244c84;font-size:13px;line-height:1.55;border-radius:9px}.recipients .row{gap:8px;font-size:13px}.recipients b{margin-right:auto}.end{display:flex;justify-content:flex-end;gap:10px}.toolrow select{font-weight:500}
+#notice{position:fixed;z-index:19;bottom:28px;left:50%;transform:translateX(-50%);padding:13px 20px;border-radius:10px;background:#162b47;color:white;box-shadow:0 8px 30px #0d28432a;max-width:90vw;width:max-content}#notice:empty{display:none}
+@media(min-width:1580px){:root{--rail:248px}.actionrow{min-height:83px;padding-inline:25px}.proseTitle{font-size:15px}.pad{padding:24px 26px}.event{margin-top:22px}.event p,.line2,.stat span{font-size:14px}.stat{padding:24px}.split{gap:24px}.actionrow .button{min-width:135px}.insight{padding:25px}.approver{min-height:82px}}
+@media(max-width:1270px){:root{--rail:198px;--pad:22px}.rail{padding-inline:10px}.navitem{gap:10px;padding-inline:10px}.brand{gap:9px}.split{gap:16px;grid-template-columns:minmax(0,2fr) minmax(263px,1fr)}.stats{gap:12px}.stat{padding:16px 13px;gap:10px}.stat .type{width:40px;height:40px}.stat span{font-size:12.5px}.actionrow{gap:10px;padding-inline:16px}.panelHead,.pad,.insight{padding-inline:17px}.approvers{padding-inline:17px}.approver{gap:10px}.approver strong{font-size:13px}.bar .muted{max-width:42%}td,th{padding:12px 9px}.detail .split{grid-template-columns:minmax(0,1.9fr) minmax(246px,1fr)}}
+@media(max-width:1090px){.rail{transform:translateX(-100%);width:228px}.rail.open{transform:none;box-shadow:0 0 0 100vmax #162b4755}.mobile{display:flex}.app{margin-left:0}.bar{left:0}.search{margin-right:auto;width:50%}.stat>svg{display:none}.top{height:62px}.main{padding-top:23px}}
+@media(max-width:885px){.stats{grid-template-columns:repeat(2,1fr)}.split,.detail .split{grid-template-columns:1fr}.stat>svg{display:block}.stat{padding:13px 16px;gap:14px}.stat b{font-size:23px}.heading{margin-bottom:19px}.tabs{gap:18px}.actionrow{padding-block:12px}.top .sep,.search kbd,.date{display:none}.rightside{gap:10px}.top{gap:10px}.detail .stack{gap:12px}.main .board{grid-template-columns:repeat(4,minmax(250px,1fr))}.detail{padding-bottom:85px}.bar .muted{font-size:11px}.main .actionrow .button{font-size:12px;min-height:34px}}
+@media(max-width:600px){:root{--pad:14px}.top{padding:0 9px;gap:5px;height:56px}.demo{font-size:0;gap:0;padding:6px}.search{font-size:12px;gap:6px;padding:0 7px;height:35px}.rightside{gap:5px}.lang{padding:4px}.top svg{width:17px}.heading h1{font-size:24px}.heading p{font-size:13px}.main{padding-top:18px}.stat{padding:13px 10px;gap:10px}.stat .type{height:35px;width:35px}.stat svg{width:19px}.stat>svg{display:none}.stat span{font-size:11.7px}.stat b{margin-bottom:1px}.stats{gap:8px;margin-bottom:14px}.actionrow .type{display:none}.actionrow{position:relative;padding:14px 12px;align-items:flex-end}.actionrow .grow{min-width:100%}.main .actionrow .button{position:absolute;right:12px;bottom:11px;min-height:29px;padding-inline:8px;font-size:11.5px;gap:4px}.proseTitle{font-size:13px}.line2{font-size:11.5px;gap:6px;margin-top:8px}.line2 .ecn{font-size:12px}.actionrow .line2{flex-wrap:wrap;max-width:calc(100% - 102px);min-height:25px}.line2 .minidot{display:none}.actionrow:first-of-type .line2{max-width:calc(100% - 135px)}.panelHead,.pad{padding:15px 13px}.panelHead{min-height:55px}.panelHead .row{gap:6px}.panelHead .ghost{padding:4px}.detail h1{font-size:22px}.detailName{font-size:17px;margin-top:12px}.metaRow{gap:7px;font-size:12px}.tabs{gap:17px;margin:12px 0 15px}.tabs button{font-size:13px}.detail .askBtn{display:none}.detail>.between .tag{font-size:11px}h2{font-size:16px}.approver{flex-wrap:wrap;min-height:64px}.approver .selectBox,.approver>.inline{flex-basis:100%;max-width:none}.bar{flex-direction:column;gap:9px;padding:10px}.bar .muted{max-width:100%;font-size:11px;gap:4px}.bar .row:last-child{width:100%}.bar .primary{flex:1}.bar .button{font-size:12.5px;padding-inline:12px;min-height:38px}.workRow{padding-inline:12px;font-size:13px;gap:8px}.switch button{font-size:12px;padding-inline:9px}.toolrow{padding:11px 10px;gap:12px}.toolrow .inline>svg,.toolrow .count{display:none}.toolrow select{max-width:38vw;padding:6px}.score progress{max-width:25%}.sheet .pad{padding-inline:17px}.sheet .panelHead{padding-inline:17px 10px}.sheet .button{font-size:12px}.sheet .recipients .row{font-size:12px}.message{font-size:13px}.news{gap:12px}}
+.stat .type{color:var(--tone)}
+.sheet .recipients .row{display:grid;grid-template-columns:minmax(0,1fr) auto 102px;gap:10px}
+.sheet .recipients .row b{overflow-wrap:anywhere}
+.main{padding-bottom:30px}
+.app:has(.detail) #notice{bottom:100px}
+.tabs{scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
+@media(min-width:1280px){.navitem,.button:not(.big),.link,.search{font-size:14px}.actionrow .proseTitle{font-size:15px}.actionrow .type{width:38px;height:38px}.wEvents .event p{font-size:13.5px}}
+@media(min-width:1280px) and (max-width:1579px) and (min-height:855px){.main:has(.detail){padding-top:23px}.detail .panel.pad{padding-block:19px}.detail .insight{padding-block:18px}.detail .tabs{margin:17px 0 19px}.detail .back{margin-bottom:13px}}
+@media(min-width:1091px) and (max-height:820px){.top,.brand{height:60px;min-height:60px}.heading{margin-bottom:17px}.main{padding-top:20px}.stat{padding-block:14px}.stats{margin-bottom:16px}.actionrow{min-height:65px;padding-block:10px}.panelHead{min-height:55px;padding-block:13px}.actionrow .line2{margin-top:3px}.cardfoot{padding-block:12px}.detail .tabs{margin:11px 0 14px}.detail .back{margin-bottom:10px}.approver{min-height:65px;padding-block:10px}.detail .panel.pad{padding-block:16px;gap:12px}.detail .insight,.wEvents,.insight{padding-block:15px}.event{margin-top:14px}.bar{padding-block:12px}.detail .metaRow{margin-top:0}.detailName{margin:5px 0}}
+@media(max-width:600px){.actionrow .line2{max-width:calc(100% - 125px)}.sheet .recipients .row{grid-template-columns:minmax(0,1fr) auto 90px}.bar{padding-bottom:max(10px,env(safe-area-inset-bottom))}.app:has(.detail) ~ #notice{bottom:105px}}
+.app:has(.detail) ~ #notice{bottom:105px}
+
+</style></head><body><aside id="rail" class="rail"></aside><div class="app"><header id="top" class="top"></header><main id="main" class="main"></main></div><dialog id="modal" class="sheet" aria-labelledby="sheetTitle"></dialog><div role="status" id="notice"></div><script>
+(()=>{
+const jarvisOutlineIcons = Object.freeze({
+  home: '<path d="M3.5 10a2 2 0 0 1 .74-1.55L11 3a1.6 1.6 0 0 1 2 0l6.76 5.45A2 2 0 0 1 20.5 10v9a2 2 0 0 1-2 2h-4v-6a1.5 1.5 0 0 0-1.5-1.5h-2A1.5 1.5 0 0 0 9.5 15v6h-4a2 2 0 0 1-2-2Z"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  table: '<rect x="2.5" y="3.5" width="19" height="17" rx="2.25"/><path d="M2.5 9h19m-19 5.75h19M9 9v11.5"/>',
+  columns: '<rect x="2.5" y="3.5" width="19" height="17" rx="2.25"/><path d="M7 8v5.5M12 8v8m5-8v3"/>',
+  approvals: '<rect x="3.25" y="3.25" width="17.5" height="17.5" rx="3"/><path d="m7.5 12 3 3 6-6.5"/>',
+  tasks: '<path d="m2.75 5.5 1.75 1.75L8 3.75M11.5 5.5H21M2.75 12l1.75 1.75L8 10.25M11.5 12H21M2.75 18.5l1.75 1.75L8 16.75m3.5 1.75H21"/>',
+  chart: '<path d="M3 3.5v15a2 2 0 0 0 2 2h16M8 16v-5m5 5V4m5 12V8"/>',
+  settings: '<path d="M10.4 2.5h3.2l.7 2.35a7.5 7.5 0 0 1 2.1.87l2.16-1.16 2.26 2.26-1.16 2.16a7.5 7.5 0 0 1 .87 2.1l1.97.6v2.64l-1.97.6a7.5 7.5 0 0 1-.87 2.1l1.16 2.16-2.26 2.26-2.16-1.16a7.5 7.5 0 0 1-2.1.87l-.7 2.35h-3.2l-.7-2.35a7.5 7.5 0 0 1-2.1-.87l-2.16 1.16-2.26-2.26 1.16-2.16a7.5 7.5 0 0 1-.87-2.1l-1.97-.6v-2.64l1.97-.6a7.5 7.5 0 0 1 .87-2.1L3.18 6.82l2.26-2.26L7.6 5.72a7.5 7.5 0 0 1 2.1-.87Z" transform="translate(1.2 .3) scale(.9)"/><circle cx="12" cy="12" r="3.1"/>',
+  sparkle: '<path d="M10 3c.84 6.42 2.08 7.94 8 9-5.92 1.06-7.16 2.58-8 9-.84-6.42-2.08-7.94-8-9 5.92-1.06 7.16-2.58 8-9ZM19 2.5v5M16.5 5h5M19 17.5V21m-1.75-1.75h3.5"/>',
+  search: '<circle cx="10.5" cy="10.5" r="7.25"/><path d="m16 16 5 5"/>',
+  bell: '<path d="M5.5 10a6.5 6.5 0 0 1 13 0c0 3 .5 4.5 1.75 6a1 1 0 0 1-.75 1.65h-15A1 1 0 0 1 3.75 16C5 14.5 5.5 13 5.5 10ZM12 2v1.5m-2.25 17a2.8 2.8 0 0 0 4.5 0"/>',
+  plus: '<path d="M4.5 12h15M12 4.5v15"/>',
+  x: '<path d="m5.5 5.5 13 13m0-13-13 13"/>',
+  check: '<path d="m4 12 5 5 11-11"/>',
+  circleCheck: '<circle cx="12" cy="12" r="9.25"/><path d="m7.75 12 3 3 5.5-6"/>',
+  arrowRight: '<path d="M4 12h16m-6.75-6.75L20 12l-6.75 6.75"/>',
+  arrowLeft: '<path d="M20 12H4m6.75-6.75L4 12l6.75 6.75"/>',
+  chevronRight: '<path d="m9 5.5 6.5 6.5L9 18.5"/>',
+  chevronDown: '<path d="m5.5 9 6.5 6.5L18.5 9"/>',
+  calendar: '<rect x="3.25" y="4.5" width="17.5" height="16.5" rx="2.25"/><path d="M7.5 2.5v4m9-4v4M3.25 10h17.5"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>',
+  clock: '<circle cx="12" cy="12" r="9.25"/><path d="M12 6.5V12l3.75 2.5"/>',
+  alert: '<path d="M10.4 4a1.84 1.84 0 0 1 3.2 0l8.1 14a1.8 1.8 0 0 1-1.6 2.75H3.9A1.8 1.8 0 0 1 2.3 18ZM12 9v4"/><path stroke-width="2.35" d="M12 16.5h.01"/>',
+  comment: '<path d="M6 3.5h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5.75 3V6.5A3 3 0 0 1 6 3.5Z"/><path d="M8 9h8m-8 4h5"/>',
+  paperclip: '<path d="m20 11-8.5 8.5a5.3 5.3 0 0 1-7.5-7.5l9-9a3.55 3.55 0 0 1 5 5l-9 9a1.77 1.77 0 0 1-2.5-2.5l8-8"/>',
+  file: '<path d="M6.5 2.5H14l5.5 5.75V19.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM14 2.5V8h5.25M8.5 12.5h7m-7 4h4.5"/>',
+  activity: '<path d="M2 12h5l3.5-9 4 18 3-9H22"/>',
+  send: '<path d="M3.2 10 20 3.05a.8.8 0 0 1 1 1L14.05 21a.85.85 0 0 1-1.6-.04L10 14l-6.77-2.4A.85.85 0 0 1 3.2 10ZM10 14 20.5 3.5"/>',
+  user: '<circle cx="12" cy="7.25" r="4"/><path d="M4.5 21v-1.25a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5V21"/>',
+  users: '<circle cx="9" cy="7.5" r="3.75"/><path d="M2.5 20.5v-1.25a4.5 4.5 0 0 1 4.5-4.5h4a4.5 4.5 0 0 1 4.5 4.5v1.25M15.5 4a3.75 3.75 0 0 1 0 7.2m2.5 3.65a4.4 4.4 0 0 1 3.5 4.4v1.25"/>',
+  filter: '<path d="M3 6.5h10m4.5 0H21M3 17.5h3.5m4.5 0H21"/><circle cx="15.25" cy="6.5" r="2.25"/><circle cx="8.75" cy="17.5" r="2.25"/>',
+  sort: '<path d="M7.5 20V4L3.25 8.25M7.5 4l4.25 4.25m4.75-4.25v16l4.25-4.25M16.5 20l-4.25-4.25"/>',
+  edit: '<path d="m4 15.75 12.5-12.5a2.25 2.25 0 0 1 3.2 0l1.05 1.05a2.25 2.25 0 0 1 0 3.2L8.25 20 3 21ZM14.5 5.25l4.25 4.25"/>',
+  trash: '<path d="M3 6.5h18M9 6.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v2.5m-9.5 0 .9 13a2 2 0 0 0 2 1.85h7.2a2 2 0 0 0 2-1.85l.9-13M10 10.5v7m4-7v7"/>',
+  rotate: '<path d="M3.5 3.5v6h6m-6 0a8.75 8.75 0 1 1 .7 7"/>',
+  help: '<circle cx="12" cy="12" r="9.25"/><path d="M9 9a3 3 0 0 1 6 .25c0 2.75-3 2.5-3 4.5"/><path stroke-width="2.4" d="M12 17h.01"/>',
+  box: '<path d="M12 2.25 21 7v10l-9 4.75L3 17V7ZM3 7l9 4.75L21 7M12 11.75v10M7.5 4.625l9 4.75v3.25"/>',
+  building: '<path d="M2 21h20M4 21V4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2V21m0-12h3a2 2 0 0 1 2 2v10M8 21v-4.5h3V21M8 7h.2M11 7h.2M8 11.5h.2m2.8 0h.2"/>',
+  info: '<circle cx="12" cy="12" r="9.25"/><path d="M11 11h1v5.5m-1.5 0h3"/><path stroke-width="2.4" d="M12 7.5h.01"/>',
+  external: '<path d="M10 4.5H5.75a2.25 2.25 0 0 0-2.25 2.25v11A2.25 2.25 0 0 0 5.75 20h11A2.25 2.25 0 0 0 19 17.75V14m-5-11h7v7M10 14 21 3"/>',
+  layers: '<path d="M12 2.75 21.5 8 12 13.25 2.5 8ZM2.5 12.5l9.5 5.25 9.5-5.25m-19 4.25L12 22l9.5-5.25"/>',
+  lock: '<rect x="4.5" y="10" width="15" height="11.25" rx="2.25"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14v3"/>',
+  menu: '<path d="M3.5 5.5h17m-17 6.5h17m-17 6.5h17"/>'
+});
+
+function icon(name, size = 18) {
+  if (!Object.hasOwn(jarvisOutlineIcons, name)) return "";
+  const px = Number(size) > 0 && Number.isFinite(Number(size)) ? Number(size) : 18;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${jarvisOutlineIcons[name]}</svg>`;
+}
+
+'use strict'
+const $=s=>document.querySelector(s)
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+let en=false
+const t=(ru,eng)=>en?eng:ru, tr=s=>String(s).split('|')[en?1:0]||String(s).split('|')[0]
+const states=()=>[t("На проверке","Initial Review"),t("На согласовании","Sent for Approvals"),t("Согласовано","Approved"),t("Завершено","Completed")]
+const cstate=['orange','purple','green','gray']
+const types=['Change','New','Delete']
+const staff=['Alex Carter','Sophie Kim','Chris Davis','Anna Green','Jay Wilson','Maya Lewis','Noah Scott','Emma Baker','Leo Miller','Luis Cruz','Ryan Moore','Sarah Hall','Mia Cole','Sam Lee','Zoe Hill','Dan Gray','Eva Brown','Max Fox','John King','Will Hart']
+const depts=['Engineering','Quality','Materials','Production','Marketing & PM','Pricing','Operations','Customer Service','Finance','Production Auto-Pack']
+const stepsLabel=['Planning Review','Purchasing Review','Обновить чертёж|Update drawing','Обновить спецификацию упаковки|Revise packaging specification','Согласовать спецификацию упаковки|Approve packaging specification','Уведомить клиента|Notify customer','Сверить состав BOM|Check BOM','Обновить данные SAP|Update SAP records','Проверить входной контроль|Check incoming inspection','Проверить себестоимость|Check standard cost']
+const records=[
+['20261222-01','Замена упаковочного материала|Packaging material change','1008051','DWK','0071',0,0,[0,1,2,3],[3,4,1,0],'Упаковка флакона 125 мл переходит на новый картон. Количество флаконов в коробке не меняется.|The 125 ml flask will use a new carton material. The number of flasks per case stays the same.'],
+['20261218-06','Новый номер материала для CGS|New material number for CGS','1012826','CGS','0071',1,1,[4,0,1,2,5],[6,7,9],'Требуется создать номер материала для новой серии лабораторной посуды CGS.|Create a material number for a new CGS labware series.'],
+['20261221-03','Обновление чертежа колбы|Flask drawing revision','1007210','DWK','1501',2,0,[0],[2,7],'Изменить обозначение горловины в чертеже и сверить ревизию в SAP.|Revise the flask neck marking on the drawing and check the revision in SAP.'],
+['20261221-02','Изменение размера этикетки|Label size change','W082243','Nova Labs','2140',1,0,[0,1,3],[3,4],'Этикетка станет шире на 4 мм. Макет приложен к заявке.|The label will be 4 mm wider. The artwork is attached to the request.'],
+['20261222-02','Создание клиентского чертежа CSD|Create a customer drawing (CSD)','1009043','Glassworks','0071',0,0,[0],[2],'Создать CSD существующего изделия по приложенному чертежу.|Create a CSD of the existing item using the attached print.'],
+['20261217-04','Смена поставщика крышек|Cap supplier change','W012908','DWK','1501',2,0,[2,1,3],[1,0,7],'Сменить поставщика крышек после расходования остатков. Проверить открытые заказы.|Change the cap supplier after depleting inventory. Review open orders.'],
+['20261222-03','Снятие флага входного контроля|Remove incoming inspection flag','1002163','DWK','1501',0,0,[1],[8],'Три партии приняты. Требуется только снять флаг входного контроля.|Three lots were accepted. Only the incoming inspection flag needs to be removed.'],
+['20261218-05','Новая спецификация упаковки|New packaging specification','1013401','CGS','0071',1,1,[0,1,3],[3,4],'Подготовить спецификацию для коробки на 24 изделия.|Prepare the packaging specification for a 24-unit carton.'],
+['20261216-01','Снятие пробирки с производства|Tube discontinuation','1034760','Nova Labs','2140',2,2,[4,2,3],[0,5,7],'Проверить остатки и согласовать дату окончания поставок с клиентом.|Check inventory and agree on the final delivery date with the customer.'],
+['20261215-02','Изменение состава комплекта|Kit component change','1008895','DWK','0071',1,0,[0,2,3],[6,7],'Заменить один компонент комплекта в BOM.|Replace one kit component in the BOM.'],
+['20261210-04','Изменение маркировки флаконов|Vial marking change','1012777','Glassworks','0071',3,0,[0,1],[2,3],'Обновить обозначение объёма на флаконе.|Update the volume marking on the vial.'],
+['20261209-01','Пересмотр спецификации коробки|Carton specification update','1008866','DWK','1501',3,0,[0,1,3],[3,4],'Обновить требования к транспортной коробке.|Update shipping carton requirements.']
+]
+const makeRows=()=>records.map(([number,title,item,customer,site,status,type,groups,work,description],i)=>({
+ i,number,title,item,customer,site,status,type,description,groups:[...groups],people:depts.map((_,k)=>k),work:[...work],done:status===3?[...work]:[],pending:i===0?[1,0]:[],requester:[9,7,1,4,8,10,3,0,6,5,8,2][i],
+ files:[i===0?'Packaging_spec_125ml.pdf':i===4?'Print_1009043.pdf':`ECN_${number}.pdf`,...(i===0?['Carton_dimensions.xlsx']:[])],
+ comments:i===0?[[9,'Размеры коробки и количество изделий остаются прежними.|Carton dimensions and units per case stay the same.','09:14'],[1,'Перед выпуском нужно проверить новую ревизию спецификации.|Check the new specification revision before release.','09:32']]:i===3?[[4,'Макет обновлён. Проверьте размер этикетки перед выпуском.|The artwork was updated. Please check the label size before release.','09:26']]:[],
+ late:[1,5].includes(i),unread:i===3,answer:'',reminded:false
+}))
+let rows=makeRows(), board=false, sort='recent',filter='all',homeFilter='all',page='home',tab='overview',current=null,returnPage='home',bucket='new',taskFilter='all',noticeTimer,showAll=false,openedEvents=false,recent=[0,1,2]
+const count=s=>rows.filter(r=>r.status===s).length
+const tasks=()=>rows.filter(r=>r.status===2&&r.work.some(k=>!r.done.includes(k)))
+const needs=r=>r.status===0||r.late||r.unread||tasks().includes(r)
+const active=()=>rows.filter(needs)
+const person=n=>n===99?'Maksym Lvov':staff[n]
+const name=n=>person(n).split(' ').map(s=>s[0]).join('')
+const av=(n,c='')=>`<span class="avatar ${c||['blue','purple','orange','green','indigo','cyan'][n%6]}">${name(n)}</span>`
+const btn=(action,label,cls='',attrs='')=>`<button type="button" class="${cls}" data-do="${action}" ${attrs}>${label}</button>`
+const control=(action,key,label)=>btn(action,icon(key,19),'iconbtn',`aria-label="${label}" title="${label}"`)
+const badge=(s,c='blue')=>`<span class="tag ${c}">${s}</span>`
+const status=r=>badge(states()[r.status],cstate[r.status])
+const jump=(r,sub='overview')=>`open:${r.i}:${sub}`
+const number=(r,sub='overview')=>btn(jump(r,sub),r.number,'ecn')
+const img=(i,c='blue',size=19)=>`<span class="type ${c}">${icon(i,size)}</span>`
+const title=()=>({home:t('Главная','Home'),workspace:t('Все ECN','All ECNs'),approvals:t('Согласования','Approvals'),tasks:t('Мои задачи','My tasks'),analytics:t('Аналитика','Analytics')})
+const svgLogo=`<svg width="34" height="36" viewBox="0 0 34 36" fill="none" aria-hidden="true"><defs><linearGradient id="brandInk" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#367aff"/><stop offset="1" stop-color="#174ed6"/></linearGradient></defs><rect x="0" y="1" width="34" height="34" rx="10" fill="url(#brandInk)"/><path d="M12 9h14l-4 13a8 8 0 0 1-15 0l4-1a4 4 0 0 0 7-1l2-7H11z" fill="white"/><path d="M8 9h2l-1 4H6z" fill="#93c7ff"/></svg>`
+function nav(){
+ const activePage=page==='detail'?returnPage:page
+ const navs=Object.entries(title()).map(([s,label],i)=>{
+  const n=({approvals:count(0),tasks:tasks().length})[s]
+  return btn('nav:'+s,`${icon(['home','table','approvals','tasks','chart'][i],19)}<span>${label}</span>${n?`<span class="navcount ${i===2?'hot':''}">${n}</span>`:''}`,`navitem ${s===activePage?'active':''}`,s===activePage?'aria-current="page"':'')
+ }).join('')
+ return `<div class="brand">${svgLogo}<div class="logo">JARVIS</div><span class="version">7.0</span></div>${navs}
+ <hr><div class="caps">${t('Недавние ECN','Recent ECNs')}</div>
+ ${recent.map(i=>btn(jump(rows[i]),rows[i].number,`pin ${cstate[rows[i].status]}`)).join('')}
+ <div class="spacer"></div>
+ ${btn('assist',icon('sparkle',20)+t('Спросить JARVIS','Ask JARVIS'),'navitem askBtn')}
+ ${btn('settings',icon('settings',19)+t('Настройки','Settings'),'navitem')}
+ <div class="account row">${av(99)}<div><strong>Maksym Lvov</strong><p class="small">${t('Координатор ECN','ECN Coordinator')}</p></div></div>`
+}
+function top(){
+ return `${btn('menu',icon('menu',22),'iconbtn mobile','aria-label="Menu"')}
+ ${btn('search',icon('search')+`<span class="ellipsis">${t('Найти ECN, материал или клиента','Find an ECN, item or customer')}</span><kbd>Ctrl K</kbd>`,'search')}
+ <div class="rightside">${btn('demo',icon('info',14)+t('Демо-данные','Demo data'),'demo')}
+ <div class="sep"></div>${btn('lang',(en?'EN':'RU')+icon('chevronDown',14),'lang')}
+ ${btn('events',icon('bell',20),'iconbtn '+(openedEvents?'':'bell'),`aria-label="${t('Уведомления','Notifications')}"`)}</div>`
+}
+function hint(heading,text,action,label){
+ const wave=Array.from({length:21},(_,i)=>`<path d="M0 ${103+i} Q62 ${114-i*.9} 108 ${55+i*2} T200 ${32-i*1.85}" fill="none" stroke="#7877f6" stroke-width="1" opacity="${.14+i*.009}"/>`).join('')
+ return `<div class="insight"><svg class="ribbon" viewBox="0 0 195 86" aria-hidden="true">${wave}</svg><div class="heroTitle">${icon('sparkle',21)}${heading}</div><p>${text}</p>${btn(action,label+icon('arrowRight',16),'link')}</div>`
+}
+function events(full=false){
+ const history=[[1,3,t('ответил в обсуждении','replied in the discussion'),'09:26'],[0,2,t('согласовал изменение','approved the change'),'09:12'],[7,1,t('добавила вложение','added an attachment'),'08:54'],[9,0,t('создал заявку','submitted a request'),'08:35']]
+ return `<div class="${full?'':'panel pad'} wEvents"><h2>${t('Последние события','Recent activity')}</h2>
+ ${history.map(([u,i,x,time],k)=>`<div class="event">${av(k===0?4:u)}<div><p><strong>${person(k===0?4:u)}</strong> ${x}</p><div class="times">${number(rows[i],['comments','approvals','files','overview'][k])}<i class="minidot"></i>${time}</div></div></div>`).join('')}</div>`
+}
+function next(r){
+ if(!r.status)return [t('На согласование','Review & send'),jump(r,'approvals'),'approvals','blue',t('Новая ECN','New ECN')]
+ if(r.unread)return [t('Прочитать','Read reply'),jump(r,'comments'),'comment','purple',t('Новый ответ','New reply')]
+ if(r.status===1)return r.late?[t('Напомнить','Remind'),`remind:${r.i}`,'clock','red',t('Нет ответа 3 дня','Waiting for 3 days')]:[t('Проверить','Check status'),jump(r,'approvals'),'clock','orange',r.reminded?t('Напоминание отправлено','Reminder sent'):t('Ждём ответа','Waiting for reply')]
+ if(tasks().includes(r))return [t('Открыть план','View plan'),jump(r,'plan'),r.late?'alert':'tasks',r.late?'red':'green',r.late?t('Срок прошёл','Overdue'):t('К исполнению','Ready for work')]
+ return [t('Посмотреть','View'),jump(r),'circleCheck','green',t('План выполнен','Plan complete')]
+}
+function line(r,k){
+ const [label,act,ic,color,desc]=next(r)
+ return `<div class="actionrow" data-do="${jump(r)}">${img(ic,color,20)}<div class="grow">
+ <div class="proseTitle">${tr(r.title)}</div><div class="line2">${number(r)}<i class="minidot"></i><span class="${color}">${desc}</span></div></div>
+ ${btn(act,label+(!k&&!r.status?icon('arrowRight',15):''),'button '+(!k&&!r.status?'primary':''))}</div>`
+}
+const empty=()=>`<div class="pad center sub">${t('Здесь пока нет заявок','No requests here yet')}</div>`
+const header=(s,desc='',right='')=>`<div class="heading"><div><h1>${s}</h1>${desc?`<p>${desc}</p>`:''}</div>${right}</div>`
+function home(){
+ const cards=[['approvals','blue',count(0),t('На согласование','Ready to send'),'queue:new'],['clock','orange',count(1),t('Ждём решения','Awaiting approval'),'queue:waiting'],['tasks','purple',tasks().length,t('К исполнению','Ready for work'),'nav:tasks'],['alert','red',rows.filter(r=>r.late).length,t('Просрочено','Overdue'),'late']]
+ const items=active().filter(r=>homeFilter==='all'||(homeFilter==='new'&&!r.status)||(homeFilter==='late'&&r.late)||(homeFilter==='reply'&&r.unread))
+ const r=rows[0]
+ return header(t('Доброе утро, Максим!','Good morning, Maksym!'),t('Вот что требует твоего внимания сегодня.','Here’s what needs your attention today.'),`<div class="inline date">${icon('calendar')}${t('Среда, 23 декабря 2026','Wednesday, December 23, 2026')}</div>`)+
+ `<div class="stats">${cards.map(([ic,c,n,caption,act])=>btn(act,`${img(ic,c,23)}<div><b class="num">${n}</b><span>${caption}</span></div>${icon('chevronRight',16)}`,'stat')).join('')}</div>
+ <div class="split"><div class="panel"><div class="panelHead"><div class="row"><h2>${t('Требуют внимания','Needs attention')}</h2><span class="count">${items.length}</span></div>
+ ${btn('homeFilter',icon('filter',15)+({all:t('Все','All'),new:t('Новые','New'),late:t('Просрочено','Overdue'),reply:t('Ответы','Replies')})[homeFilter]+icon('chevronDown',14),'ghost')}</div>
+ ${items.slice(0,showAll?99:6).map(line).join('')||empty()}
+ ${items.length>6?`<div class="cardfoot">${btn('showAll',showAll?t('Свернуть','Show less'):t('Показать все','Show all')+` (${items.length})`+icon('arrowRight',15),'link')}</div>`:''}</div>
+ <div class="stack gap16">${!r.answer?hint(t('Подсказка JARVIS','JARVIS insight'),t('В ECN 20261222-01 уточни, меняется ли поставщик. От этого зависит необходимость Purchasing Review.','Check if ECN 20261222-01 involves a supplier change. This affects the need for Purchasing Review.'),jump(r,'plan'),t('Уточнить','Review question')):
+ hint(t('Подсказка JARVIS','JARVIS insight'),t('Ответ по ECN 20261222-01 учтён. Проверь план работ по упаковке.','Answer saved for ECN 20261222-01. Check the packaging action plan.'),jump(r,'plan'),t('Открыть план','Open plan'))}${events()}</div></div>`
+}
+
+function options(values,which){
+ return values.map(([s,l])=>`<option value="${s}" ${String(which)===String(s)?'selected':''}>${l}</option>`).join('')
+}
+const switcher=(items,current,cls='switch')=>`<div class="${cls}">${items.map(([k,label,action])=>btn(action,label,k===current?'selected':'',`aria-pressed="${k===current}"`)).join('')}</div>`
+function workspace(){
+ const filtered=rows.filter(r=>filter==='all'||String(r.status)===filter)
+ const list=filtered.sort((a,b)=>sort==='recent'?b.number.localeCompare(a.number):sort==='old'?a.number.localeCompare(b.number):a.status-b.status)
+ const table=`<div class="scroll"><table><thead><tr>${['ECN',t('Описание изменения','Change description'),t('Статус','Status'),t('Автор','Requester'),t('Действие','Action'),''].map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${list.map(r=>{
+  const [label,action]=next(r)
+  return `<tr data-do="${jump(r)}" class="trow"><td>${number(r)}</td>
+  <td><div class="proseTitle">${tr(r.title)}</div><div class="line2">${r.item}<i class="minidot"></i>${r.customer}<i class="minidot"></i>${types[r.type]}</div></td>
+  <td>${status(r)}</td><td><div class="inline gap8">${av(r.requester)}${person(r.requester)}</div></td>
+  <td>${btn(action,label,'link')}</td><td>${btn(jump(r,'files'),icon('paperclip',15)+r.files.length,'dim gap4')} ${r.comments.length?btn(jump(r,'comments'),icon('comment',15)+r.comments.length,'dim gap4'):''}</td></tr>`
+ }).join('')}</tbody></table></div>`
+ const kanban=`<div class="board">${states().map((s,k)=>{const subset=list.filter(r=>r.status===k);if(filter!=='all'&&String(k)!==filter)return ''
+ return `<section><div class="row">${badge(s,cstate[k])}<b class="muted">${subset.length}</b></div>${subset.map(r=>btn(jump(r),`<div class="between"><span class="ecn">${r.number}</span>${icon('chevronRight',15)}</div><div class="proseTitle">${tr(r.title)}</div><p class="small">${r.item} · ${r.customer}</p><div class="between">${av(r.requester)}<span class="dim">${icon('paperclip',15)}${r.files.length}${icon('comment',15)}${r.comments.length}</span></div>`,'kanbanItem panel')).join('')||empty()}</section>`}).join('')}</div>`
+ return header(title().workspace, t('Все заявки и их текущий статус.','All requests and their current status.'), switcher([[false,icon('table',17)+t('Таблица','Table'),'view:table'],[true,icon('columns',17)+t('Карточки','Cards'),'view:board']],board))+
+ `<div class="${board?'':'panel'}"><div class="toolrow between wrap"><div class="row">${icon('filter',17)}<select id="filter" aria-label="${t('Статус','Status')}">${options([['all',t('Все статусы','All statuses')],...states().map((s,k)=>[String(k),s])],filter)}</select><span class="count">${list.length}</span></div>
+ <div class="inline">${icon('sort',16)}<select id="sort" aria-label="${t('Порядок','Order')}">${options([['recent',t('Сначала новые','Newest first')],['old',t('Сначала старые','Oldest first')],['status',t('По статусу','By status')]],sort)}</select></div></div>${board?kanban:table}</div>`
+}
+function queues(){
+ const approval=page==='approvals'
+ const list=approval?rows.filter(r=>r.status===(bucket==='new'?0:1)):taskFilter==='late'?rows.filter(r=>r.late):tasks()
+ const options=approval?[['new',`${t('Отправить на согласование','Ready to send')} · ${count(0)}`,'queue:new'],['waiting',`${t('Ждём решения','Awaiting approval')} · ${count(1)}`,'queue:waiting']]:
+ [['all',t('К исполнению','Ready for work'),'nav:tasks'],['late',t('Просрочено','Overdue'),'late']]
+ return header(title()[page],approval?t('Проверь получателей или посмотри, кто ещё не ответил.','Review the recipients or see who has yet to respond.'):t('Открой план заявки, чтобы отметить выполненные действия.','Open a request to update its action plan.'))+
+ `<div class="panel"><div class="panelHead">${switcher(options,approval?bucket:taskFilter)}</div>${list.map(line).join('')||empty()}</div>`
+}
+function analytics(){
+ return header(title().analytics,t('Сводка по заявкам в прототипе.','Summary of requests in the prototype.'))+
+ `<div class="split"><div class="panel pad stack"><h2>${t('Статус заявок','Request status')} · ${rows.length}</h2>${states().map((s,i)=>btn('status:'+i,`${badge(s,cstate[i])}<progress max="${rows.length}" value="${count(i)}"></progress><b>${count(i)}</b>${icon('chevronRight',15)}`,'row wide score '+cstate[i])).join('')}</div>${hint(t('Как читать сводку','Using this summary'),t('Выбери статус, чтобы увидеть соответствующие ECN в таблице.','Select a status to see matching ECNs in the table.'),'nav:workspace',t('Все ECN','All ECNs'))}</div>`
+}
+const stepLabel=k=>tr(stepsLabel[k])
+const planTab=r=>t('План действий','Action plan')
+const detailTabs=r=>[['overview',t('Обзор','Overview')],['approvals',t('Согласование','Approvals')],['plan',planTab(r)],['comments',t('Комментарии','Comments'),r.comments.length],['files',t('Вложения','Files'),r.files.length]]
+function detail(){
+ const r=current
+ const open=!r.status, waiting=r.status===1
+ const mainAction=open?(tab==='approvals'?['confirm',t('Проверить и отправить','Review & send'),'send']:['tab:approvals',t('На согласование','Review approvals'),'arrowRight']):
+ waiting?(tab==='approvals'?[`remind:${r.i}`,t('Напомнить','Send reminder'),'send']:['tab:approvals',t('Проверить ответы','View responses'),'arrowRight']):
+ (tab==='plan'?['back',t('Вернуться к списку','Back to list'),'arrowLeft']:['tab:plan',t('Открыть план','View plan'),'arrowRight'])
+ return `<div class="detail">
+ ${btn('back',icon('arrowLeft',16)+title()[returnPage],'dim gap8 back')}
+ <div class="between wrap"><div class="row wrap"><h1>ECN ${r.number}</h1>${status(r)}</div>${btn('assist',icon('sparkle',17)+t('Спросить об ECN','Ask about this ECN'),'button askBtn')}</div>
+ <h2 class="detailName">${tr(r.title)}</h2>
+ <div class="row metaRow wrap"><span>${icon('box',16)} ${t('Материал','Item')} ${r.item}</span><i class="minidot"></i><span>${r.customer}</span><i class="minidot"></i><span>${t('Площадка','Site')} ${r.site}</span><i class="minidot"></i><span>${types[r.type]}</span></div>
+ ${switcher(detailTabs(r).map(([key,label,n])=>[key,label+(n?`<span class="count">${n}</span>`:''),'tab:'+key]),tab,'tabs')}
+ <div class="split">${({overview:overviewTab,approvals:approvalTab,plan:workTab,comments:commentsTab,files:filesTab})[tab](r)}
+ <div class="stack">${tipFor(r)}${sideCard(r)}</div></div></div>
+ <div class="bar"><div class="row muted">${icon('info',16)}<span>${t('Демо-режим. Данные в Smartsheet не изменятся.','Demo mode. Smartsheet stays unchanged.')}</span></div>
+ <div class="row">${btn('back',t('Назад','Back'),'button big')}${btn(mainAction[0],mainAction[1]+icon(mainAction[2],17),'button big primary',open&&tab==='approvals'&&r.groups.length===0?'disabled':'')}</div></div>`
+}
+function tipFor(r){
+ const txt=r.i===0?t('Меняется материал упаковки. Проверь спецификацию и её подписи. Состав согласующих можно изменить до отправки.','The packaging material is changing. Check the specification and signatures. You can edit approvers before sending.'):
+ r.i===4?t('Нужен только клиентский чертёж существующего изделия. Для согласования достаточно Engineering.','This is a customer drawing for an existing product. Only Engineering needs to approve.'):
+ r.i===6?t('Три партии уже приняты. Для снятия флага входного контроля достаточно Quality.','Three lots were accepted. Only Quality needs to approve the inspection flag removal.'):
+ t('Сверь объём изменения с описанием и вложениями. В плане вынесены отдельные проверки для этой заявки.','Check the scope against the description and files. Review the steps for this request in its plan.')
+ return hint(t('Рекомендация JARVIS','JARVIS guidance'),txt,'reason',t('Почему так?','See reasoning'))
+}
+function sideCard(r){
+ const complete=r.done.length
+ return `<div class="panel pad stack"><h2>${t('О заявке','Request details')}</h2>
+ <div class="between"><span class="sub">${t('Автор','Requester')}</span><span class="inline gap8">${av(r.requester)}${person(r.requester)}</span></div>
+ <div class="between"><span class="sub">${t('Приоритет','Priority')}</span>${r.i===1?badge(t('Срочно','Urgent'),'red'):badge(t('Обычный','Standard'),'gray')}</div>
+ <div class="between"><span class="sub">${t('Создана','Created')}</span><b>${r.number.slice(6,8)}.12.2026</b></div>
+ <div class="divider"></div><div class="between"><strong>${planTab(r)}</strong><span class="sub">${complete} / ${r.work.length}</span></div>
+ <progress max="${r.work.length}" value="${complete}"></progress>
+ ${tab!=='plan'?btn('tab:plan',t('Посмотреть план','View action plan')+icon('arrowRight',15),'link start'):''}</div>`
+}
+function overviewTab(r){
+ return `<div class="panel pad stack"><h2>${t('Что меняется','What’s changing')}</h2><p>${tr(r.description)}</p><div class="divider"></div>
+ <div class="between"><h3>${t('Согласующие','Approvers')} · ${r.groups.length}</h3>${btn('tab:approvals',t('Посмотреть','View')+icon('arrowRight',15),'link')}</div>
+ <div class="row wrap">${r.groups.map(k=>`<span class="flag blue">${depts[k]}</span>`).join('')||'—'}</div>
+ <div class="divider"></div><h3>${t('Действия по заявке','Request actions')}</h3>
+ ${r.work.map(k=>btn('tab:plan',stepLabel(k)+workBadge(r,k),'between wide workLink')).join('')}
+ ${btn('fields',t('Все поля ECN','All ECN fields')+icon('chevronRight',16),'link start')}</div>`
+}
+function approvalTab(r){
+ const sent=!!r.status
+ const chosen=r.groups.length
+ const groupList=sent?r.groups:r.shown||r.groups
+ return `<div class="panel"><div class="panelHead"><div><h2>${t('Согласующие','Approvers')} <span class="count">${chosen}</span></h2><p class="mt4">${sent?t('Ответы по каждому подразделению.','Responses by department.'):t('Проверь отделы и выбери получателей.','Review departments and choose recipients.')}</p></div></div>
+ <div class="approvers">${groupList.map((k,ix)=>{
+  const selected=r.groups.includes(k),id=r.people[k]
+  return `<div class="approver ${selected?'':'off'}">${sent?'':`<input type="checkbox" data-group="${k}" aria-label="${depts[k]}" ${selected?'checked':''}>`}
+  <strong>${depts[k]}</strong>${sent?`<span class="inline">${av(id)}${person(id)}</span>${r.status===1&&(r.justSent||ix===groupList.length-1)?badge(t('Ждём ответа','Pending'),'orange'):badge(t('Согласовано','Approved'),'green')}`:
+  `<label class="selectBox">${av(id)}<select aria-label="${t('Согласующий','Approver')} ${depts[k]}" data-person="${k}" ${selected?'':'disabled'}>${options([k,k+10].map(n=>[n,person(n)]),id)}</select>${icon('chevronDown',16)}</label>`}</div>`
+ }).join('')}</div>
+ ${sent?'':`<div class="addDept">${groupList.length<depts.length?btn('department',icon('plus',17)+t('Добавить отдел','Add department'),'link'):''}
+ <span class="sub small">${chosen?t('Выбрано','Selected')+' · '+chosen:t('Выбери хотя бы один отдел','Choose a department')}</span></div>`}</div>`
+}
+function workBadge(r,k){
+ return r.done.includes(k)?badge(t('Выполнено','Done'),'green'):r.pending.includes(k)?badge(t('Уточнить','Check'),'orange'):badge(t('Требуется','Required'),'blue')
+}
+function workTab(r){
+ return `<div class="stack">${r.i===0?`<div class="panel pad"><div class="between wrap"><div><div class="caps">${t('Уточнение','Clarification')}</div><h2 class="mt8">${t('Меняется ли поставщик?','Is the supplier changing?')}</h2></div>
+ ${switcher([['yes',t('Да','Yes'),'answer:yes'],['no',t('Нет','No'),'answer:no'],['',t('Не знаю','Unsure'),'answer:']],r.answer)}</div>
+ <p class="mt8">${r.answer==='yes'?t('Поставщик меняется. Добавлена проверка Purchasing.','Supplier change confirmed. Purchasing Review is required.'):r.answer==='no'?t('Поставщик тот же. Проверь, затронуты ли открытые заказы.','Same supplier. Check if open orders are affected.'):t('Ответ уточнит необходимость Purchasing Review.','This will help determine whether Purchasing Review is needed.')}</p></div>`:''}
+ <div class="panel"><div class="panelHead"><h2>${planTab(r)}</h2><span class="sub">${r.done.length} / ${r.work.length}</span></div>
+ ${r.work.map(k=>`<label class="workRow"><input type="checkbox" data-work="${k}" ${r.done.includes(k)?'checked':''} ${r.status===3?'disabled':''}><strong class="grow">${stepLabel(k)}</strong>${workBadge(r,k)}</label>`).join('')}
+ <div class="pad">${btn('reason',icon('info',16)+t('Основания рекомендаций','Why these steps?'),'link')}</div></div></div>`
+}
+function commentsTab(r){
+ return `<div class="panel pad stack"><h2>${t('Комментарии','Comments')}</h2>${r.comments.map(([u,s,d])=>`<div class="row startLine">${av(u)}<div><b>${person(u)}</b> <span class="times">${d}</span><p class="message mt4">${u===99?esc(s):tr(s)}</p></div></div>`).join('')||`<p>${t('Обсуждение пока не началось.','No comments yet.')}</p>`}
+ <textarea id="comment" rows="3" maxlength="1000" placeholder="${t('Добавить комментарий в демо…','Add a demo comment…')}"></textarea>
+ <div class="between"><span class="small sub">${t('Виден только в прототипе','Visible only in the prototype')}</span>${btn('post',t('Добавить','Add comment'),'button')}</div></div>`
+}
+function filesTab(r){
+ return `<div class="panel pad stack"><h2>${t('Вложения','Attachments')}</h2>${r.files.map((file,k)=>btn('file:'+k,`${img('file',k?'green':'red')}<span class="grow">${file}</span>${icon('chevronRight')}`,'wide row file')).join('')}<p>${t('В прототипе показаны только сведения о файлах.','Only file details are available in this prototype.')}</p></div>`
+}
+
+const modal=$('#modal')
+const ordered=(selected,k)=>selected.includes(k)?selected.filter(x=>x!==k):[...selected,k].sort((a,b)=>a-b)
+function notify(s){
+ clearTimeout(noticeTimer);$('#notice').textContent=s;noticeTimer=setTimeout(()=>$('#notice').textContent='',3000)
+}
+function render(reset=false){
+ const hash=page==='detail'?'#ecn/'+current.number+'/'+tab:'#'+page
+ const position={page,tab,index:current?.i,returnPage,board,bucket,filter,homeFilter,taskFilter,showAll,sort}
+ if(!history.state) history.replaceState(position,'',hash)
+ else if(hash!==location.hash) history.pushState(position,'',hash)
+ else history.replaceState(position,'',hash)
+ const x=$('.tabs')?.scrollLeft
+ $('#rail').innerHTML=nav()
+ $('#top').innerHTML=top()
+ document.documentElement.lang=en?'en':'ru'
+ document.title='JARVIS 7.0 · '+(page==='detail'?current.number:title()[page])
+ $('#main').innerHTML=({home,workspace,detail,approvals:queues,tasks:queues,analytics})[page]()
+ if(reset)window.scrollTo(0,0)
+ if(x&&$('.tabs'))$('.tabs').scrollLeft=x
+ if($('.tabs .selected')&&window.innerWidth<680){
+  const tgt=$('.tabs .selected');$('.tabs').scrollLeft=tgt.offsetLeft-25
+ }
+}
+let savedScroll=0
+function go(key,reset=true){
+ if(reset){homeFilter='all';filter='all';bucket='new';taskFilter='all';showAll=false}
+ current=null;page=key;render(true)
+}
+function openRow(i,sub='overview'){
+ recent=[i,...recent.filter(v=>v!==i)].slice(0,3)
+ if(page!=='detail'){returnPage=page;savedScroll=scrollY}
+ current=rows[i];page='detail';tab=sub
+ if(tab==='comments')current.unread=false
+ render(true)
+}
+function back(){
+ go(returnPage,false)
+ window.scrollTo(0,savedScroll)
+}
+function sheet(heading,content,aside=false){
+ modal.className='sheet'+(aside?' side':'')
+ modal.innerHTML=`<div class="panelHead"><h2 id="sheetTitle">${heading}</h2>${control('close','x',t('Закрыть','Close'))}</div><div class="pad stack">${content}</div>`
+ if(!modal.open)modal.showModal()
+ modal.scrollTop=0
+}
+function listOptions(list,sel){
+ return list.map(([act,label])=>btn(act,label+(act===sel?'<span class="spacer"></span>'+icon('check',17):''),'choice'+(sel===act?' selected':''))).join('')
+}
+const confirmation=(label,act)=>`<div class="end">${btn('close',t('Отмена','Cancel'),'button')}${btn(act,label,'button primary')}</div>`
+function find(query){
+ const results=rows.filter(r=>[r.number,r.item,r.customer,r.site,r.title,person(r.requester),types[r.type]].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ return results.map(r=>btn(jump(r),`<span class="grow"><span class="ecn">${r.number}</span><div>${tr(r.title)}</div><p class="small">${r.customer} · ${r.item}</p></span>${icon('chevronRight',15)}`,'itemlink')).join('')||empty()
+}
+function assistant(){
+ const r=current
+ const q=r?[[t('Кто согласует эту ECN?','Who approves this ECN?'),r.groups.map(k=>depts[k]+' · '+person(r.people[k])).join('\n')||t('Никто не выбран.','No approvers selected.')],[t('Какие действия остались?','Which actions remain?'),r.work.filter(k=>!r.done.includes(k)).map(stepLabel).join('\n')||t('Все шаги выполнены.','All steps complete.')]]:
+ [[t('Что отправить на согласование?','What is ready for approval?'),rows.filter(r=>!r.status).map(r=>r.number+' · '+tr(r.title)).join('\n')||'—'],[t('Где прошёл срок?','What is overdue?'),rows.filter(r=>r.late).map(r=>r.number+' · '+tr(r.title)).join('\n')||'—']]
+ sheet('JARVIS',`<div class="row">${img('sparkle','purple')}<strong>${r?'ECN '+r.number:t('Твои заявки','Your requests')}</strong></div>
+ <p>${t('Выбери вопрос для демонстрации.','Choose a sample question.')}</p>${q.map(([ask,text])=>`<details><summary class="choice">${ask}</summary><p class="message mt8">${text}</p></details>`).join('')}
+ ${btn(r?'tab:approvals':'queue:new',t('Перейти к согласованию','Go to approvals')+icon('arrowRight',15),'button primary')}`,true)
+}
+function act(value){
+ const [action,arg,extra]=value.split(':'),r=current,n=Number(arg)
+ $('#rail').classList.remove('open')
+ if(modal.open) modal.close()
+ if(action==='menu')$('#rail').classList.add('open')
+ if(action==='nav')go(arg)
+ if(action==='queue'){bucket=arg;go('approvals',false)}
+ if(action==='late'){taskFilter='late';go('tasks',false)}
+ if(action==='status'){filter=arg;board=false;go('workspace',false)}
+ if(action==='open')openRow(n,extra)
+ if(action==='back')back()
+ if(action==='tab')openRow(r.i,arg)
+ if(action==='view'){board=arg==='board';render()}
+ if(action==='lang')sheet(t('Язык','Language'),listOptions([['setLang:ru','Русский'],['setLang:en','English']],en?'setLang:en':'setLang:ru'))
+ if(action==='setLang'){en=arg==='en';render()}
+ if(action==='homeFilter')sheet(t('Требуют внимания','Needs attention'),listOptions([['homeFilterSet:all',t('Все','All')],['homeFilterSet:new',t('Новые ECN','New ECNs')],['homeFilterSet:late',t('Просрочено','Overdue')],['homeFilterSet:reply',t('Новые ответы','New replies')]],'homeFilterSet:'+homeFilter))
+ if(action==='homeFilterSet'){homeFilter=arg;showAll=false;render()}
+ if(action==='showAll'){showAll=!showAll;render()}
+ if(action==='events'){openedEvents=true;$('.bell')?.classList.remove('bell');sheet(t('Уведомления','Notifications'),events(true),true)}
+ if(action==='assist')assistant()
+ if(action==='settings'||action==='demo'){
+  sheet(t('О прототипе','About the prototype'),`<h3>JARVIS 7.0</h3>
+  <p>${t('Учебные заявки и вымышленные получатели. Все изменения действуют до обновления страницы. Связь со Smartsheet, почтой и MongoDB отключена.','Sample requests and fictional recipients. Changes last until reload. No connections to Smartsheet, email or MongoDB.')}</p>
+  ${btn('lang',t('Язык · Русский','Language · English')+icon('chevronRight',15),'button')}
+  ${btn('reset',icon('rotate',16)+t('Сбросить демо','Reset demo'),'button')}`,action==='settings')
+ }
+ if(action==='reset'){rows=makeRows();recent=[0,1,2];sort='recent';board=false;openedEvents=false;go('home');notify(t('Демонстрация начата заново','Demo restarted'))}
+ if(action==='search'){
+  sheet(t('Поиск по ECN','Find an ECN'),`<input id="query" class="query" autocomplete="off" placeholder="${t('Номер ECN, материал или клиент','ECN number, item or customer')}"><div id="results">${find('')}</div>`)
+  $('#query').focus()
+ }
+ if(action==='file')sheet(t('Сведения о файле','File details'),`<div class="row">${img('file',n?'green':'red')}<strong>${r.files[n]}</strong></div><p>${person(r.requester)} · ${r.number}</p><div class="note">${t('Учебный пример. Реальный файл не загружен.','Sample metadata. No real file was uploaded.')}</div>`)
+ if(action==='post'){
+   const text=$('#comment').value.trim()
+   if(text){r.comments.push([99,text,t('сейчас','now')]);render();notify(t('Комментарий добавлен только в демо','Demo comment saved'))}
+   else $('#comment').focus()
+ }
+ if(action==='department')sheet(t('Добавить отдел','Add department'),listOptions(depts.flatMap((department,k)=>(r.shown||r.groups).includes(k)?[]:[['add:'+k,department]])))
+ if(action==='add'){
+  r.shown=[...(r.shown||r.groups),n];r.groups.push(n);render()
+  const item=$('input[data-group="'+n+'"]');item?.scrollIntoView({block:'center'});item?.focus({preventScroll:true})
+ }
+ if(action==='answer'){
+   r.answer=arg;r.pending=arg==='yes'?[0]:[0,1];render()
+   notify(t('План в прототипе обновлён','Demo plan updated'))
+ }
+ if(action==='fields'){
+  const fields={'ECN Number':r.number,'Status':['Initial Review','Sent for Approvals','Approved','Completed'][r.status],'ECN Type':types[r.type],'Priority':r.i===1?'Urgent':'Standard','Requested By':person(r.requester),'Site Location':r.site,'Customer':r.customer,'Item Number':r.item}
+  sheet('ECN '+r.number,Object.entries(fields).map(([k,v])=>`<div class="between"><span class="sub">${k}</span><b>${v}</b></div>`).join('')+`<p>${tr(r.description)}</p>`,true)
+ }
+ if(action==='reason'){
+  const detailText=r.i===0?t('Engineering проверяет спецификацию. Quality проверяет требования к материалу. Materials проверяет поставку, а Production — применимость материала на линии. Сверь маршрут с актуальной матрицей.','Engineering checks the specification. Quality checks material requirements. Materials reviews supply and Production reviews line compatibility. Verify against the current matrix.'):tr(r.description)
+  sheet(t('Основания рекомендации','Recommendation details'),`<div class="caps">ECN ${r.number}</div><h3>${tr(r.title)}</h3><p>${detailText}</p>
+  <div class="note">${t('Это пример объяснения. Здесь будут ссылки на матрицу и похожие архивные ECN.','This is an example explanation. The matrix and similar archived ECNs would be linked here.')}</div>
+  ${btn('tab:plan',planTab(r)+icon('arrowRight',16),'link start')}`,true)
+ }
+ if(action==='confirm'&&!r.status&&r.groups.length){
+  sheet(t('Проверка перед отправкой','Review before sending'),`<div><b>ECN ${r.number}</b><p class="mt4">${tr(r.title)}</p></div>
+  <div class="divider"></div><div class="recipients stack">${r.groups.map(k=>`<div class="row"><b>${depts[k]}</b>${av(r.people[k])}${person(r.people[k])}</div>`).join('')}</div>
+  <div class="note">${t('Только демонстрация. Статус изменится в прототипе. Получатели не получат сообщений.','Demo only. Only the prototype status will change. No messages will be sent.')}</div>${confirmation(t('Подтвердить отправку','Confirm & send'),'send')}`)
+ }
+ if(action==='send'&&!r.status&&r.groups.length){
+  r.status=1;r.justSent=true;tab='approvals';render(true)
+  sheet(t('Согласование начато','Approval started'),`<div class="row">${img('circleCheck','green',23)}<strong>ECN ${r.number}</strong>${status(r)}</div><p>${t('В реальной системе здесь начнётся контроль ответов. В демо данные остались в браузере.','The live system would now monitor replies. Demo data stays in the browser.')}</p>${btn('queue:waiting',t('Посмотреть ожидающие','View pending approvals')+icon('arrowRight',15),'button primary')}${btn('nav:home',t('На главную','Go home'),'button')}`)
+ }
+ if(action==='remind'){
+  const w=rows[n],waiting=w.groups.filter((k,index)=>w.justSent||index===w.groups.length-1)
+  sheet(t('Напомнить о согласовании','Approval reminder'),`<strong>ECN ${w.number}</strong><p>${waiting.map(k=>person(w.people[k])).join(', ')}</p><div class="note">${t('Демонстрация напоминания. Сообщение не отправится.','Demo reminder. No message will be sent.')}</div>${confirmation(t('Подтвердить','Confirm'),'reminded:'+n)}`)
+ }
+ if(action==='reminded'){rows[n].late=false;rows[n].reminded=true;render();notify(t('Напоминание отмечено только в прототипе','Reminder simulated'))}
+}
+document.addEventListener('click',e=>{
+ const hit=e.target.closest('[data-do]')
+ if(modal.open&&e.target===modal){
+   const rect=modal.getBoundingClientRect()
+   if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)modal.close()
+   return
+ }
+ if($('#rail').classList.contains('open')&&!e.target.closest('#rail')){$('#rail').classList.remove('open');return}
+ if(hit&&!hit.disabled)act(hit.dataset.do)
+})
+document.addEventListener('input',e=>{if(e.target.id==='query')$('#results').innerHTML=find(e.target.value)})
+document.addEventListener('change',e=>{
+ const el=e.target,r=current
+ if(el.id==='filter')filter=el.value
+ else if(el.id==='sort')sort=el.value
+ else if(el.dataset.person!==undefined)r.people[+el.dataset.person]=+el.value
+ else if(el.dataset.group!==undefined){
+  if(!r.shown)r.shown=[...r.groups]
+  r.groups=ordered(r.groups,+el.dataset.group)
+ }else if(el.dataset.work!==undefined){
+  r.done=ordered(r.done,+el.dataset.work)
+  if(r.done.length===r.work.length)r.late=false
+ }else return
+ render()
+})
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();act('search')}
+ if(e.key==='Escape'&&!modal.open)$('#rail').classList.remove('open')
+ if(e.key==='Enter'&&e.target.id==='query')$('#results button')?.click()
+})
+window.addEventListener('popstate',event=>{
+ if(!event.state)return
+ if(modal.open)modal.close()
+ ;({page,tab,returnPage,board,bucket,filter,homeFilter,taskFilter,showAll,sort}=event.state)
+ current=rows[event.state.index]||null
+ render(true)
+})
+const initial=location.hash.slice(1).split('/')
+if(initial[0]==='ecn'&&rows.some(r=>r.number===initial[1]))openRow(rows.find(r=>r.number===initial[1]).i,['overview','approvals','plan','comments','files'].includes(initial[2])?initial[2]:'overview')
+else if(Object.hasOwn(title(),initial[0]))go(initial[0])
+else render()
+
+})();
+</script></body></html>

@@ -111,6 +111,12 @@ export function knowledgeSettings(env = agentEnvironment()) {
   return {uri,database};
 }
 
+function coordinatorName(email) {
+  const local=(email || "").trim().split("@")[0];
+  if (!/^[a-z]+[._-][a-z]+$/i.test(local)) return "";
+  return local.split(/[._-]/).map(part=>part[0].toUpperCase()+part.slice(1).toLowerCase()).join(" ");
+}
+
 export function loadConfig() {
   const env = agentEnvironment();
   const knowledgeMongo = knowledgeSettings(env);
@@ -126,6 +132,7 @@ export function loadConfig() {
   return {
     ...jarvisSettings(env),
     language:env.ECN_LANGUAGE?.trim().toLowerCase()==="en" ? "en" : "ru",
+    displayName:(env.ECN_DISPLAY_NAME || coordinatorName(env.ECN_FOLLOWUP_EMAIL)).trim().slice(0,80),
     telegram,
     openaiResponsesUrl: responsesEndpoint(env.OPENAI_RESPONSES_URL),
     followupAiAuto: followupAuto === "true",

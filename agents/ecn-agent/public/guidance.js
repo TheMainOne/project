@@ -7,7 +7,7 @@ const confidence = {
   historical:t("По архиву", "Historical"),
   manual:t("Нужна проверка", "Needs review"),
 };
-const states = {
+export const states = {
   unknown:t("Нет данных","Unknown"),
   conflict:t("Противоречие","Conflict"),
   blocked:t("Заблокировано","Blocked"),
@@ -269,7 +269,7 @@ function impactAnalysis(plan,reveal,ctx) {
     if (steps.has(item.id))
       detail.append(button(t("К шагу плана ↓","Go to step ↓"),()=>reveal(item.id),"guide-jump"));
     row.append(detail);
-    if (core.has(item.id) || ["required","pending","conflict","likely"].includes(state)) box.append(row);
+    if ((core.has(item.id) && (!ctx.compact || state!=="unknown")) || ["required","pending","conflict","likely"].includes(state)) box.append(row);
     else { more.append(row); hidden++; }
   }
   ctx.areas=rows;
@@ -517,7 +517,11 @@ function content(data, approvalUrl, ctx) {
 
 // Each request owns its DOM node. A late response cannot replace another ECN or any form fields.
 const sessions=new WeakMap();
-export function guidancePanel(rowId, number, {previous, version, approvals = false, expanded = true} = {}) {
+export function hasGuidanceDraft(panel) {
+  const context=sessions.get(panel);
+  return Boolean(context?.edits.size || context?.answers.size);
+}
+export function guidancePanel(rowId, number, {previous, version, approvals = false, expanded = true, compact=false, onData} = {}) {
   rowId=String(rowId);
   number=String(number);
   const key=JSON.stringify([rowId,number,version,approvals]);
@@ -538,7 +542,7 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
   panel.append(slot);
   const lang="?lang="+language;
   const path="/api/guidance/"+encodeURIComponent(rowId);
-  const ctx={open:new Map(),edits:new Map(),answers:new Map(),saving:false,submit,load,
+  const ctx={compact,open:new Map(),edits:new Map(),answers:new Map(),saving:false,submit,load,
     send:(action,decision,reason)=>submit("decision",{action,decision,reason})};
   sessions.set(panel,ctx);
   let plan;
@@ -577,6 +581,7 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
       }
     }
     slot.replaceChildren(notice,body);
+    onData?.(data,panel);
   }
   async function submit(kind,input) {
     if (ctx.saving || !plan?.version) return "reload";
@@ -631,6 +636,7 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
       const retry=button(t("Повторить","Retry"),load);
       if (plan) notice.setAttribute("data-error","true");
       (plan ? notice : slot).replaceChildren(note,retry);
+      onData?.(null,panel);
     } finally {
       ctx.saving=false;
       slot.removeAttribute("aria-busy");

@@ -164,7 +164,7 @@ export function actionMatrixReport(study,params=new URLSearchParams()) {
   return `<!doctype html><html lang="${language()}"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${esc(title)}</title><link rel="stylesheet" href="/action-matrix.css"></head><body>
-    <header id="top"><a href="/jarvis">← Command Center</a>
+    <header id="top"><a href="/jarvis?advanced=1">← Command Center</a>
     <h1>${esc(title)}</h1><p>ECN Archive · v${esc(study.version)} · ${esc(study.at?.slice(0,10))} UTC</p></header>
     <nav>${link({},t("Все факторы","All factors"))}
     <a href="/jarvis/guidance?lang=${language()}">${t("Маршруты и темы","Routes and topics")}</a>

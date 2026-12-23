@@ -2,6 +2,17 @@
 
 [Руководство на русском](README_RU.md) · [Local dashboard](http://127.0.0.1:4310)
 
+## JARVIS workspace
+
+After updating, restart the agent once and open [Home](http://127.0.0.1:4310/). Press Ctrl+K to find an ECN, item or customer. Select the agent status to check synchronization, pause monitoring or open the event log.
+
+- **All ECNs** switches between table and cards. [Full sheet](http://127.0.0.1:4310/sheet) retains the original grid and tools.
+- **Approvals** → **Ready to send** → **Review approvers** opens the recipient editor. **Review & send** shows the final recipients, replacements and removals. Only **Confirm & send** submits to Smartsheet.
+- **My tasks** shows open work, due items and replies. Each ECN has an overview, approvals, an action plan, comments and files. If you reload a comment draft, reselect its file before sending.
+- **Analytics** groups rows by status. **Settings** gives access to the advanced Command Center, monitors, learning and archive when enabled.
+
+The greeting uses `ECN_DISPLAY_NAME` or the first and last name in `ECN_FOLLOWUP_EMAIL`. The browser remembers the last three ECNs opened for quick access.
+
 ## Update an existing installation
 
 1. Stop the running agent with Ctrl+C in its terminal.
@@ -72,7 +83,7 @@ Open [Implementation Monitor](http://127.0.0.1:4310/jarvis/implementation-monito
 
 ## Required actions after approval
 
-Open [Command Center](http://127.0.0.1:4310/jarvis) → **Required actions** or follow **Required actions ↗** on the ECN. With JARVIS enabled, each numbered row in `Approved` or `Approved - Awaiting Further Action` gets one checklist, including rows in the saved snapshot at startup. An existing checklist stays active during Customer Notification.
+Open [Command Center](http://127.0.0.1:4310/jarvis?advanced=1) → **Required actions** or follow **Required actions ↗** on the ECN. With JARVIS enabled, each numbered row in `Approved` or `Approved - Awaiting Further Action` gets one checklist, including rows in the saved snapshot at startup. An existing checklist stays active during Customer Notification.
 
 1. Each sync checks the description, review flags, Comment/Updates, discussions and replies. Expand **Evidence** to inspect the source. Archive suggestions require an approved rule. A shared Purchasing/Planning checkbox needs clarification.
 2. Check whether SAP needs an update and add other steps as needed. Mark steps done or not required, reopen them or clear a manual decision. A new request for the same action prompts another check. A change to the scope of work resets decisions.

@@ -106,7 +106,7 @@ export function guidanceReport(study,sections) {
   ];
   return `<!doctype html><html lang="${language()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${title}</title><link rel="stylesheet" href="/guidance-report.css"></head><body>
-  <header id="top"><a href="/jarvis">← Command Center</a>
+  <header id="top"><a href="/jarvis?advanced=1">← Command Center</a>
   <h1>${title}</h1><p>ECN Archive · v${esc(study.version)} · ${esc(study.at?.slice(0,10))} UTC</p></header>
   <nav><a href="#top">↑ ${t("Сводка","Overview")}</a><a href="#actions">${actions}</a><a href="#matrix">${rules}</a><a href="#topics">${types}</a></nav>
   <main><div class="cards">${cards.map(([n,label])=>`<div><b>${esc(n)}</b>${label}</div>`).join("")}</div>

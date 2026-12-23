@@ -73,7 +73,7 @@ function filteredTasks() {
 function selectFromQueue(task) {
   linkedChecklist=null;
   if (isChecklist(task) || new URLSearchParams(location.search).has("implementation")) {
-    const query=isChecklist(task) ? "?implementation="+encodeURIComponent(task.rowId) : "";
+    const query=isChecklist(task) ? "?implementation="+encodeURIComponent(task.rowId) : "?advanced=1";
     history.replaceState(null,"",location.pathname+query);
   }
   if (task) void openTask(task.id);

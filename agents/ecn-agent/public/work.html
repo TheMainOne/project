@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · ECN</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/work.css">
+  <link rel="stylesheet" href="/guidance.css">
+  <link rel="stylesheet" href="/approval-routing.css">
+  <link rel="stylesheet" href="/work-approvals.css">
+  <link rel="stylesheet" href="/work-discussion.css">
+  <link rel="stylesheet" href="/work-chat.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/work.js"></script>
+</head>
+<body>
+  <aside class="rail" id="rail"></aside>
+  <div class="app">
+    <header id="top" class="top">
+      <div id="tools" class="row grow"></div>
+      <div class="rightside">
+        <button class="sync-state" id="health" data-do="health"></button>
+        <div id="language-switch" role="group" aria-label="Language">
+          <button type="button" lang="en" title="English">EN</button>
+          <button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+        </div>
+        <div id="bell"></div>
+      </div>
+    </header>
+    <div id="sync-errors" role="alert" hidden></div>
+    <main id="main" class="main"><p aria-busy="true">Подключение…</p></main>
+  </div>
+  <dialog id="modal" class="sheet" aria-labelledby="sheetTitle"></dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>

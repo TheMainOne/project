@@ -4,7 +4,7 @@ import { learningPanel } from "./learning-links.js";
 
 function node(tag, text = "") { const el = document.createElement(tag); el.textContent = text; return el; }
 
-function archiveReference({number,link}) {
+export function archiveReference({number,link}) {
   const label="ECN "+number;
   let url;
   try { url=new URL(link); } catch { return node("strong",label); }
@@ -96,9 +96,15 @@ function departmentEditor(group, choice, onEdit, editedEmail, included) {
   toggle.addEventListener("change",()=>{update();onEdit();});
   field.addEventListener("input",onEdit);
   update();
-  return {card,group,field,toggle};
+  return {card,group,field,toggle,details,label};
 }
-export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,onMemory,initialContacts,onlyDepartment }) {
+export function approvalForm(data, options) {
+  return approvalEditor(data,options).form;
+}
+
+// The sheet and workspace use the same directory, selection and validation.
+// Expose handles so the workspace can attach its footer and compact layout.
+export function approvalEditor(data, { submitLabel, onEdit = () => {}, onSubmit,onMemory,initialContacts,onlyDepartment }) {
   const choices = new Map((data.plan?.choices || []).map(choice => [choice.department, choice]));
   const route=data.learnedRoute;
   const suggested=route && !route.conflicts && !onlyDepartment && !initialContacts ? route.departments : [];
@@ -172,5 +178,5 @@ export function approvalForm(data, { submitLabel, onEdit = () => {}, onSubmit,on
     if (send.disabled) return;
     onSubmit(getContacts());
   });
-  return form;
+  return {form,entries,extra,hint,send,getContacts};
 }

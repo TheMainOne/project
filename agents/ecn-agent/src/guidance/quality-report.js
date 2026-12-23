@@ -209,7 +209,7 @@ function method(rows) {
 export function qualityReport(study,params=new URLSearchParams()) {
   const title=t("Проверка прогнозов ECN","ECN backtesting");
   const head='<!doctype html><html lang="'+language()+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<title>'+title+'</title><link rel="stylesheet" href="/quality.css"></head><body><header><a href="/jarvis">← Command Center</a><h1>'+title+'</h1>'+
+    '<title>'+title+'</title><link rel="stylesheet" href="/quality.css"></head><body><header><a href="/jarvis?advanced=1">← Command Center</a><h1>'+title+'</h1>'+
     '<p>ECN Archive · v'+esc(study.version)+' · '+esc(study.backtest?.at?.slice(0,10))+' UTC</p></header>';
   const refresh='<a href="/jarvis/implementation">'+t("Обновить через анализ архива","Refresh via archive scan")+'</a>';
   const tail='</main></body></html>';

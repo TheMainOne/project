@@ -70,7 +70,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/attention.js", ["attention.js", "text/javascript; charset=utf-8"]],
     ["/attention.css", ["attention.css", "text/css; charset=utf-8"]],
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
-    ["/", ["index.html", "text/html; charset=utf-8"]],
+    ["/", ["work.html", "text/html; charset=utf-8"]],
+    ["/sheet", ["index.html", "text/html; charset=utf-8"]],
+    ...["work","work-icons","work-feed","work-card","work-layout","work-approvals","work-discussion","work-chat"].map(name=>
+      ["/"+name+".js",[name+".js","text/javascript; charset=utf-8"]]),
+    ...["work","work-approvals","work-discussion","work-chat"].map(name=>["/"+name+".css",[name+".css","text/css; charset=utf-8"]]),
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
     ["/guidance.js", ["guidance.js", "text/javascript; charset=utf-8"]],
     ["/guidance.css", ["guidance.css", "text/css; charset=utf-8"]],
@@ -211,7 +215,11 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           chat:chatAvailable() ? chat : null,actionsEnabled:config.jarvisActionsEnabled});
       }
       if (req.method === "GET" && assets.has(url.pathname)) {
-        const asset = assets.get(url.pathname);
+        // Keep the full grid, AI and SAP editors and existing deep links available.
+        const tools=url.pathname==="/" && ["ai","sap"].includes(url.searchParams.get("tab"));
+        const modern=(url.pathname==="/approvals" && !url.searchParams.has("classic")) ||
+          (url.pathname==="/jarvis" && !url.search);
+        const asset = assets.get(tools ? "/sheet" : modern ? "/" : url.pathname);
         res.writeHead(200, { "Content-Type": asset.type });
         res.end(asset.type.startsWith("text/html") ? localizePage(asset.body.toString("utf8"),language()) : asset.body);
         return;
@@ -226,6 +234,14 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           mode: status.numbering?.enabled ? "auto_number" : "observe",
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
+          displayName: config.displayName || "",
+          approvalMonitorEnabled: Boolean(approvalMonitor && config.jarvisApprovalMonitorEnabled!==false),
+          implementationMonitorEnabled: Boolean(activeMonitor()),
+          archiveEnabled: Boolean(archive && config.jarvisArchiveEnabled!==false),
+          rulesEnabled: Boolean(rules && learningAvailable() && config.jarvisArchiveEnabled),
+          shadowEnabled: Boolean(approvals?.shadow),
+          approvalsEnabled: Boolean(approvals),
+          followupsEnabled: Boolean(followups),
           jarvisEnabled: Boolean(jarvis),
           workflowEnabled: Boolean(jarvis?.workflow && policyMode("workflow.preview",config)!=="DISABLED"),
           chatEnabled: Boolean(chatAvailable()),
