@@ -19,6 +19,7 @@ import { guidanceFor } from "./guidance/service.js";
 import { compatibleStudy } from "./guidance/study.js";
 import { guidanceReport, reportCss } from "./guidance/report.js";
 import { actionMatrixReport, actionMatrixCss } from "./guidance/action-report.js";
+import { qualityReport, qualityCss } from "./guidance/quality-report.js";
 import { localizePage, localizeResponse } from "./locales/presentation.js";
 
 function smartsheetErrorStatus(error) {
@@ -239,27 +240,29 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           monitor: status,
         });
       }
-      if (req.method==="GET" && ["/guidance-report.css","/action-matrix.css"].includes(url.pathname)) {
+      if (req.method==="GET" && ["/guidance-report.css","/action-matrix.css","/quality.css"].includes(url.pathname)) {
         res.writeHead(200,{"Content-Type":"text/css; charset=utf-8"});
-        return res.end(url.pathname==="/action-matrix.css" ? actionMatrixCss : reportCss);
+        return res.end(url.pathname==="/quality.css" ? qualityCss : url.pathname==="/action-matrix.css" ? actionMatrixCss : reportCss);
       }
-      if (req.method==="GET" && ["/jarvis/guidance","/jarvis/action-matrix"].includes(url.pathname) && implementationAvailable()) {
+      if (req.method==="GET" && ["/jarvis/guidance","/jarvis/action-matrix","/jarvis/backtest"].includes(url.pathname) && implementationAvailable()) {
         const source=config.knowledgeSource;
         await source.refresh();
         const study=await source.guidanceStudy?.(), kb=source.official();
-        if (!compatibleStudy(study,config,kb.version)) {
+        const quality=url.pathname==="/jarvis/backtest";
+        if (!compatibleStudy(study,config,kb.version) || (quality && (study.backtest?.format!==1 ||
+            study.backtest.cases?.length!==study.cases.length))) {
           res.writeHead(303,{Location:"/jarvis/implementation"});
           return res.end();
         }
         const lang=url.searchParams.get("lang");
         const locale=["en","ru"].includes(lang) ? lang : language();
-        const html=withLanguage(locale,()=>url.pathname==="/jarvis/action-matrix"
+        const html=withLanguage(locale,()=>quality ? qualityReport(study,url.searchParams) : url.pathname==="/jarvis/action-matrix"
           ? actionMatrixReport(study,url.searchParams) : guidanceReport(study,kb.sections));
         res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Content-Language":locale,
           "Content-Security-Policy":"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
         return res.end(html);
       }
-      const guidanceRoute=/^\/api\/guidance\/([1-9]\d{0,15})(\/decision)?$/.exec(url.pathname);
+      const guidanceRoute=/^\/api\/guidance\/([1-9]\d{0,15})(?:\/(decision|answers))?$/.exec(url.pathname);
       if (guidanceRoute && req.method===(guidanceRoute[2] ? "POST" : "GET")) {
         const lang=url.searchParams.get("lang");
         const locale=["en","ru"].includes(lang) ? lang : language();
@@ -280,7 +283,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           await config.knowledgeSource?.refresh?.();
           await config.operations?.refresh();
         }
-        const data=await withLanguage(locale,()=>guidanceFor(guidanceRoute[1],{config,store,approvals,followupIds:comments?.followupIds},input));
+        const data=await withLanguage(locale,()=>guidanceFor(guidanceRoute[1],
+          {config,store,approvals,followupIds:comments?.followupIds},input,guidanceRoute[2]));
         return data ? sendJson(res,200,data) : sendJson(res,404,{error:"ECN unavailable"});
       }
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {

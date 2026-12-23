@@ -10,20 +10,39 @@ import { cohort, stepStats } from "./similar.js";
 import { preApproval } from "./route.js";
 import { nextSteps } from "./steps.js";
 import { recordedWork } from "./history.js";
-import { executionPlan } from "./execution.js";
+import { executionPlan, executionState, saveAnswers } from "./execution.js";
+import { clarify } from "./questions.js";
 import { policyMode } from "../core/policy-engine.js";
 
-export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings=[],store,enabled,input,conversationOptions}) {
+export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:initial=[],store,enabled,input,conversationOptions,
+    simulation=false,state=executionState(row,store)}) {
   const {sections}=kb;
+  const warnings=[...initial];
+  const signals=recordedWork(row);
+  const clarification=simulation ? {row,questions:[],impacts:[],effects:[]} : clarify(row,state.answers,signals);
+  row=clarification.row;
   const matrix=matrixGuidance(row,sections);
   const info=profile(row);
+  const answered=clarification.questions.filter(q=>q.value);
+  const routeChanged=answered.some(q=>["productType","packaging","supplier"].includes(q.id));
+  if (state.outdated) warnings.push(t("Изменилось содержание ECN. Проверь уточнения заново.",
+    "The scope of this ECN changed. Review the clarifying questions again."));
+  if (routeChanged && matrix.matches.length && ["PASS","RULE_APPLIED"].includes(detail?.plan?.review?.status)) {
+    // An earlier proposal did not see the answers. Never change the actual form.
+    detail={...detail,plan:null};
+    warnings.push(t("Подсказка учитывает ответы. Сверь её с выбранными людьми в форме согласования.",
+      "Guidance uses your answers. Check it against the people selected in Approvals."));
+  }
   if (info.id==="reactivate" && info.type==="new") warnings.push(t(
     "В поле ECN Type стоит New, в описании указано возобновление выпуска. Подтверди тип заявки.",
     "ECN Type is New but the request describes reactivation. Verify the change type."));
   if (!info.type) warnings.push(t("Уточни отсутствующий ECN Type.","Confirm the missing ECN Type."));
   const similar=cohort(info,row.ecnNumber,row.description,matrix,study?.cases || []);
-  const route=preApproval({row,info,cohort:similar,matrix,decision,detail,groups,warnings});
-  const signals=recordedWork(row);
+  const route=preApproval({row,info,cohort:similar,matrix,decision,detail,groups,warnings,departmentsOnly:simulation});
+  if (routeChanged && route.confidence==="matrix") {
+    route.manual=true;
+    route.reason=t("Учтены твои ответы. ","Your answers were applied. ")+route.reason;
+  }
   const actions=nextSteps({row,signals,cohort:similar,matrix,sections,byStep:stepStats(info,row.ecnNumber,study?.cases || [],similar)});
   const size=similar.rows.length;
   if (study && !size) warnings.push(t("Близких аналогов нет. Уточни объём работ и недостающие данные.",
@@ -34,13 +53,13 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings=[]
   const card={rowId:String(row.id),number:String(row.ecnNumber),report:!!study,topic:topicById(info.id)?.title[language()] || row.ecnType,
     scope:study ? (size ? similar.basis+" · " : "")+size+t(" аналогов из "," similar cases out of ")+study.cases.length+
       " · ECN Archive v"+study.version : "",route,actions,warnings:[...new Set(warnings)]};
-  card.executionPlan=executionPlan({row,card,kb,study,signals,info,store,enabled,input,conversationOptions});
+  card.executionPlan=executionPlan({row,card,kb,study,signals,info,store,enabled,input,conversationOptions,state,clarification,simulation});
   return card;
 }
 
 // Read the active ECN after loading evidence. A decision is scoped to the
 // displayed version and cannot invoke approval or Smartsheet operations.
-export async function guidanceFor(id,{config,store,approvals,followupIds},input) {
+export async function guidanceFor(id,{config,store,approvals,followupIds},input,operation="decision") {
   const source=config.knowledgeSource;
   const warnings=[];
   let study, kb=emptyKnowledge;
@@ -77,5 +96,12 @@ export async function guidanceFor(id,{config,store,approvals,followupIds},input)
     return {department,options:col?.contactOptions || [],current:current.length===1 ? current[0].email : ""};
   });
   const conversationOptions={conversationEnabled:policyMode("conversation.analyze",config)==="AUTO",ownEmail:config.followupEmail,followupIds};
-  return guidanceCard(row,{kb,study,decision,detail,groups,warnings,store,enabled:config.jarvisEnabled,input,conversationOptions});
+  const context={kb,study,decision,detail,groups,warnings,store,enabled:config.jarvisEnabled,conversationOptions};
+  if (operation==="answers") {
+    const state=executionState(row,store);
+    const current=guidanceCard(row,{...context,state});
+    saveAnswers(state,store,current.executionPlan,input);
+    return guidanceCard(row,context);
+  }
+  return guidanceCard(row,{...context,input});
 }

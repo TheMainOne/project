@@ -27,7 +27,7 @@ const labels={...actionLabels,...impactActionLabels,
 };
 const resolved=item=>!item.recheck && ["completed","notRequired"].includes(item.status);
 const unique=list=>[...new Set(list.filter(Boolean))];
-const sourceName=key=>timelineSources[key] ? t(...timelineSources[key]) : key;
+const sourceName=key=>key==="answer" ? t("Твой ответ","Your answer") : timelineSources[key] ? t(...timelineSources[key]) : key;
 const stale=()=>{throw new AiError(409,t("План изменился. Обнови его и проверь отметку.","The plan changed. Reload and review the decision."));};
 const invalid=()=>{throw new AiError(400,t("Проверь шаг, отметку и причину.","Check the step, decision and reason."));};
 
@@ -72,7 +72,7 @@ function archiveEvidence(items,impacts,study,row,info,blocked) {
   }
 }
 
-function collectWork({row,card,study,kb,info,signals,checklist,impacts}) {
+function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarification}) {
   const items=new Map(), blocked=suppressedActions(row);
   const current=new Map(signals.map(s=>[s.action,s]));
   function add(id,reason,source,departments=[],status="check",stage=stageOf(id)) {
@@ -125,6 +125,27 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts}) {
     }
   }
   archiveEvidence(items,impacts,study,row,info,blocked);
+  // Answers describe scope, never completion. Retain observations from the
+  // sheet. Opposing instructions require a review rather than a silent waiver.
+  for (const effect of clarification.effects) {
+    const {id,questionId,status,reason,departments}=effect;
+    if (!Object.hasOwn(labels,id)) continue;
+    const prior=items.get(id)?.status;
+    const q=clarification.questions.find(question=>question.id===questionId);
+    const source=[sourceName("answer"),q?.label,q?.options.find(o=>o.value===q.value)?.label].filter(Boolean).join(" · ");
+    const item=add(id,"",source,departments,"check");
+    item.reason=[reason,item.reason].filter(Boolean).join(" ");
+    if (prior==="completed" || current.get(id)?.state==="conflict") continue;
+    if ((prior==="notRequired" && status==="required") ||
+        (["required","pending"].includes(prior) && status==="notRequired")) {
+      item.conflict=true;
+      item.status="check";
+      item.reason=t("Ответ расходится с другими указаниями. Сверь условия. ",
+        "Your answer conflicts with other instructions. Verify the conditions. ")+item.reason;
+    } else if (!item.conflict && (!item.current || current.get(id)?.state==="unclear") && status!=="check") {
+      item.status=status;
+    }
+  }
   if (!items.size && !impacts.length)
     add("scope",t("По заявке нет надёжных подсказок. Уточни, какие действия нужны до закрытия.",
       "There is insufficient evidence. Confirm which steps are needed before closure."),"JARVIS");
@@ -150,6 +171,26 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts}) {
   return items;
 }
 
+const coreAreas=["planning","purchasing","drawings","packagingSpec","packagingSpecApproval","spec",
+  "customerNotification","bom","costRoll","inspection","packagingSpecRelease","specApproval","drawingApproval",
+  "customerNotificationDraft","customerNotificationApproval","customerSignoff","customerImpact","stock","whereUsed",
+  "pir","sourceList","routing","pricing","pricingUpdate","sap","verifySap"];
+
+function impactAnalysis(work,signals) {
+  const conflicts=new Set(signals.filter(s=>s.state==="conflict").map(s=>s.action));
+  return unique([...coreAreas,...work.keys()]).map(id=>{
+    const item=work.get(id);
+    if (!item) return {id,label:t(...labels[id]),status:"unknown",departments:[],sources:[],
+      reason:t("Нет достаточных оснований для вывода. Сверь применимость вручную.",
+        "Insufficient evidence. Verify whether this area is affected.")};
+    const {label,status,reason,departments,count,total,sources,stage,manual,recheck}=item;
+    const conflict=recheck || (!manual && (conflicts.has(id) || item.conflict));
+    const explanation=recheck ? t("Данные изменились. Перепроверь прежнюю отметку.","Evidence changed. Recheck your previous decision.") :
+      manual ? t("Твоя отметка · ","Your decision · ")+manual.reason : reason;
+    return {id,label,status:conflict ? "conflict" : status,reason:explanation,departments,count,total,sources,stage};
+  });
+}
+
 function preApproval(row,closed) {
   const approved=closed || /^(?:approved(?:\s*[-–—]\s*awaiting further action)?|customer notification(?:\s*[-–—].*)?)$/i.test(clean(row.status));
   const pending=/^sen[td] for approvals?$/i.test(clean(row.status));
@@ -165,7 +206,9 @@ function project(context,record) {
   const cancelled=/^(?:(?:deleted\s*\/\s*)?cancelled|(?:deleted\s*\/\s*)?canceled|deleted|rejected|declined)$/i.test(clean(row.status));
   const closed=cancelled || /^(?:completed?|closed|completed?\s*(?:and|&|[-/])\s*closed)$/i.test(clean(row.status));
   const editable=enabled && !closed;
-  const impacts=detectImpacts(row);
+  const {clarification}=context;
+  const impacts=[...new Map([...detectImpacts(row),...clarification.impacts].map(i=>[i.id,i])).values()];
+  const answers=clarification.questions.filter(q=>q.value).map(q=>[q.id,q.value]);
   const work=collectWork({...context,impacts});
   // When a comment is removed the old manual decision still needs a visible
   // way to be reviewed or reset. Its previous basis must no longer match.
@@ -179,7 +222,7 @@ function project(context,record) {
   const files=(row.attachments || []).map(f=>[f.id,f.name,f.sizeInKb,f.createdAt,f.modifiedAt]);
   const scope=digest([row.id,row.ecnNumber,row.ecnType,row.site,row.customer,row.itemNumber,row.itemDescription,row.description,row.implementation]);
   const snapshot=digest([scope,row.status,row.fields,row.approvals,row.discussions,row.notes,files,row.commentsLoaded,
-    row.attachmentsLoaded,kb.version,study?.signature,card.route.departments,card.route.matrixRows,checklist?.revision]);
+    row.attachmentsLoaded,kb.version,study?.signature,card.route.departments,card.route.matrixRows,checklist?.revision,answers]);
   const bases=new Map();
   function apply(item,basis) {
     const {id}=item;
@@ -205,7 +248,8 @@ function project(context,record) {
     const fileSensitive=/drawing|^spec|packagingSpec|^documents|^customer|^verifySap/.test(id);
     const threads=context.conversations.filter(c=>c.action===id).map(c=>[c.sourceId,c.state,c.since,c.at,c.replyId]);
     const basis=digest([scope,facts.get(id),threads,fileSensitive ? files : null,item.status,item.missing,
-      checklist?.facts?.[id]?.recheck,checklist?.manual?.[id]?.at]);
+      checklist?.facts?.[id]?.recheck,checklist?.manual?.[id]?.at,
+      ...clarification.effects.filter(e=>e.id===id).map(e=>[e.questionId,e.status])]);
     items.push(apply(item,basis));
     delete item.current;
   }
@@ -231,19 +275,49 @@ function project(context,record) {
     outstanding.find(i=>i.id==="customerSignoff");
   const next=!closed && (!resolved(approval) ? approval : priorConsent || outstanding[0]);
   const plan={version:digest([snapshot,record.revision]),editable,impacts:impacts.map(i=>({...i,source:sourceName(i.source)})),
+    questions:clarification.questions,impactAnalysis:context.simulation ? [] : impactAnalysis(work,signals),
     next:next ? {stage:next.stage,id:next.id,label:next.label,reason:next.reason.split(". ")[0]} : null,
     stages:sections,completed:items.filter(resolved).length,total:items.length,
     history:record.history.map(e=>({...e,label:t(...labels[e.id])}))};
   return {plan,bases};
 }
 
-// Only the decision endpoint writes. Keep metadata independent from workflow
-// and Smartsheet actions. A GET never creates a record or advances a task.
-export function executionPlan({row,store,input,...rest}) {
+// Decisions and clarifications share the same revision. No record is
+// created on GET. A change to the underlying request invalidates answers.
+export function executionState(row,store) {
   const key=EXECUTION_PREFIX+row.id;
   const old=store?.shared?.get(key);
   const number=String(row.ecnNumber).trim();
   const record=old?.number===number ? old : {number,revision:old?.revision || 0,manual:{},history:[]};
+  const scope=digest([row.id,number,row.ecnType,row.description,row.site,row.customer,row.itemNumber,row.itemDescription,
+    row.implementation,row.productType,row.fields?.filter(f=>["effective when","customer dependent?","customer depenant?","customer"].includes(clean(f.title))).map(f=>f.value)]);
+  const outdated=!!record.answers && Object.keys(record.answers).length>0 && record.answerScope!==scope;
+  return {key,number,record,scope,outdated,answers:outdated ? {} : record.answers || {}};
+}
+
+export function saveAnswers(state,store,plan,input) {
+  if (!plan.editable) throw new AiError(403,t("План доступен только для чтения.","This plan is read-only."));
+  if (!input || typeof input.version!=="string" || !input.answers || typeof input.answers!=="object" ||
+      Array.isArray(input.answers) || !Object.keys(input.answers).length ||
+      Object.keys(input).some(k=>!["answers","version"].includes(k))) invalid();
+  if (plan.version!==input.version) stale();
+  const {key,record,scope}=state;
+  const questions=new Map(plan.questions.map(q=>[q.id,q]));
+  const answers=Object.fromEntries(plan.questions.filter(q=>q.value).map(q=>[q.id,q.value]));
+  for (const [id,value] of Object.entries(input.answers)) {
+    const q=questions.get(id);
+    if (!q || (value!=="" && !q.options.some(o=>o.value===value))) invalid();
+    if (value==="") delete answers[id];
+    else answers[id]=value;
+  }
+  store.shared.update(key,latest=>{
+    if ((latest?.revision || 0)!==record.revision) stale();
+    return {...record,revision:record.revision+1,answers,answerScope:scope};
+  });
+}
+
+export function executionPlan({row,store,input,state,...rest}) {
+  const {key,record,number}=state;
   const list=store?.getMeta(CHECKLIST_PREFIX+row.id);
   const checklist=list?.number===number ? list : null;
   const conversations=conversationsFor(row,rest.conversationOptions,checklist?.assignments);
@@ -265,7 +339,7 @@ export function executionPlan({row,store,input,...rest}) {
     const entry={id:action,decision,reason:reason.trim(),at};
     if (decision==="reset") delete manual[action];
     else manual[action]={...entry,basis:bases.get(action)};
-    return {number,revision:record.revision+1,manual,history:[entry,...record.history].slice(0,100)};
+    return {...record,revision:record.revision+1,manual,history:[entry,...record.history].slice(0,100)};
   });
   return project(context,saved).plan;
 }

@@ -8,6 +8,8 @@ const confidence = {
   manual:t("Нужна проверка", "Needs review"),
 };
 const states = {
+  unknown:t("Нет данных","Unknown"),
+  conflict:t("Противоречие","Conflict"),
   blocked:t("Заблокировано","Blocked"),
   required:t("Требуется", "Required"),
   pending:t("В ожидании", "Pending"),
@@ -239,6 +241,130 @@ function decisionControls(item,ctx) {
   return controls;
 }
 
+// One entry per area, including areas with insufficient evidence. These
+// details link to actual plan items only — unknowns are not new tasks.
+function impactAnalysis(plan,reveal,ctx) {
+  const box=node("div",null,"guide-analysis");
+  const core=new Set(["planning","purchasing","drawings","packagingSpec","packagingSpecApproval",
+    "spec","customerNotification","bom","costRoll","inspection"]);
+  const steps=new Set(plan.stages.flatMap(s=>s.items.map(i=>i.id)));
+  const more=fold("", "guide-more");
+  more.open=ctx.more?.open ?? false;
+  ctx.more=more;
+  const rows=new Map();
+  let hidden=0;
+  box.append(node("strong",t("Влияние изменения","Impact analysis")));
+  for (const item of plan.impactAnalysis) {
+    const state=Object.hasOwn(states,item.status) ? item.status : "unknown";
+    const row=fold("", "guide-area");
+    row.dataset.area=item.id;
+    row.open=ctx.areas?.get(item.id)?.open ?? false;
+    rows.set(item.id,row);
+    row.firstElementChild.append(node("span",item.label),badge(states[state],state));
+    const detail=node("div");
+    if (item.departments?.length) detail.append(node("strong",item.departments.join(", ")));
+    if (item.reason) detail.append(node("div",item.reason));
+    const source=[frequency(item),...(item.sources || [])].filter(Boolean).join(" · ");
+    if (source) detail.append(node("div",source,"guide-note"));
+    if (steps.has(item.id))
+      detail.append(button(t("К шагу плана ↓","Go to step ↓"),()=>reveal(item.id),"guide-jump"));
+    row.append(detail);
+    if (core.has(item.id) || ["required","pending","conflict","likely"].includes(state)) box.append(row);
+    else { more.append(row); hidden++; }
+  }
+  ctx.areas=rows;
+  if (hidden) {
+    more.firstElementChild.textContent=t("Другие направления","Other areas")+" · "+hidden;
+    box.append(more);
+  }
+  return box;
+}
+
+function questions(plan,ctx) {
+  const list=plan.questions;
+  const answered=list.filter(q=>q.value).length;
+  const box=fold("","guide-questions");
+  const heading=node("span");
+  heading.append(node("strong",t("Уточнения · по желанию","Clarifying questions · optional")));
+  const next=list.find(q=>!q.value);
+  if (next) heading.append(node("span",next.label,"guide-note guide-question-preview"));
+  box.firstElementChild.append(heading,node("span",answered+" / "+list.length,"guide-count"));
+  box.open=ctx.answers.size>0 || (ctx.questions?.open ?? false);
+  ctx.questions=box;
+  const fields=new Map();
+  const issue=node("div",null,"guide-error");
+  issue.setAttribute("role","alert");
+  const bar=node("div",null,"guide-buttons");
+  let stale=false;
+  function update() {
+    save.disabled=stale || !ctx.answers.size;
+    discard.disabled=!ctx.answers.size;
+    for (const [id,{select,baseline}] of fields) {
+      baseline.hidden=!ctx.answers.has(id);
+      select.dataset.changed=String(!baseline.hidden);
+    }
+  }
+  const save=button(t("Пересчитать план","Recalculate plan"),async()=>{
+    if (ctx.saving || stale || !ctx.answers.size) return;
+    issue.replaceChildren();
+    const answers=Object.fromEntries([...ctx.answers].map(([id,draft])=>[id,draft.value]));
+    save.disabled=discard.disabled=true;
+    for (const field of fields.values()) field.select.disabled=true;
+    const error=await ctx.submit("answers",{answers});
+    if (!error) return;
+    if (error==="reload") {
+      stale=true;
+      issue.append(node("div",t("Обнови план и проверь ответы перед повторным сохранением.",
+        "Refresh the plan and review your answers before saving again.")),button(t("Обновить план","Refresh plan"),ctx.load));
+    } else issue.textContent=error;
+    for (const field of fields.values()) field.select.disabled=false;
+    update();
+  },"guide-answer-save");
+  const discard=button(t("Сбросить правки","Discard edits"),()=>{
+    if (ctx.saving) return;
+    ctx.answers.clear();
+    for (const {select,original} of fields.values()) select.value=original;
+    if (!stale) issue.replaceChildren();
+    update();
+  });
+  box.append(node("div",t("Все вопросы необязательны. Ответы уточняют только рекомендации JARVIS по этой ECN. Назначения в Smartsheet останутся прежними.",
+    "Every question is optional. Answers only refine JARVIS guidance for this ECN. Smartsheet assignments stay unchanged."),"guide-note"));
+  for (const q of list) {
+    const label=node("label",null,"guide-question");
+    const text=node("span");
+    text.append(node("strong",q.label));
+    if (q.why) text.append(node("span",q.why,"guide-note"));
+    const select=node("select");
+    select.dataset.question=q.id;
+    const options=[{value:"",label:t("Неизвестно","Unknown")},...q.options.filter(o=>o.value)];
+    const optionLabel=value=>options.find(o=>o.value===value)?.label;
+    for (const option of options) {
+      const el=node("option",option.label);
+      el.value=option.value;
+      select.append(el);
+    }
+    const original=q.value || "";
+    const baseline=node("span",t("Сохранено · ","Saved · ")+optionLabel(original),"guide-note guide-baseline");
+    text.append(baseline);
+    fields.set(q.id,{select,original,baseline});
+    select.value=ctx.answers.get(q.id)?.value ?? original;
+    select.disabled=!plan.editable;
+    select.addEventListener("change",()=>{
+      if (select.value===original) ctx.answers.delete(q.id);
+      else ctx.answers.set(q.id,{value:select.value,description:q.label+" · "+optionLabel(select.value)});
+      update();
+    });
+    label.append(text,select);
+    box.append(label);
+  }
+  if (plan.editable) {
+    bar.append(save,discard);
+    box.append(issue,bar);
+  }
+  update();
+  return box;
+}
+
 function planSummary(plan,body,targets,ctx) {
   const summary=node("div",null,"guide-line guide-progress");
   const bar=node("progress");
@@ -267,7 +393,7 @@ function planSummary(plan,body,targets,ctx) {
       "customerNotificationApproval","customerNotification","customerSignoff"];
     const pending=plan.stages.flatMap(s=>s.items).filter(i=>focus.includes(i.id) && i.id!==next.id &&
       (i.recheck || !["completed","notRequired","blocked"].includes(i.status)));
-    if (pending.length) {
+    if (pending.length && !plan.impactAnalysis?.length) {
       const overview=node("div",null,"guide-overview");
       overview.append(node("strong",t("Проверки и документы","Reviews and documents")));
       for (const item of pending.sort((a,b)=>focus.indexOf(a.id)-focus.indexOf(b.id))) {
@@ -279,6 +405,8 @@ function planSummary(plan,body,targets,ctx) {
       body.append(overview);
     }
   }
+  if (plan.questions?.length) body.append(questions(plan,ctx));
+  if (plan.impactAnalysis?.length) body.append(impactAnalysis(plan,reveal,ctx));
   if (plan.impacts?.length) {
     const factors=node("div",null,"guide-impacts");
     for (const {label,source,quote,conditional} of plan.impacts) {
@@ -338,7 +466,8 @@ function planStages(data,body,targets,approvalUrl,ctx) {
   if (data.report) {
     const links=node("div",null,"guide-line");
     links.append(link(t("Матрица действий ↗","Action matrix ↗"),"/jarvis/action-matrix"),
-      link(t("Разбор архива ↗","Archive findings ↗"),"/jarvis/guidance"));
+      link(t("Разбор архива ↗","Archive findings ↗"),"/jarvis/guidance"),
+      link(t("Проверка прогнозов ↗","Backtesting ↗"),"/jarvis/backtest"));
     body.append(node("div",t("В статистику входят только зафиксированные действия. Отсутствие записи не исключает шаг.",
       "Counts reflect documented actions only. A missing record does not rule out a step."),"guide-note"),links);
   }
@@ -397,7 +526,7 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
   const same=previous?.dataset.rowId===rowId && previous.dataset.number===number;
   // Keep the draft during background updates. The server compares the original
   // version on save, and a changed version requires the user to review again.
-  if (same && prior?.edits.size) return previous;
+  if (same && (prior?.edits.size || prior?.answers.size)) return previous;
   const panel=fold(title,"guidance");
   panel.dataset.guide=key;
   panel.dataset.rowId=rowId;
@@ -409,7 +538,8 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
   panel.append(slot);
   const lang="?lang="+language;
   const path="/api/guidance/"+encodeURIComponent(rowId);
-  const ctx={open:new Map(),edits:new Map(),saving:false,send,load};
+  const ctx={open:new Map(),edits:new Map(),answers:new Map(),saving:false,submit,load,
+    send:(action,decision,reason)=>submit("decision",{action,decision,reason})};
   sessions.set(panel,ctx);
   let plan;
   function remember(view) {
@@ -424,12 +554,22 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
     if (data.rowId!==rowId || data.number!==number || !data.route || !Array.isArray(data.actions)) throw new Error();
     plan=data.executionPlan;
     remember(slot);
-    const body=content(data,approvals ? "/approvals?row="+encodeURIComponent(rowId) : null,ctx);
-    panel.children[0].textContent=plan ? t("План выполнения ECN","ECN execution plan") : title;
-    ctx.currentStage=plan?.next?.stage;
     notice.replaceChildren();
     notice.removeAttribute("data-error");
     if (message) notice.append(node("div",message));
+    // A refreshed row may no longer ask the same questions. Never send
+    // answers for removed options. Keep the old text visible for review.
+    for (const [id,draft] of ctx.answers) {
+      const q=plan?.questions?.find(q=>q.id===id);
+      if (q && draft.value===(q.value || "")) ctx.answers.delete(id);
+      else if (!plan?.editable || !q || (draft.value && !q.options.some(o=>o.value===draft.value))) {
+        notice.append(node("div",t("Ответ больше недоступен. Черновик · ","Answer unavailable. Previous draft · ")+draft.description));
+        ctx.answers.delete(id);
+      }
+    }
+    const body=content(data,approvals ? "/approvals?row="+encodeURIComponent(rowId) : null,ctx);
+    panel.children[0].textContent=plan ? t("План выполнения ECN","ECN execution plan") : title;
+    ctx.currentStage=plan?.next?.stage;
     for (const [id,draft] of ctx.edits) {
       if (!plan?.editable || !plan.stages.some(stage=>stage.items.some(i=>i.id===id && i.editable))) {
         notice.append(node("div",t("Шаг больше недоступен. Черновик · ","Step unavailable. Previous draft · ")+draft.input.value));
@@ -438,25 +578,33 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
     }
     slot.replaceChildren(notice,body);
   }
-  async function send(action,decision,reason) {
+  async function submit(kind,input) {
     if (ctx.saving || !plan?.version) return "reload";
     ctx.saving=true;
     slot.setAttribute("aria-busy","true");
     try {
-      const response=await fetch(path+"/decision"+lang,{
+      const response=await fetch(path+"/"+kind+lang,{
         method:"POST",headers:{"X-ECN-UI":"1","Content-Type":"application/json"},
-        body:JSON.stringify({action,decision,reason,version:plan.version}),
+        body:JSON.stringify({...input,version:plan.version}),
         signal:AbortSignal.timeout(25000)
       });
-      if (response.status===400) return t("Проверь причину отметки и повтори попытку.","Check the reason and try again.");
+      if (response.status===400) return kind==="answers" ? t("Проверь ответы и обнови план.","Check your answers and refresh the plan.") :
+        t("Проверь причину отметки и повтори попытку.","Check the reason and try again.");
       if (!response.ok) return "reload";
       const data=await response.json();
-      if (data.rowId!==rowId || data.number!==number || !data.executionPlan) return "reload";
+      if (data.rowId!==rowId || data.number!==number || !data.executionPlan || !data.route || !Array.isArray(data.actions)) return "reload";
       ctx.saving=false;
-      ctx.edits.delete(action);
-      show(data,t("План обновлён. ","Plan updated. ")+decisionNames[decision]+".");
-      const current=[...(slot.querySelectorAll?.("[data-guide-action]") || [])].find(step=>step.dataset.guideAction===action);
-      current?.firstElementChild.focus({preventScroll:true});
+      if (kind==="answers") {
+        ctx.answers.clear();
+        ctx.questions.open=false;
+        show(data,t("Ответы сохранены. Рекомендации и план пересчитаны.","Answers saved. Guidance and plan recalculated."));
+        ctx.questions?.firstElementChild.focus({preventScroll:true});
+      } else {
+        ctx.edits.delete(input.action);
+        show(data,t("План обновлён. ","Plan updated. ")+decisionNames[input.decision]+".");
+        const current=[...(slot.querySelectorAll?.("[data-guide-action]") || [])].find(step=>step.dataset.guideAction===input.action);
+        current?.firstElementChild.focus({preventScroll:true});
+      }
       return "";
     } catch { return "reload"; }
     finally {
@@ -474,7 +622,7 @@ export function guidancePanel(rowId, number, {previous, version, approvals = fal
       if (!response.ok) throw new Error();
       const data=await response.json();
       ctx.saving=false;
-      show(data,ctx.edits.size ? t("План обновлён. Проверь новые данные и черновик.","Plan refreshed. Review the new data and your draft.") :
+      show(data,ctx.edits.size || ctx.answers.size ? t("План обновлён. Проверь новые данные и черновик.","Plan refreshed. Review the new data and your draft.") :
         event && plan ? t("План обновлён.","Plan refreshed.") : "");
       if (event) slot.querySelector?.(".guide-refresh")?.focus({preventScroll:true});
     } catch {

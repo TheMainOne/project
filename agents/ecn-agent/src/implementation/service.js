@@ -7,6 +7,8 @@ import { buildImplementationStudy, exampleMatches, implementationCard, indexStud
   revision, sourceFilters } from "./analysis.js";
 import { createImplementationReader } from "./reader.js";
 import { buildGuidanceStudy } from "../guidance/study.js";
+import { withBacktest } from "../guidance/backtest.js";
+import { activeCoordinatorRules } from "../routing/coordinator.js";
 import { conversationsFor } from "../communication/outcomes.js";
 import { policyMode } from "../core/policy-engine.js";
 
@@ -135,8 +137,14 @@ export function createImplementationService({config,store,reader,now=Date.now,fo
         if (["approved","rejected"].includes(event.status) && index.get(event.key)?.signature!==event.signature)
           log.push({...event,status:"stale",reason:"",at:next.at});
       }
-      const guidance=source.guidanceStudy && buildGuidanceStudy(result,{version,official:head.official,
-        sections:source.official().sections,sheetId:config.sheetId,archiveSheetId:config.archiveSheetId,now:now()});
+      let guidance;
+      if (source.guidanceStudy) {
+        const kb=source.official();
+        const studyForGuidance=buildGuidanceStudy(result,{version,official:head.official,
+          sections:kb.sections,sheetId:config.sheetId,archiveSheetId:config.archiveSheetId,now:now()});
+        guidance=await withBacktest(studyForGuidance,result.rows,{kb,signal,
+          coordinator:activeCoordinatorRules(config,head.official),onProgress:progress=>{check();job=progress;}});
+      }
       const sameGuidance=!guidance || (await source.guidanceStudy())?.signature===guidance.signature;
       if (await archive.version(signal)!==version) stale();
       check();

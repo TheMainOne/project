@@ -127,6 +127,8 @@ function showSystem(status) {
   el("guidance-link").textContent=ui("Разбор архива","Archive findings");
   el("action-matrix-link").hidden=!status.implementationEnabled;
   el("action-matrix-link").textContent=ui("Матрица действий","Action matrix");
+  el("backtest-link").hidden=!status.implementationEnabled;
+  el("backtest-link").textContent=ui("Качество прогнозов","Backtesting");
   el("implementation-link").hidden=!status.implementationEnabled;
   el("implementation-link").textContent=ui("Обучение 4.0","Intelligent Learning 4.0");
   el("implementation-monitor-link").hidden=!status.implementationMonitorEnabled;

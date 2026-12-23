@@ -50,7 +50,7 @@ function compatible(record) {
   return correctVariant && meanings.get(Math.min(...pair)).test(record.title);
 }
 
-function variant(row,text) {
+export function variant(row,text) {
   // A buyer's name, customer-dependent flag or a "customer drawing" is
   // insufficient to establish the product classification.
   const item = clean([row.productType,row.itemDescription,text].join(" "));
@@ -145,7 +145,7 @@ function candidates(row,text) {
 
 export function matrixGuidance(row,sections) {
   const catalog = matrixCatalog(sections);
-  const text = clean(row.description);
+  const text = clean(String(row.description ?? "").split(/^\s*(?:>|from:|от:|on .+ wrote:|-{2,}\s*(?:original message|forwarded))/imu,1)[0]);
   const questions = [];
   const none = message => ({matches:[],departments:[],manual:true,questions:[message]});
   if (!catalog.length) return none(t("Проверь доступность DWKID-7206 в базе знаний.","Check that DWKID-7206 is available in the knowledge base."));
@@ -155,6 +155,9 @@ export function matrixGuidance(row,sections) {
   const literal = catalog.filter(record=>key(record.title)===key(text));
   const scope = variant(row,text);
   const hits = literal.length ? new Map() : candidates(row,text);
+  if (row.clarifiedPackaging===true && !hits.has(30)) hits.set(30,{quote:"",weak:false});
+  if (row.clarifiedVendor===true && !hits.has(20)) hits.set(20,{quote:"",weak:false});
+  if (row.clarifiedVendor===false && hits.get(20)?.weak) hits.delete(20);
   const selected = literal.map(record=>({...record,quote:text,confidence:"exact"}));
   const conditional = negation.test(text) || /[?？]/u.test(text);
   const exception = ["inspection-release","inspection-flag","inspection-check","cgs-new","cgs-check"].includes(topic.id);
@@ -172,7 +175,7 @@ export function matrixGuidance(row,sections) {
     }
   }
   if (missing.length) questions.push(t("Проверь строки DWKID-7206 ","Check DWKID-7206 rows ")+missing.join(", ")+".");
-  const clarifyAdhesive = adhesive.test(text) && !packaging.test(text) && !hits.has(18);
+  const clarifyAdhesive = row.clarifiedPackaging==null && adhesive.test(text) && !packaging.test(text) && !hits.has(18);
   if (clarifyAdhesive) questions.push(t(
     "Меняется клей в упаковке или в самом изделии? Проверь влияние на форму, посадку и функцию изделия.",
     "Is the adhesive used in the packaging or in the product itself? Check the effect on form, fit and function."));

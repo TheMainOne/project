@@ -51,7 +51,7 @@ function people(departments,groups,choices,cohort,info) {
   return result;
 }
 
-export function preApproval({row,info,cohort,matrix,decision,detail,groups,warnings}) {
+export function preApproval({row,info,cohort,matrix,decision,detail,groups,warnings,departmentsOnly=false}) {
   const votes=rankedRoutes(cohort.rows), top=votes[0];
   const memory=detail?.memory;
   const corrected=["case","rule"].includes(memory?.status) && memory.record?.active;
@@ -111,7 +111,9 @@ export function preApproval({row,info,cohort,matrix,decision,detail,groups,warni
       "No single route is established. Compare the alternatives and conditions.");
   }
   if (verified && !hold && !corrected) choices=plan.choices;
-  const contacts=people(departments,groups,choices,cohort,info);
+  // Backtesting compares department sets. Personal assignments are deliberately
+  // unavailable at intake and must not turn every historical route into a hold.
+  const contacts=departmentsOnly ? [] : people(departments,groups,choices,cohort,info);
   if (!confirmed && (!verified || matrix.matches.length)) warnings.push(...matrix.questions);
   if (departments.length && clean(row.status)==="initial review") {
     if (assigned.some(a=>!departments.includes(a.department))) {
@@ -119,7 +121,7 @@ export function preApproval({row,info,cohort,matrix,decision,detail,groups,warni
       warnings.push(t("Состав в Smartsheet отличается. Сохрани уже назначенных людей до проверки.",
         "Smartsheet assignments differ. Keep existing contacts until reviewed."));
     }
-    if (contacts.length<departments.length) {
+    if (!departmentsOnly && contacts.length<departments.length) {
       manual=true;
       warnings.push(t("Для отделов без имени выбери ответственного по площадке в форме согласования.",
         "Select site approvers in the approval form where no person is listed."));

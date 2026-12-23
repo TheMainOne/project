@@ -199,6 +199,7 @@ export function createKnowledgeRuntime(store) {
           if (!study || guidance.official!==head.official || guidance.version!==study.version ||
               guidance.cases?.length!==study.totals.valid || !guidance.cases.length) throw unavailable();
           expected.guidanceStudy=head.guidanceStudy ?? {$exists:false};
+          if (guidance.backtest) expected.coordinatorRoutes=head.coordinatorRoutes ?? {$exists:false};
           changes.guidanceStudy=await store.putJson(guidance);
           const saved=await store.json(changes.guidanceStudy);
           if (saved.signature!==guidance.signature || saved.format!==1) throw unavailable();

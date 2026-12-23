@@ -82,6 +82,7 @@ const effects={
     "JARVIS will stop applying this suggestion and keep the decision history."),
 };
 const phases={
+  backtest:t("Проверяю прогнозы по закрытым ECN","Testing predictions on closed ECNs"),
   rows:t("Читаю ECN Archive","Reading ECN Archive"),discussions:t("Читаю обсуждения и ответы","Reading conversations and replies"),
   analysis:t("Сопоставляю действия и отметки","Comparing actions and review flags"),saving:t("Сохраняю результаты","Saving results"),
 };

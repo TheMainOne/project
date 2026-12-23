@@ -175,7 +175,7 @@ test("execution plan opens the current stage, jumps to the next step and links t
   assert.equal(step(panel,"planning").firstElementChild.focused,true);
   assert.equal(step(panel,"planning").scrolled,true);
   assert.deepEqual(panel.all("a").map(a=>a.href),["/approvals?row=11001","https://app.smartsheet.com/sheets/ABC?rowId=1",
-    "/jarvis/action-matrix?case=A%20%26%20B","/jarvis/action-matrix","/jarvis/guidance"]);
+    "/jarvis/action-matrix?case=A%20%26%20B","/jarvis/action-matrix","/jarvis/guidance","/jarvis/backtest"]);
   assert.equal(fetch.mock.callCount(),1);
 });
 
@@ -292,8 +292,118 @@ test("final verification can only be completed and reset, never waived",async ct
   assert.deepEqual(choices(),["Отметить выполненным","Вернуть автоопределение"]);
 });
 
+function assessment(version="p1") {
+  const data=execution(version);
+  const options=[{value:"yes",label:"Yes"},{value:"no",label:"No"}];
+  data.executionPlan.questions=[
+    {id:"supplier",label:"Supplier change?",why:"Affects Purchasing",value:"",options},
+    {id:"pgs",label:"Revise PGS?",why:"Review signatures",value:"yes",options},
+    {id:"dimensions",label:"Size change?",why:"Check carton",value:"no",options},
+  ];
+  data.executionPlan.impactAnalysis=[
+    {id:"planning",label:"Planning",status:"check",reason:"<strong>Verify</strong>",sources:["DWKID-7206"],count:6,total:8},
+    {id:"bom",label:"BOM",status:"unknown",reason:"Insufficient evidence"},
+    {id:"verifySap",label:"Check SAP",status:"conflict",reason:"Disagree"},
+    {id:"poText",label:"PO text",status:"unknown"},
+  ];
+  return data;
+}
+const area=(panel,id)=>panel.all("details").find(d=>d.dataset.area===id);
+const input=(panel,id)=>panel.all("select").find(s=>s.dataset.question===id);
+function choose(panel,id,value) {
+  const el=input(panel,id);
+  assert.ok(!el.disabled);
+  el.value=value;
+  el.events.change();
+}
+
+test("impact display separates unknowns and conflicts, reveals an actual step, folds other areas",async ctx=>{
+  mock(ctx,()=>assessment());
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  assert.match(panel.textContent,/Влияние изменения/);
+  assert.equal(panel.all("button").some(b=>b.className==="guide-shortcut"),false);
+  assert.match(area(panel,"planning").textContent,/6 из 8/);
+  assert.match(area(panel,"planning").textContent,/<strong>Verify<\/strong>/);
+  assert.match(area(panel,"bom").textContent,/Нет данных/);
+  assert.equal(area(panel,"bom").all("button").length,0);
+  assert.match(area(panel,"verifySap").textContent,/Противоречие/);
+  const more=panel.all("details").find(d=>d.className==="guide-more");
+  assert.equal(more.open,false);
+  assert.deepEqual(more.all("details").slice(1),[area(panel,"poText")]);
+  click(area(panel,"planning"),"guide-jump");
+  assert.equal(step(panel,"planning").open,true);
+});
+
+test("batch answers submit changed fields including clears once, refresh route and retain a separate decision draft",async ctx=>{
+  const gate=Promise.withResolvers();
+  const fetch=mock(ctx,(_url,opts)=>opts.method==="POST"?gate.promise:assessment());
+  const panel=guidancePanel(rowId,number,{version:"row1"});
+  await settle();
+  assert.equal(input(panel,"pgs").value,"yes");
+  choose(panel,"pgs","");
+  assert.equal(guidancePanel(rowId,number,{version:"row2",previous:panel}),panel);
+  choose(panel,"supplier","yes");
+  click(step(panel,"planning"),"Отметить выполненным");
+  panel.all("textarea")[0].value="Keep this explanation";
+  const save=click(panel,"guide-answer-save");
+  assert.equal(input(panel,"supplier").disabled,true);
+  assert.equal(fetch.mock.callCount(),2);
+  const [url,opts]=fetch.mock.calls[1].arguments;
+  assert.equal(url,"/api/guidance/"+rowId+"/answers?lang=ru");
+  assert.equal(opts.headers["X-ECN-UI"],"1");
+  assert.equal(opts.headers["Content-Type"],"application/json");
+  assert.deepEqual(JSON.parse(opts.body),{version:"p1",answers:{supplier:"yes",pgs:""}});
+  const result=assessment("p2");
+  result.route.departments=["Quality","New department"];
+  result.executionPlan.impactAnalysis[0].status="required";
+  result.executionPlan.questions[0].value="yes";
+  result.executionPlan.questions[1].value="";
+  gate.resolve(result);
+  await save;
+  assert.equal(panel.all("textarea")[0].value,"Keep this explanation");
+  assert.match(panel.textContent,/New department/);
+  assert.match(area(panel,"planning").textContent,/Требуется/);
+  assert.match(panel.textContent,/Ответы сохранены/);
+  assert.equal(input(panel,"supplier").value,"yes");
+  assert.equal(panel.all("button").find(b=>b.className==="guide-answer-save").disabled,true);
+});
+
+test("answer conflict preserves the draft, asks to refresh, displays the saved value and drops unavailable fields",async ctx=>{
+  const fetch=mock(ctx,()=>assessment());
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  choose(panel,"supplier","yes");
+  choose(panel,"pgs","");
+  fetch.mock.mockImplementationOnce(async()=>({ok:false,status:409}));
+  await click(panel,"guide-answer-save");
+  assert.match(panel.textContent,/проверь ответы/);
+  assert.equal(panel.all("button").find(b=>b.className==="guide-answer-save").disabled,true);
+  const fresh=assessment("p9");
+  fresh.executionPlan.questions[0].value="no";
+  fresh.executionPlan.questions.splice(1,1);
+  fetch.mock.mockImplementationOnce(async()=>({ok:true,json:()=>fresh}));
+  await click(panel,"guide-refresh");
+  assert.match(panel.textContent,/Сохранено · No/);
+  assert.match(panel.textContent,/Черновик · Revise PGS/);
+  assert.equal(input(panel,"supplier").value,"yes");
+  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[1].method || "GET"),["GET","POST","GET"]);
+  await click(panel,"guide-answer-save");
+  assert.deepEqual(JSON.parse(fetch.mock.calls[3].arguments[1].body),{version:"p9",answers:{supplier:"yes"}});
+});
+
+test("a read-only plan has disabled questions and no submit button",async ctx=>{
+  const data=assessment();
+  data.executionPlan.editable=false;
+  mock(ctx,()=>data);
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  assert.ok(panel.all("select").every(s=>s.disabled));
+  assert.equal(panel.all("button").some(b=>b.className==="guide-answer-save"),false);
+});
+
 test("English execution and decision controls use the same selected request language",async ctx=>{
-  const fetch=mock(ctx,()=>execution());
+  const fetch=mock(ctx,()=>assessment());
   document.documentElement={lang:"en"};
   // Load the same browser module with a separate i18n instance, as on a page reload.
   const hooks=registerHooks({
@@ -306,7 +416,8 @@ test("English execution and decision controls use the same selected request lang
   finally { hooks.deregister(); }
   const panel=english.guidancePanel(rowId,number);
   await settle();
-  for (const s of ["ECN execution plan","Next step","Supplier · check","Case history","Action matrix","Blocked"])
+  for (const s of ["ECN execution plan","Next step","Supplier · check","Case history","Action matrix","Blocked",
+    "Backtesting","Impact analysis","Clarifying questions","Unknown","Recalculate plan","optional"])
     assert.ok(panel.textContent.includes(s),s);
   click(step(panel,"planning"),"Mark complete");
   assert.match(panel.textContent,/Nothing will be sent to Smartsheet/);
@@ -316,5 +427,8 @@ test("English execution and decision controls use the same selected request lang
   panel.all("textarea")[0].value="Not applicable";
   await click(panel,"Save");
   assert.match(panel.textContent,/Plan updated. Excluded/);
-  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[0]),["/api/guidance/11001?lang=en","/api/guidance/11001/decision?lang=en"]);
+  choose(panel,"supplier","no");
+  await click(panel,"guide-answer-save");
+  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[0]),["/api/guidance/11001?lang=en","/api/guidance/11001/decision?lang=en",
+    "/api/guidance/11001/answers?lang=en"]);
 });
