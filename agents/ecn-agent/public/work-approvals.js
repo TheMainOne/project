@@ -21,6 +21,48 @@ function fold(title,expanded=false) {
   box.append(el("summary",title));
   return box;
 }
+
+// Both tabs show the same checked proposal. Archive votes are evidence only,
+// never form defaults. Use text nodes for all ECN, file and model content.
+export function routeCheckPanel(check,choices) {
+  const confirmed=check.status==="confirmed";
+  const panel=el("section","","route-check");
+  const header=el("div","","between wrap");
+  const status=confirmed ? t("Маршрут проверен","Route checked") : check.status==="review" ?
+    t("Нужна ручная проверка","Manual review needed") : t("Маршрут не подтверждён","Unverified route");
+  header.append(el("h3",t("Предварительное согласование · Pre-Approval","Pre-Approval")),
+    el("span",status,"tag "+(confirmed?"green":"orange")));
+  panel.append(header);
+  const list=el("div","","row wrap route-departments");
+  if (confirmed || check.status==="review") for (const c of choices || []) {
+    list.append(el("span",[c.department,c.email].filter(Boolean).join(" · "),"flag "+(confirmed?"blue":"orange")));
+  }
+  if (list.childElementCount) panel.append(list);
+  if (check.reason) panel.append(el("p",check.reason,"preserve"));
+  if (check.modelMismatch) panel.append(el("p",t("Предложение ИИ изменилось после проверки. Сверь основания перед отправкой.",
+    "The check changed the AI proposal. Review the evidence before sending."),"route-review"));
+  if (!confirmed) panel.append(el("p",t("Сверь основание и выбери получателей вручную.","Check the evidence and choose recipients manually."),"route-review"));
+  const history=check.history;
+  if (check.evidence?.length || history) {
+    const proof=el("details");
+    const text=t("Основания проверки","Verification evidence");
+    const stats=history?.eligible ? t(" · ECN с подтверждённым маршрутом "," · ECNs with verified routes ")+history.confirmed+"/"+history.eligible :
+      history ? t(" · Нет сопоставимых ECN"," · No similar ECNs") : "";
+    proof.append(el("summary",text+stats));
+    for (const line of check.evidence || []) proof.append(el("p",line));
+    if (history?.routes?.length) {
+      proof.append(el("strong",history.strong ? t("Маршруты похожих ECN","Routes for similar ECNs") :
+        t("Архивные маршруты для сравнения","Archive routes for comparison")));
+      if (history.basis) proof.append(el("p",history.basis));
+      for (const route of history.routes) {
+        const examples=(route.examples || []).map(n=>"ECN "+n);
+        proof.append(el("p",[route.departments.join(", "),route.count,...examples].join(" · ")));
+      }
+    }
+    panel.append(proof);
+  }
+  return panel;
+}
 async function api(path,body) {
   const res=await fetch("/api/approvals"+path,body===undefined ? {cache:"no-store"} : {
     method:"POST",headers:{"X-ECN-UI":"1","Content-Type":"application/json"},body:JSON.stringify(body)
@@ -59,8 +101,14 @@ function directoryName(group,value) {
 function compact(editor,data,route) {
   const {form,extra,entries}=editor;
   const count=el("span","","count");
-  const intro=heading(t("Согласующие","Approvers"),count);
+  const intro=heading(data.plan?.routeCheck ? t("Выбранные получатели","Selected recipients") : t("Согласующие","Approvers"),count);
   intro.append(el("p",t("Проверь отделы и выбери получателей.","Check the departments and select the recipients.")));
+  if (data.plan?.routeCheck) {
+    const assigned=data.groups.filter(group=>group.current).map(group=>group.department);
+    if (assigned.length) intro.append(el("p",t("Назначено в Smartsheet · ","Assigned in Smartsheet · ")+assigned.join(", ")));
+    if (data.memory?.record && (data.memory.status!=="review" || data.memory.record.kind==="case"))
+      intro.append(el("p",t("В форме учтена сохранённая поправка. Сверь её с рекомендацией.","This form includes a saved correction. Compare it with the suggestion.")));
+  }
   form.prepend(intro);
   const selected=el("span","","wa-selected");
   const add=extra.querySelector("summary");
@@ -285,6 +333,8 @@ export function mountApprovals(container,row,{onReady=()=>{},onSent=()=>{},uncon
     if (data.id!==row.id || data.number!==row.ecnNumber || !data.basis) throw new Error(t("Заявка изменилась. Открой её заново.","The ECN changed. Reopen it."));
     if (data.attempt?.state==="sent") return receipt(data.attempt);
     if (data.attempt?.state==="unconfirmed") return verifyPanel();
+    const check=data.plan?.routeCheck;
+    if (check && !["confirmed","review"].includes(check.status)) data={...data,plan:{...data.plan,choices:[]},learnedRoute:null};
     let recipientEdits=false;
     const edited=()=>{dirty=recipientEdits=true;queueMicrotask(ready);};
     const next=approvalEditor(data,{
@@ -304,22 +354,31 @@ export function mountApprovals(container,row,{onReady=()=>{},onSent=()=>{},uncon
       if (recipientEdits && !confirm(t("Заменить несохранённые изменения новым предложением?","Replace unsaved edits with a new suggestion?"))) return;
       return run(async()=>render(await api(path+"/analyze",input)));
     };
-    const details=fold(t("Маршрут и обоснование","Route and evidence"),!data.plan || !!data.plan.error ||
-      !!data.plan.questions?.length || ["NEEDS_HUMAN_REVIEW","BLOCKED","NEEDS_REVISION"].includes(data.plan.review?.status));
+    const details=fold(check ? t("Вопросы и источники","Questions and sources") : t("Маршрут и обоснование","Route and evidence"),
+      !data.plan || !!data.plan.error || !check && (!!data.plan.questions?.length ||
+      ["NEEDS_HUMAN_REVIEW","BLOCKED","NEEDS_REVISION"].includes(data.plan.review?.status)));
     details.classList.add("panel");
     if (data.notice) details.append(el("p",data.notice));
     if (data.routing) details.append(routingPanel(data,{onEdit:()=>{dirty=true;},onAnalyze:analyze}));
     else {
-      if (data.plan?.note) details.append(el("p",data.plan.note));
-      const suggest=button(data.busy?t("Идёт анализ…","Analyzing…"):t("Подобрать по базе знаний","Suggest from knowledge base"),()=>analyze({}));
-      suggest.disabled=!!(data.busy||data.notice);
-      details.append(suggest);
+      if (check) {
+        for (const question of data.plan.questions || []) details.append(el("p",question));
+      } else if (data.plan?.note) details.append(el("p",data.plan.note));
+      if (!data.plan?.numberedAI && !row.intakeVersion) {
+        const suggest=button(data.busy?t("Идёт анализ…","Analyzing…"):t("Подобрать по базе знаний","Suggest from knowledge base"),()=>analyze({}));
+        suggest.disabled=!!(data.busy||data.notice);
+        details.append(suggest);
+      }
     }
     compact(next,data,details);
     if (data.precedents?.length) details.append(references(data.precedents));
     editor=next;
     dirty=blocked=false;
     content.replaceChildren(...(data.plan?[next.form,details]:[details,next.form]));
+    if (check) {
+      content.prepend(routeCheckPanel(check,data.plan.choices));
+      if (details.childElementCount===1) details.remove();
+    }
     if (data.busy) refreshTimer=setTimeout(()=>{
       if (live() && !busy && !dirty && !modal?.open && editor===next) void run(load);
     },3000);
@@ -334,7 +393,8 @@ export function mountApprovals(container,row,{onReady=()=>{},onSent=()=>{},uncon
     void run(load);
   }
   return {
-    hasDraft(){return dirty || Boolean(busy && editor);},
+    isBusy(){return busy || !!modal?.open;},
+    hasDraft(){return dirty || !!modal?.open || Boolean(busy && editor);},
     canLeave(){
       if (busy && editor) return false;
       return !dirty || confirm(t("Выйти без сохранения правок согласования?","Discard unsaved approval changes?"));

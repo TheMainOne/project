@@ -2,8 +2,7 @@ import { t, language } from "../i18n.js";
 import { APPROVALS } from "../smartsheet.js";
 import { loadOfficialKnowledge, emptyKnowledge } from "../ai/knowledge.js";
 import { clean, topicById } from "../rules/topics.js";
-import { activeCoordinatorRules, coordinatorDecision } from "../routing/coordinator.js";
-import { activeReviews, reviewedDecision } from "../rules/decisions.js";
+import { publishedDecision } from "../rules/decisions.js";
 import { matrixGuidance } from "./matrix.js";
 import { profile, compatibleStudy } from "./study.js";
 import { cohort, stepStats } from "./similar.js";
@@ -22,7 +21,7 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
   const clarification=simulation ? {row,questions:[],impacts:[],effects:[]} : clarify(row,state.answers,signals);
   row=clarification.row;
   const matrix=matrixGuidance(row,sections);
-  const info=profile(row);
+  const info=profile(row,decision);
   const answered=clarification.questions.filter(q=>q.value);
   const routeChanged=answered.some(q=>["productType","packaging","supplier"].includes(q.id));
   if (state.outdated) warnings.push(t("Изменилось содержание ECN. Проверь уточнения заново.",
@@ -53,7 +52,9 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
   const card={rowId:String(row.id),number:String(row.ecnNumber),report:!!study,topic:topicById(info.id)?.title[language()] || row.ecnType,
     scope:study ? (size ? similar.basis+" · " : "")+size+t(" аналогов из "," similar cases out of ")+study.cases.length+
       " · ECN Archive v"+study.version : "",route,actions,warnings:[...new Set(warnings)]};
-  card.executionPlan=executionPlan({row,card,kb,study,signals,info,store,enabled,input,conversationOptions,state,clarification,simulation});
+  const ai=simulation ? null : store?.intakeState?.(row.id)?.result;
+  if (ai) card.warnings.push(...ai.coverage,...ai.analysis.questions.map(q=>q.text));
+  card.executionPlan=executionPlan({row,card,kb,study,signals,info,store,enabled,input,conversationOptions,state,clarification,simulation,ai});
   return card;
 }
 
@@ -82,7 +83,7 @@ export async function guidanceFor(id,{config,store,approvals,followupIds},input,
     attachmentsLoaded:row.attachmentsLoaded!==false && store.getMeta("attachmentsSyncAt")===sync};
   let decision,detail;
   if (kb.version) {
-    decision=coordinatorDecision(row,activeCoordinatorRules(config,kb.version)) || reviewedDecision(row,activeReviews(config,kb.version));
+    decision=publishedDecision(row,config,kb.version,store.intakeState?.(id)?.result?.intake.resolution?.acceptance);
     if (clean(row.status)==="initial review" && approvals?.detail) {
       try {detail=approvals.detail(id);}
       catch { warnings.push(t("Открой согласования, чтобы проверить поправки и контакты.",

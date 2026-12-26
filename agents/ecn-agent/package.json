@@ -3,7 +3,9 @@
   "version": "0.9.2",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "start": "node --use-system-ca src/server.js",
     "kb:publish": "node --use-system-ca scripts/knowledge.js",
@@ -16,5 +18,9 @@
     "ops:preview": "node --use-system-ca scripts/operations.js --dry-run",
     "test": "node --test tests/*.test.js"
   },
-  "dependencies": {"mongodb": "^6.20.0"}
+  "dependencies": {
+    "@kenjiuno/msgreader": "1.29.0",
+    "mongodb": "^6.20.0",
+    "postal-mime": "4.3.0"
+  }
 }

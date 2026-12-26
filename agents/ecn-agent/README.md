@@ -2,6 +2,24 @@
 
 [Руководство на русском](README_RU.md) · [Local dashboard](http://127.0.0.1:4310)
 
+## AI review after numbering
+
+In **Overview** and **Approvals**, open **Verification evidence** under Pre-Approval. JARVIS checks the AI proposal against the request, attachment findings, applicable coordinator rules and the Pre-Approval section of the published matrix. Implementation Review and Completion Notification appear separately. The archive counts cover comparable requests with recorded approvals. Examples help explain or challenge a proposal. They cannot authorize a new role.
+
+When the evidence conflicts or the scope is unclear, review the proposal and select the recipients yourself. Existing assignments and your explicit corrections are preserved. Opening a current saved review repeats the checks locally. If the request or knowledge version has changed, run a new analysis before relying on the result.
+
+For a one-time review, open a numbered ECN in **Initial Review** and choose **Suggest approvers with OpenAI** next to its title. Confirm to review just this revision, including requests numbered before automatic analysis started. **Rerun OpenAI analysis** reads supported files again and requests a fresh decision. Other ECNs and automatic enrolment settings stay unchanged.
+
+Check the suggestions and evidence in **Overview**. Edit recipients in **Approvals** before separately confirming dispatch to Smartsheet. Saved corrections and confirmed rules retain priority. Manual runs share the daily and monthly UTC limits with background tasks. If either limit is already reached, a new run is declined and the previous result is kept.
+
+Install the updated dependencies with `npm ci`, set `JARVIS_ENABLED=true` and `JARVIS_NUMBERED_ANALYSIS=true` in `.env`, and restart. Configure OpenAI and Smartsheet access and publish the knowledge base with a DWKID-7206 matrix. Leave `JARVIS_AUTO_ANALYZE=false` to keep the existing backlog out of automatic analysis. **AI for newly numbered ECNs** has its own [Control Panel](http://127.0.0.1:4310/jarvis/control) switch, independent of workflow routing.
+
+The first snapshot of an empty store is the baseline. A new Initial Review row with a number or a previously blank number assigned by a person or the agent starts a review. Further changes while in Initial Review refresh the decision. The agent sends ECN fields, comments, supported row and discussion files, the full published official knowledge base, matching confirmed rules, selected precedents and contact options to OpenAI with `store:false`.
+
+PDF, DOCX, XLSX, CSV, TXT, PNG, JPEG and WebP are supported. For MSG and EML, only extracted message text up to 40,000 characters is included. Check nested files manually. Each batch allows up to five files, 12 MiB per file and 20 MiB total. Multiple batches use separate extraction requests and a final decision request. Each counts toward the shared limits. Completed batches survive restarts and quota waits until the next UTC period.
+
+Open **Overview → Decision evidence** for citations, file findings and coverage warnings. Check the **Action plan** and edit recipients in **Approvals**. Only explicit confirmation dispatches approvals.
+
 ## JARVIS workspace
 
 After updating, restart the agent once and open [Home](http://127.0.0.1:4310/). Press Ctrl+K to find an ECN, item or customer. Select the agent status to check synchronization, pause monitoring or open the event log.
@@ -141,7 +159,7 @@ With `JARVIS_ENABLED=true`, open [Learning](http://127.0.0.1:4310/jarvis/learnin
 
 In **Learning → Active**, coordinator decisions show the Pre-Approval departments, version and examples. MongoDB stores this guidance in a separate `kb_assets` document referenced by `kb_state.coordinatorRoutes`. The rules apply to the confirmed sheet and official knowledge version. A new official version requires review. Pausing Learning suspends the rules.
 
-- Recommend Quality for a Change requesting only removal of the Incoming Inspection flag after three lots have been accepted. Completing three inspections alone does not establish acceptance.
+- For a Change that only removes the Incoming Inspection flag after acceptance of three distinct lots, recommend **Quality alone** for Pre-Approval. The published coordinator exception takes precedence over the general route in DWKID-7206 row 40. When the request only mentions completed inspections, JARVIS checks the AI's file findings for matching material, lot IDs and acceptance. An inspection log can confirm all three lots. Repeated IDs count once. Missing evidence, conflicts, defects and extra work require manual review. The same check applies to current saved analyses without another API call. Later stages and confirmation before sending remain separate.
 - Recommend Quality for a routine flag or associated inspection text. Review defects, additional work and unclear conditions manually. The coordinator decision leaves DWKID-7206 row 40 unchanged.
 - For a New ECN requesting a material number for a CGS order, recommend Marketing & Project Management, Engineering, Quality, Materials and Pricing.
 

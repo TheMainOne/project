@@ -3,11 +3,11 @@ import { isApprovalEligible, selectedApprovalEmails } from "../approvals.js";
 import { digest, emptyKnowledge, loadKnowledge, loadOfficialKnowledge } from "../ai/knowledge.js";
 import { requestStructured } from "../ai/openai.js";
 import { withArchiveContacts } from "../archive/contacts.js";
-import { activeCoordinatorRules, coordinatorDecision, coordinatorPlan } from "../routing/coordinator.js";
+import { coordinatorPlan } from "../routing/coordinator.js";
 import { csdRoute, publishedPlan, routingCatalog } from "../routing/evidence.js";
 import { assessRoute, compareRoutes, EvidenceError, verifiedRoute } from "../routing/reviewer.js";
 import { localMatrixPlan, reviewWorkflow } from "../routing/workflow.js";
-import { activeReviews, reviewedDecision } from "../rules/decisions.js";
+import { publishedDecision } from "../rules/decisions.js";
 
 const unique=values=>[...new Set(values.filter(Boolean).map(s=>String(s).slice(0,300)))].slice(0,24);
 const stop=(state,summary,evidence=[])=>({state,summary,evidence:unique(evidence),data:{choices:[]}});
@@ -150,8 +150,7 @@ export function createRouteWorker({config,store,approvals,request=requestStructu
     const kb=location ? loadOfficialKnowledge(location) : emptyKnowledge;
     const library=location ? loadKnowledge(location,kb) : emptyKnowledge;
     if ([prior.knowledge?.data?.version,prior.archive?.data?.edition].some(v=>v!==undefined && v!==library.version)) return stale();
-    const coordinator=coordinatorDecision(row,activeCoordinatorRules(config,kb.version)) ||
-      reviewedDecision(row,activeReviews(config,kb.version));
+    const coordinator=publishedDecision(row,config,kb.version,store.intakeState?.(row.id)?.result?.intake.resolution?.acceptance);
     return {details,basis:version(details),row,groups:details.groups,history:store.readRows(),coordinator,
       catalog:routingCatalog(row,kb),library,archiveContacts:config.jarvisArchiveContactsEnabled!==false};
   }

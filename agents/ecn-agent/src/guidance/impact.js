@@ -70,7 +70,7 @@ const reference=/\b(?:reference only|for reference|refer to|see attached|as per 
 const combined=/\b(?:purchasing\s*[/&]\s*planning|planning\s*[/&]\s*purchasing)\b/u;
 const vendorText=/\b(?:vendor|supplier) (?:name|address|code|id|number|part|text|material|information|info|contact|price)\b/u;
 
-function scan(row) {
+function scan(row,verifiedRelease=false) {
   const found=new Map(),excluded=new Set();
   const type=normalize(row.ecnType);
   const effective=row.implementation || row.fields?.find(f=>normalize(f.title)==="effective when")?.value;
@@ -116,7 +116,7 @@ function scan(row) {
   const description=String(row.description??"").split(/^\s*(?:>|from:|от:|-{2,}\s*(?:original message|forwarded))/imu,1)[0];
   // "Does not require the flag" is an instruction to remove it in the
   // coordinator's narrow accepted-lots case. Keep that cohort separate.
-  if (type==="change" && classify({description,ecnType:type}).id==="inspection-release") {
+  if (type==="change" && (verifiedRelease || classify({description,ecnType:type}).id==="inspection-release")) {
     const [ru,en]=factors.inspectionRelease;
     found.set("inspectionRelease",{id:"inspectionRelease",label:t(ru,en),source:"description",
       quote:description.trim().slice(0,220),conditional:false});
@@ -134,7 +134,7 @@ function scan(row) {
   return {impacts:[...found.values()],excluded};
 }
 
-export const detectImpacts=row=>scan(row).impacts;
+export const detectImpacts=(row,verifiedRelease)=>scan(row,verifiedRelease).impacts;
 
 const labels={...actionLabels,...impactActionLabels};
 const stages={

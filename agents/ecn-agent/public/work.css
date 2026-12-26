@@ -73,6 +73,9 @@ h2{font-size:18px;letter-spacing:-.36px;line-height:1.36;font-weight:650}h3{font
 .rail .spacer{min-height:20px}
 .askBtn,.askBtn:hover{color:#5447bf}
 .askBtn svg{color:#6a55df}
+.detail .intakeButton{white-space:normal;text-align:center;padding-block:8px}
+.detail .intakeError{margin-top:10px;color:#ae3229;line-height:1.45}
+.detail .flag{max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:24px}
 .account{border-top:1px solid var(--line);padding:20px 6px 0;margin:12px 5px 0;gap:10px;font-size:13px}
 .account .avatar{width:35px;height:35px;background:#e2edff;color:#2158c0;border:1px solid #d4e3fe}
 .app{margin-left:var(--rail)}
@@ -383,6 +386,12 @@ textarea,.query{border:1px solid #d6e1ee;resize:vertical;padding:12px;border-rad
 .kanbanItem{grid-template-columns:minmax(0,1fr)}
 .kanbanItem .proseTitle{-webkit-line-clamp:3}
 summary{cursor:pointer}
+.route-check{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;padding:16px 18px;border:1px solid #d9e4f6;border-radius:12px;background:#f8fbff;overflow-wrap:anywhere}
+.route-check .flag{white-space:normal;font-size:13px;line-height:1.4;min-width:0}
+.route-check .route-review{font-weight:600;color:#91520a}
+.route-check details,.review-notes{border-top:1px solid var(--line);padding-top:10px}
+.route-check summary,.review-notes summary{color:var(--link);font-size:13px;font-weight:600}
+.route-check details p,.route-check details strong,.review-notes p{display:block;font-size:13px;line-height:1.5;margin-top:8px;overflow-wrap:anywhere}
 .detail .metaRow span{min-width:0}
 .preserve{white-space:pre-wrap}
 .tool-link{padding:9px 0;font-weight:500;font-size:14px;border-bottom:1px solid var(--faint);gap:16px}

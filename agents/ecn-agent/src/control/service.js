@@ -56,9 +56,17 @@ function catalog(base) {
         text("Автоматическая передача файлов выключена.","Automatic file submission is off."),
       risk:true,
     },
+    numberedAnalysis:{
+      label:text("ИИ для новых ECN с номером","AI for newly numbered ECNs"),
+      description:text("Initial Review после присвоения номера. В OpenAI передаются поля, комментарии, поддерживаемые файлы и опубликованная база знаний. Отправка на согласование требует подтверждения.",
+        "Initial Review after numbering. Sends fields, comments, supported attachments and published knowledge to OpenAI. Dispatch requires confirmation."),
+      options:base.jarvisNumberedAnalysis ? ["disabled","auto"] : disabled,
+      initial:base.jarvisNumberedAnalysis ? "auto" : "disabled",
+      locked:!base.jarvisNumberedAnalysis && installed("JARVIS_NUMBERED_ANALYSIS=true"),note:!hasAi && missingAi,risk:true,
+    },
     analysis:{
-      label:text("Разбор ECN","ECN analysis"),
-      description:text("Запускать разбор новых и изменённых ECN в фоне или из карточки.","Analyze new and changed ECNs in the background or from the row."),
+      label:text("Общий разбор всех активных ECN","General analysis of all active ECNs"),
+      description:text("Автоматический режим охватывает также накопленную очередь. Для новых ECN с номером есть отдельный режим выше.","Automatic mode includes the existing backlog. Newly numbered ECNs have a separate setting above."),
       options:autoModes,initial:base.jarvisAutoAnalyze ? "auto" : "manual",note:!hasAi && missingAi,
     },
     routing:{
@@ -145,7 +153,7 @@ function catalog(base) {
       locked:(!followup || dispatch==="disabled") && installed("JARVIS_COMMUNICATION_ENABLED + JARVIS_ACTIONS_ENABLED + ECN_FOLLOWUP_EMAIL + JARVIS_FOLLOWUP_SEND_MODE"),
     },
     dailyLimit:{
-      group:"limits",label:text("Лимит на день","Daily limit"),description:text("Фоновые запросы JARVIS с 00:00 UTC.","JARVIS background requests since 00:00 UTC."),
+      group:"limits",label:text("Лимит на день","Daily limit"),description:text("Фоновые запросы JARVIS и разбор из карточки ECN с 00:00 UTC.","JARVIS background requests and ECN card analyses since 00:00 UTC."),
       min:0,max:1000,initial:base.jarvisDailyLimit ?? 5,
     },
     monthlyLimit:{
@@ -175,6 +183,7 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
   // Services hold the config object. Getters ensure the next authorization
   // reads the current operations projection, including remote updates.
   const bindings={
+    jarvisNumberedAnalysis:["numberedAnalysis","auto"],
     jarvisWorkflowMode:["workflow"],
     jarvisWorkflowAiEnabled:["workflowAi","auto"],
     autoNumber:["numbering","auto"],jarvisAutoAnalyze:["analysis","auto"],jarvisAutoApprovals:["routing","auto"],

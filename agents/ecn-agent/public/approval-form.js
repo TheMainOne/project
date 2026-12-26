@@ -106,7 +106,8 @@ export function approvalForm(data, options) {
 // Expose handles so the workspace can attach its footer and compact layout.
 export function approvalEditor(data, { submitLabel, onEdit = () => {}, onSubmit,onMemory,initialContacts,onlyDepartment }) {
   const choices = new Map((data.plan?.choices || []).map(choice => [choice.department, choice]));
-  const route=data.learnedRoute;
+  const review=data.plan?.routeCheck && data.plan.routeCheck.status!=="confirmed";
+  const route=review ? null : data.learnedRoute;
   const suggested=route && !route.conflicts && !onlyDepartment && !initialContacts ? route.departments : [];
   const form=node("form"); form.className="approval-form";
   if (data.archiveSetup) {
@@ -136,7 +137,7 @@ export function approvalEditor(data, { submitLabel, onEdit = () => {}, onSubmit,
   const edited=new Map((selection || []).map(c=>[c.department,c.email]));
   const initiallyIncluded=group=>onlyDepartment ? group.department===onlyDepartment :
     (edited.has(group.department) ? Boolean(edited.get(group.department)) :
-      Boolean(group.current || choices.has(group.department) || suggested.includes(group.department)));
+      Boolean(group.current || !review && choices.has(group.department) || suggested.includes(group.department)));
   const showAll=!data.groups.some(initiallyIncluded);
   const extra=node("details"); extra.className="other-departments";
   if (Array.isArray(data.learningGuide)) {

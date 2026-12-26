@@ -43,6 +43,7 @@ export function jarvisSettings(env) {
     jarvisApprovalRemindersEnabled: flag(env.JARVIS_APPROVAL_REMINDERS_ENABLED,"JARVIS_APPROVAL_REMINDERS_ENABLED"),
     approvalMonitor: monitorSettings(env),
     jarvisAutoAnalyze: flag(env.JARVIS_AUTO_ANALYZE, "JARVIS_AUTO_ANALYZE"),
+    jarvisNumberedAnalysis: flag(env.JARVIS_NUMBERED_ANALYSIS, "JARVIS_NUMBERED_ANALYSIS"),
     jarvisAutoApprovals: flag(env.JARVIS_AUTO_APPROVALS, "JARVIS_AUTO_APPROVALS"),
     jarvisApprovalReviewEnabled: flag(env.JARVIS_APPROVAL_REVIEW_ENABLED, "JARVIS_APPROVAL_REVIEW_ENABLED"),
     jarvisApprovalMemoryEnabled: flag(env.JARVIS_APPROVAL_MEMORY_ENABLED, "JARVIS_APPROVAL_MEMORY_ENABLED"),

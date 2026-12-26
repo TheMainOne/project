@@ -72,7 +72,7 @@ function archiveEvidence(items,impacts,study,row,info,blocked) {
   }
 }
 
-function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarification}) {
+function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarification,ai}) {
   const items=new Map(), blocked=suppressedActions(row);
   const current=new Map(signals.map(s=>[s.action,s]));
   function add(id,reason,source,departments=[],status="check",stage=stageOf(id)) {
@@ -125,6 +125,25 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
     }
   }
   archiveEvidence(items,impacts,study,row,info,blocked);
+  // Evidence from the current row, explicit answers and manual decisions
+  // outrank a model. An inferred waiver never silently cancels required work.
+  for (const a of ai?.intake.actions || []) {
+    if (!labels[a.id]) continue;
+    const old=items.get(a.id);
+    const previous=old?.status;
+    const reason="OpenAI · "+a.text;
+    const item=add(a.id,reason,"OpenAI");
+    const refs=ai.sources.filter(s=>a.sources.includes(s.id));
+    item.sources=unique([...item.sources,...refs.map(s=>s.label)]);
+    if (current.has(a.id)) continue;
+    if ((previous==="required" && a.status==="notRequired") ||
+        (a.status==="required" && (previous==="notRequired" || blocked.has(a.id)))) {
+      item.status="check";
+      item.conflict=true;
+    } else if (a.status==="notRequired") {
+      item.status=ai.intake.manual || old ? "check" : "notRequired";
+    } else if (previous!=="required") item.status=a.status;
+  }
   // Answers describe scope, never completion. Retain observations from the
   // sheet. Opposing instructions require a review rather than a silent waiver.
   for (const effect of clarification.effects) {
@@ -207,7 +226,8 @@ function project(context,record) {
   const closed=cancelled || /^(?:completed?|closed|completed?\s*(?:and|&|[-/])\s*closed)$/i.test(clean(row.status));
   const editable=enabled && !closed;
   const {clarification}=context;
-  const impacts=[...new Map([...detectImpacts(row),...clarification.impacts].map(i=>[i.id,i])).values()];
+  const detected=detectImpacts(row,context.info.id==="inspection-release");
+  const impacts=[...new Map([...detected,...clarification.impacts].map(i=>[i.id,i])).values()];
   const answers=clarification.questions.filter(q=>q.value).map(q=>[q.id,q.value]);
   const work=collectWork({...context,impacts});
   // When a comment is removed the old manual decision still needs a visible
@@ -222,7 +242,8 @@ function project(context,record) {
   const files=(row.attachments || []).map(f=>[f.id,f.name,f.sizeInKb,f.createdAt,f.modifiedAt]);
   const scope=digest([row.id,row.ecnNumber,row.ecnType,row.site,row.customer,row.itemNumber,row.itemDescription,row.description,row.implementation]);
   const snapshot=digest([scope,row.status,row.fields,row.approvals,row.discussions,row.notes,files,row.commentsLoaded,
-    row.attachmentsLoaded,kb.version,study?.signature,card.route.departments,card.route.matrixRows,checklist?.revision,answers]);
+    row.attachmentsLoaded,kb.version,study?.signature,card.route.departments,card.route.matrixRows,checklist?.revision,answers,
+    ...(context.ai ? [context.ai.id] : [])]);
   const bases=new Map();
   function apply(item,basis) {
     const {id}=item;

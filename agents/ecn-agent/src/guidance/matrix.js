@@ -14,6 +14,8 @@ const names = new Map([
   ["Production/Operations","Production/Operations"],
 ]);
 
+export const matrixDepartment=role=>names.get(role);
+
 // Only the published procedure supplies departments. Preserve all three lists
 // verbatim so that a review or internal notification can never become approval.
 export function matrixCatalog(sections=[]) {
@@ -188,7 +190,7 @@ export function matrixGuidance(row,sections) {
   if (exception) questions.push(t("Сверь условия с отдельным решением координатора.","Verify the scope against the coordinator’s separate decision."));
   if (hits.size>1) questions.push(t("Проверь все виды работ и какие из них реально запрошены.","Confirm which of the changes are actually requested."));
   if (hits.has(41) && hits.has(42)) questions.push(t("Текст PO касается качества, поставщика или обоих?","Does the PO text concern quality, the vendor, or both?"));
-  const pre = selected.map(match=>match.pre.map(d=>names.get(d)));
+  const pre = selected.map(match=>match.pre.map(matrixDepartment));
   const unknown = pre.some(list=>list.includes(undefined) || !list.length);
   if (unknown) questions.push(t("Уточни соответствие отделов в Smartsheet.","Check the department mapping in Smartsheet."));
   const common = [...new Set(pre[0])].filter(d=>pre.every(list=>list.includes(d)));

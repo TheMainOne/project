@@ -31,6 +31,8 @@ test("only an explicit acceptance plus release or a routine flag qualifies for Q
     const d=decision(text);
     assert.equal(d?.rule.id,"inspection-release",text);assert.equal(d.manual,false,text);
   }
+  assert.equal(decision("Please remove this item from Incoming Inspection, as three lots have been accepted. Thank you!").manual,false);
+  assert.equal(decision("Please remove this item from Incoming Inspection, as we have already completed inspections on three lots. Thank you!").manual,true);
   for (const text of [add,"Set the incoming inspection flag.", "Add incoming inspection text: Check height.",
     "Flag item for incoming inspection and add text.",
     "Установить флаг входного контроля и добавить текст."]) {

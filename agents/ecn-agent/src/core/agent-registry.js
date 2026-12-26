@@ -19,7 +19,11 @@ export function createAgentRegistry(reviews) {
   const analyst = {
     id: "ecn-analyst",
     taskType: "ecn.analysis",
-    async run(task, beforeRequest, authorizeAnalysis) {
+    async run(task, beforeRequest, authorizeAnalysis, numbered=false) {
+      if (numbered) {
+        authorizeAnalysis();
+        return reviews.analyzeIntake(task.rowId,beforeRequest);
+      }
       const state = reviews.status(task.rowId);
       if (state.latest && !state.stale &&
           (state.latest.analystVersion === undefined || state.latest.analystVersion === analystVersion)) return state.latest;

@@ -178,8 +178,8 @@ export function createKnowledgeRuntime(store) {
     if (!pointer) return null;
     if (guidanceCache?.pointer!==pointer) {
       const data=readOrWrite(()=>store.json(pointer));
-      guidanceCache={pointer,data};
-      data.catch(()=>{if (guidanceCache?.data===data) guidanceCache=undefined;});
+      const entry=guidanceCache={pointer,data};
+      data.then(study=>{entry.study=study;},()=>{if (guidanceCache===entry) guidanceCache=undefined;});
     }
     return guidanceCache.data;
   }
@@ -218,6 +218,9 @@ export function createKnowledgeRuntime(store) {
   return {
     refresh, memoryDb, mutateMemory, archiveSnapshot, commitArchive, ruleSnapshot, commitRules,
     implementationSnapshot,commitImplementation,guidanceStudy,
+    // The read-only approval projection is synchronous, including for older
+    // reviews. Never mix editions after a different study is published.
+    cachedGuidanceStudy:()=>guidanceCache && guidanceCache.pointer===ready().head.guidanceStudy ? guidanceCache.study : null,
     implementationHead:()=>ready().head,
     official:() => ready().official,
     coordinatorRules:() => ready().coordinator,

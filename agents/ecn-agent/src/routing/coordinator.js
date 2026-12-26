@@ -40,15 +40,18 @@ const historicRelease = /^(?:(?:does not (?:need|have|require)|no longer needs) 
 const receipt = /^can be receiv(?:ed|ing)(?: in)? without (?:a )?(?:the )?q[ -]?block$/;
 const acceptedRu = /^(?:(?:первые )?(?:три|3) (?:производственные )?партии (?:успешно )?приняты|приняты (?:первые )?(?:три|3) партии)$/u;
 const releaseRu = /^(?:прошу |пожалуйста )?(?:снять|снимите|убрать|уберите|удалить) (?:флаг |признак )?(?:входно(?:го|й) контрол[ья]|incoming inspection)$/u;
-function simpleRelease(text) {
+const completed=/^(?:(?:we (?:have )?|have )(?:already )?completed (?:the )?inspections? (?:of|on|for) (?:the )?(?:first )?(?:three|3) (?:lots|batches)|(?:the )?inspections? (?:of|on|for) (?:three|3) (?:lots|batches) (?:have been |are |were )?completed|проверки (?:трех|3) партий завершены)$/u;
+function releaseScope(text) {
   const parts=text.replace(/post to insp\. stock/g,"post to insp stock")
+    .replace(/(?:^|[\s,.!;])(?:thank you|thanks|спасибо)[!. ]*$/u,"").trim()
     .replace(/после приемки (?:первых )?(?:трех|3) партий/gu,", три партии приняты")
-    .split(/\s*(?:[,.!;:–—]+| - |\band\b|\bafter\b|\bbecause\b| и | после )\s*/u).filter(Boolean);
-  return parts.some(p=>accepted.test(p)||acceptedRu.test(p)) &&
-    (inspection.test(text) || /\b(?:flagged|flag|q[ -]block)\b/.test(text)) &&
-    parts.some(p=>release.test(p)||releaseRu.test(p)||historicRelease.test(p)) &&
-    parts.every(p=>accepted.test(p)||acceptedRu.test(p)||release.test(p)||releaseRu.test(p)||
-      historicRelease.test(p)||receipt.test(p)||/^(?:three )?inspection reports (?:are )?attached$/.test(p));
+    .split(/\s*(?:[,.!;:–—]+| - |\b(?:and|after|because|as|since)\b| и | после )\s*/u).filter(Boolean);
+  const action=p=>release.test(p)||releaseRu.test(p)||historicRelease.test(p);
+  const confirmed=p=>accepted.test(p)||acceptedRu.test(p);
+  if (!(inspection.test(text) || /\b(?:flagged|flag|q[ -]block)\b/.test(text)) ||
+      !parts.some(action) || !parts.every(p=>confirmed(p)||action(p)||completed.test(p)||
+        receipt.test(p)||/^(?:three )?inspection reports (?:are )?attached$/.test(p))) return null;
+  return parts.some(confirmed) ? "accepted" : "verify";
 }
 
 const inspection = /\bincoming inspection\b|\binspection flag\b|\bpost to insp\.? stock\b|входн(?:ой|ого|ом|ый) контрол/iu;
@@ -88,14 +91,15 @@ function classify(type,text) {
   if (type==="new" && cgs.test(text) && (createCgs.test(text) || createCgsRu.test(text)))
     return {id:"cgs-new",manual:otherCgsWork.test(text)||inspection.test(text)};
   if (type!=="change") return null;
-  if (simpleRelease(text)) return {id:"inspection-release",manual:false};
+  const scope=releaseScope(text);
+  if (scope) return {id:"inspection-release",manual:scope!=="accepted",scope};
   if (!inspection.test(text)) return /(?:three|3) manufacturing lots have been accepted/.test(text)
     ? {id:"inspection-release",manual:true} : null;
   const remove=/\b(?:remove|clear|disable|unset|lift|unflag)\b|снять|убрать|удалить/iu.test(text);
   return {id:remove ? "inspection-release" : "inspection-flag",manual:remove || !typicalFlag(text)};
 }
 
-export function coordinatorDecision(row,pack) {
+export function coordinatorDecision(row,pack,acceptance) {
   if (!pack || clean(row.status)!=="initial review" || !clean(row.ecnNumber)) return null;
   const text=clean(row.description).replace(/^["'“”«»]+/u,"").trim();
   const match=classify(clean(row.ecnType),text);
@@ -104,10 +108,15 @@ export function coordinatorDecision(row,pack) {
   if (!rule) return null;
   // Never overwrite prior assignments or infer the contents of attachments.
   const notes=row.fields?.some(f=>/^comments?\s*\/\s*updates$/i.test(f.title?.trim()) && clean(f.value));
-  const manual=match.manual || !!notes || !!row.discussions?.some(d=>d.comments?.length) ||
+  const blocked=!!notes || !!row.discussions?.some(d=>d.comments?.length) ||
     !!row.approvals?.some(a=>a.contacts?.length && !rule.departments.includes(a.department)) ||
     (rule.id!=="cgs-new" && (hasDefect(text) || !!row.attachments?.some(f=>hasDefect(clean(f.name).replaceAll("_"," ")))));
-  return {rule,manual,version:pack.version,hash:pack.hash};
+  const decision={rule,manual:match.manual || blocked,version:pack.version,hash:pack.hash};
+  if (match.scope && !blocked && acceptance) {
+    if (acceptance.status==="verified") return {...decision,manual:false,acceptance};
+    if (match.manual || acceptance.status!=="absent") return {...decision,manual:true,acceptance};
+  }
+  return decision;
 }
 
 export function coordinatorText(decision) {
@@ -125,9 +134,9 @@ export function coordinatorText(decision) {
 
 // Display the same source in Learning and Chat. This is read-only guidance,
 // never a synthetic correction or an invented Smartsheet approval.
-export function coordinatorGuidance(pack,row) {
+export function coordinatorGuidance(pack,row,result) {
   if (!pack) return [];
-  const decision=row && coordinatorDecision(row,pack);
+  const decision=row && coordinatorDecision(row,pack,result?.intake?.resolution?.acceptance);
   if (row && !decision) return [];
   return (row ? [decision.rule] : pack.rules).map(rule=>({
     id:"coordinator:"+rule.id,kind:"approval",category:"approval",coordinator:true,

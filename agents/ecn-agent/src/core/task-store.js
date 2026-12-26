@@ -62,7 +62,7 @@ export function createTaskStore(db, transaction, now = Date.now) {
   const saveSource = db.prepare(`INSERT INTO jarvis_sources(row_id,source_version,fingerprint) VALUES (?,?,?)
     ON CONFLICT(row_id) DO UPDATE SET source_version=excluded.source_version,fingerprint=excluded.fingerprint`);
   const emit = db.prepare(`INSERT INTO jarvis_events(kind,row_id,source_version,ecn_number,priority,created_at)
-    VALUES ('ecn.snapshot_saved',?,?,?,?,?)`);
+    VALUES (?,?,?,?,?,?)`);
   const base = `SELECT t.id, 'ecn.analysis' AS type, 'ecn-analyst' AS agent, 'smartsheet' AS source,
     e.id AS eventId, e.row_id AS rowId, e.ecn_number AS ecnNumber, e.source_version AS sourceVersion,
     'Разобрать ECN ' || e.ecn_number AS description, e.priority, t.status, t.attempts, t.reason,
@@ -72,6 +72,25 @@ export function createTaskStore(db, transaction, now = Date.now) {
   const fullResult = db.prepare("SELECT result FROM jarvis_tasks WHERE id=?");
   const dependencies = db.prepare("SELECT prerequisite FROM jarvis_dependencies WHERE task_id=? ORDER BY prerequisite");
   const getVersion = db.prepare("SELECT source_version AS version FROM jarvis_sources WHERE row_id=?");
+  // A user request belongs only to this revision. A later snapshot must not
+  // permanently enrol an older ECN in automatic analysis.
+  const manualQuery=`SELECT e.row_id AS rowId,e.ecn_number AS number,e.source_version AS version
+    FROM jarvis_sources s JOIN jarvis_events e ON e.source_version=s.source_version
+    WHERE e.kind='ecn.manual_intake'`;
+  const requested=db.prepare(manualQuery+" AND s.row_id=?");
+  const requestedRows=db.prepare(manualQuery);
+  const manualIntake=rowId=>requested.get(rowId);
+  const currentTask=db.prepare(`SELECT t.id,t.status,t.updated_at AS updatedAt,t.reason,e.source_version AS sourceVersion
+    FROM jarvis_sources s JOIN jarvis_events e ON e.source_version=s.source_version
+    JOIN jarvis_tasks t ON t.event_id=e.id WHERE s.row_id=?`);
+  function intakeState(rowId,withResult=true) {
+    const state=currentTask.get(rowId) || {status:"QUEUED"};
+    if (withResult && state.status==="COMPLETED") {
+      const result=JSON.parse(fullResult.get(state.id).result || "null");
+      if (result?.intake) return {...state,result};
+    }
+    return state;
+  }
   function currentVersion(rowId) {
     return getVersion.get(rowId)?.version ?? null;
   }
@@ -122,7 +141,7 @@ export function createTaskStore(db, transaction, now = Date.now) {
       if (last) retire(last.source_version);
       const version = randomUUID(); // Returning A after B is a new revision, never a reusable confirmation.
       saveSource.run(row.id, version, fingerprint);
-      emit.run(row.id, version, String(row.ecnNumber), /^urgent$/i.test(row.priority || "") ? 2 : 1, timestamp());
+      emit.run("ecn.snapshot_saved",row.id, version, String(row.ecnNumber), /^urgent$/i.test(row.priority || "") ? 2 : 1, timestamp());
     }
     for (const [id, last] of previous) {
       retire(last.source_version);
@@ -130,21 +149,42 @@ export function createTaskStore(db, transaction, now = Date.now) {
     }
   }
 
+  const insert = db.prepare("INSERT INTO jarvis_tasks(id,event_id,status,reason,created_at,updated_at,due_date) VALUES (?,?,?,?,?,?,?)");
+  const ack = db.prepare("UPDATE jarvis_events SET processed_at=? WHERE id=?");
+  function materializeEvent(event,dueDate=null) {
+    const current = currentVersion(event.row_id) === event.source_version;
+    const status = current ? "QUEUED" : "STALE";
+    const reason = current ? null : "До создания задачи уже получена другая версия ECN.";
+    const id = randomUUID(), at = timestamp();
+    insert.run(id, event.id, status, reason, at, at,dueDate);
+    log(id, status, reason);
+    ack.run(at, event.id);
+  }
   function materialize() {
     return transaction(() => {
       const pending = db.prepare("SELECT * FROM jarvis_events WHERE processed_at IS NULL ORDER BY id").all();
-      const insert = db.prepare("INSERT INTO jarvis_tasks(id,event_id,status,reason,created_at,updated_at) VALUES (?,?,?,?,?,?)");
-      const ack = db.prepare("UPDATE jarvis_events SET processed_at=? WHERE id=?");
-      for (const event of pending) {
-        const current = currentVersion(event.row_id) === event.source_version;
-        const status = current ? "QUEUED" : "STALE";
-        const reason = current ? null : "До создания задачи уже получена другая версия ECN.";
-        const id = randomUUID(), at = timestamp();
-        insert.run(id, event.id, status, reason, at, at);
-        log(id, status, reason);
-        ack.run(at, event.id);
-      }
+      for (const event of pending) materializeEvent(event);
       return pending.length;
+    });
+  }
+
+  function requestIntake(rowId,version) {
+    return transaction(()=>{
+      const state=currentTask.get(rowId);
+      if (!state || state.sourceVersion!==version || state.status==="ANALYZING" ||
+          (state.status==="QUEUED" && manualIntake(rowId)) || unfinishedPrerequisite.get(state.id))
+        throw conflict("Проверь актуальную версию и состояние разбора ECN.");
+      // Keep history and fence old confirmations. Each explicit run gets its
+      // own cache namespace, stable across worker restarts and batch retries.
+      const previous=summary.get(state.id);
+      const {fingerprint}=db.prepare("SELECT fingerprint FROM jarvis_sources WHERE row_id=?").get(rowId);
+      transition(state.id,"STALE","Запрошен новый разбор ECN через OpenAI.");
+      blockDependents(state.id);
+      const next=randomUUID();
+      saveSource.run(rowId,next,fingerprint);
+      const event=emit.run("ecn.manual_intake",rowId,next,previous.ecnNumber,previous.priority,timestamp());
+      materializeEvent({id:event.lastInsertRowid,row_id:rowId,source_version:next},previous.dueDate);
+      return intakeState(rowId,false);
     });
   }
 
@@ -161,7 +201,7 @@ export function createTaskStore(db, transaction, now = Date.now) {
     WHERE t.status='QUEUED' AND t.due_at <= ? AND NOT EXISTS (
       SELECT 1 FROM jarvis_dependencies d JOIN jarvis_tasks p ON p.id=d.prerequisite
       WHERE d.task_id=t.id AND p.status <> 'COMPLETED')
-    ORDER BY e.priority DESC, t.due_date IS NULL, t.due_date, e.id LIMIT 1`);
+    ORDER BY e.kind='ecn.manual_intake' DESC, e.priority DESC, t.due_date IS NULL, t.due_date, e.id LIMIT 1`);
   function claim() {
     return transaction(() => {
       for (const task of db.prepare("SELECT id,failures FROM jarvis_tasks WHERE status='ANALYZING' AND lease_until<=?").all(now())) {
@@ -215,11 +255,12 @@ export function createTaskStore(db, transaction, now = Date.now) {
       return get(id);
     });
   }
-  function resumeWaiting(reason) {
+  function resumeWaiting(reason,eligible=()=>true) {
     return transaction(() => {
       const waiting = db.prepare(base + " JOIN jarvis_sources s ON s.source_version=e.source_version WHERE t.status IN ('WAITING_FOR_USER','BLOCKED') AND t.reason=?").all(reason);
-      for (const task of waiting) transition(task.id, "QUEUED");
-      return waiting.length;
+      const selected=waiting.filter(eligible);
+      for (const task of selected) transition(task.id, "QUEUED");
+      return selected.length;
     });
   }
   function setDeadline(id,version,previousDueDate,dueDate) {
@@ -256,15 +297,17 @@ export function createTaskStore(db, transaction, now = Date.now) {
   function reserveApproval(rowId, basis, limits) {
     return budget.reserveApproval(rowId,basis,limits,()=>Boolean(currentVersion(rowId)));
   }
-  function reserveAnalysis(id, token, limits) {
+  function reserveAnalysis(id, token, limits, part = "") {
     return transaction(() => {
       if (!owned.get(id, token, now()) || !budget.hasBudget(limits)) return false;
-      return !!db.prepare("INSERT OR IGNORE INTO jarvis_analysis_reservations(token,task_id,at) VALUES (?,?,?)").run(token, id, now()).changes;
+      const reservation=part ? token+"/"+part : token;
+      return !!db.prepare("INSERT OR IGNORE INTO jarvis_analysis_reservations(token,task_id,at) VALUES (?,?,?)").run(reservation, id, now()).changes;
     });
   }
 
   return { recordSnapshot, api: {
-    materialize, claim, finish, retry, resumeWaiting, currentVersion, get, setDeadline, addDependency, reserveAnalysis, reserveApproval,
+    materialize, claim, finish, retry, resumeWaiting, currentVersion, get, setDeadline, addDependency, reserveAnalysis, reserveApproval, intakeState,
+    requestIntake,manualIntake,manualIntakeRows:()=>requestedRows.all(),
     reserveSap:(row,basis,limits)=>budget.reserveSap(row,basis,limits,()=>Boolean(currentVersion(row))),
     reserveCommunication:(row,basis,limits)=>budget.reserveCommunication(row,basis,limits,()=>Boolean(currentVersion(row))),budgetUsage:budget.budgetUsage,
     list: () => db.prepare(base + " ORDER BY t.status='STALE', e.priority DESC,t.due_date IS NULL,t.due_date,t.updated_at DESC,e.id DESC").all(),

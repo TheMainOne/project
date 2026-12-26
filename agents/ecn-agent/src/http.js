@@ -305,6 +305,13 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       }
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {
         const row = store.row(url.pathname.split("/").at(-1));
+        const intake=row && store.intakeState?.(row.id);
+        if (intake) row.numberedAI={...intake,enabled:Boolean(config.jarvisNumberedAnalysis || intake.requested)};
+        if (row && jarvis?.intakeVersion) {
+          row.intakeVersion=jarvis.intakeVersion(row.id);
+          if (row.intakeVersion) row.intakeBudget={...store.tasks.budgetUsage(),
+            dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit};
+        }
         if (row && jarvis && store.checklists?.hasRow(row.id)) row.checklistActive=true;
         return sendJson(res, row ? 200 : 404, row ? withGuidance(row.id,row) : {error:"Строка отсутствует в последнем снимке ECF."});
       }

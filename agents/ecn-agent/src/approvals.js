@@ -9,8 +9,8 @@ import { commentRevision } from "./comments.js";
 import { isSimpleCsd, csdProposal } from "./csd-approvals.js";
 import { policyMode } from "./core/policy-engine.js";
 import { createRoutingService, routingVersion } from "./routing/service.js";
-import { activeCoordinatorRules, coordinatorDecision, coordinatorPlan } from "./routing/coordinator.js";
-import { activeReviews, reviewedDecision } from "./rules/decisions.js";
+import { coordinatorPlan } from "./routing/coordinator.js";
+import { publishedDecision } from "./rules/decisions.js";
 import { createApprovalMemory } from "./approval-memory.js";
 import { dispatchEvidence, includeLearnedRoute, publicAttempt } from "./approval-learning.js";
 import { createShadow } from "./learning/shadow.js";
@@ -160,12 +160,16 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     kb ??= loadOfficialKnowledge(source);
     const groups = directory(row,columns || store.getMeta("sheet")?.columns || []);
     const base=basis(row,groups,kb,modelIdentity(config));
-    if (routing || memory) row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
+    const state=store.intakeState?.(id);
+    const intake=!routing && (config.jarvisNumberedAnalysis || state?.requested) ? state : null;
+    if (routing || memory || intake) row={...row,commentsLoaded:row.commentsLoaded ?? store.getMeta("commentsInitialized")===true,
       attachmentsLoaded:row.attachmentsLoaded ?? store.getMeta("attachmentsInitialized")===true};
-    const coordinator=coordinatorDecision(row,activeCoordinatorRules(config,kb.version)) ||
-      reviewedDecision(row,activeReviews(config,kb.version));
-    const version=routing ? routingVersion(base,row,config) : base;
-    return {row,kb,groups,coordinator,version:coordinator ?
+    const coordinator=publishedDecision(row,config,kb.version,state?.result?.intake.resolution?.acceptance);
+    const version=routing ? routingVersion(base,row,config) : intake ?
+      digest([base,intake.sourceVersion,intake.result?.id,snapshot(row,kb,modelIdentity(config)).basis,
+        ...(intake.result?.intake.resolution ? ["resolved/3",intake.result.intake.resolution,
+          intake.result.intake.choices.map(c=>[c.department,c.email])] : [])]) : base;
+    return {row,kb,groups,coordinator,intake,version:coordinator ?
       digest(["coordinator/1",version,coordinator.hash,coordinator.rule.id,coordinator.manual]) : version};
   }
   function routeDetail(id,ctx,history) {
@@ -173,9 +177,32 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       ...routing.detail({...ctx,history:history || store.readRows()})};
     const saved = read(id);
     const routed = coordinatorPlan(ctx) || (isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null);
-    const plan = routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
+    const decision=ctx.intake?.result;
+    const pending=ctx.intake && !decision;
+    let plan=routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
+    if (decision) {
+      const {intake,analysis}=decision;
+      const questions=[...analysis.questions.map(q=>q.text),...intake.unread.map(f=>f.name+" · "+f.reason)];
+      const rule=routed && !ctx.coordinator?.manual;
+      const conflict=rule && (routed.choices.length!==intake.choices.length ||
+        routed.choices.some(c=>!intake.choices.some(a=>c.department===a.department)));
+      if (conflict) questions.push(t("ИИ и утверждённое правило предлагают разные отделы. Проверь маршрут.",
+        "AI and the approved rule suggest different departments. Check the route."));
+      const suggestions=intake.routeCheck ? intake.choices : rule && (ctx.coordinator || !conflict) ? routed.choices : intake.choices;
+      const choices=suggestions.map(c=>{
+        const group=ctx.groups.find(g=>g.department===c.department);
+        const selected=c.email || routed?.choices.find(a=>a.department===c.department)?.email || intake.choices.find(a=>a.department===c.department)?.email;
+        return {...c,email:group?.current || group?.options.find(o=>o.email===selected)?.email || ""};
+      });
+      const check=intake.routeCheck;
+      plan={...routed,choices,questions,numberedAI:true,routeCheck:check,manual:intake.manual || !!conflict,
+        note:check?.reason || [routed?.note,analysis.summary.text,...questions].filter(Boolean).join(" ")};
+      if (check && check.status!=="confirmed")
+        plan.review={...plan.review,status:"NEEDS_HUMAN_REVIEW"};
+    }
     return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:publicAttempt(attempt(id)),
-      busy:jobs.has(id),notice:routed ? "" : !config.openaiKey ? t("Для рекомендаций добавь OPENAI_API_KEY в .env.","Add OPENAI_API_KEY to .env to enable recommendations.") :
+      busy:jobs.has(id) || !!(pending && ["QUEUED","ANALYZING"].includes(ctx.intake.status)),
+      notice:pending ? ctx.intake.reason || t("Идёт ИИ-разбор ECN.","AI is reviewing the ECN.") : routed ? "" : !config.openaiKey ? t("Для рекомендаций добавь OPENAI_API_KEY в .env.","Add OPENAI_API_KEY to .env to enable recommendations.") :
       !ctx.kb.version ? t("Опубликуй базу знаний для рекомендаций.","Publish the knowledge base to enable recommendations.") : ""};
   }
   function library(ctx) {
@@ -211,6 +238,8 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     try {
       const row=store.row(id);
       if (!isApprovalEligible(row) || shadow.seen(row) || attempt(id)) return;
+      const intake=!routing && store.intakeState?.(id);
+      if (intake && (config.jarvisNumberedAnalysis || intake.requested) && !intake.result) return;
       shadow.observe(row,ready || detail(id,context(id,row),history));
     } catch (error) {
       // A transient failure to record a forecast must not block approval.
@@ -261,6 +290,9 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   function preparePlan(id,manual,{budgeted = false, afterNumbering=false, history, input} = {}) {
     if (jobs.has(id)) return jobs.get(id);
     const ctx = context(id);
+    // The numbered intake owns this proposal. The legacy picker would use
+    // text only and race the full review for the same budget and form.
+    if (ctx.intake) return;
     if (attempt(id)) return;
     const version = budgeted ? store.tasks?.currentVersion(id) : null;
     const limits={get dailyLimit(){return config.jarvisDailyLimit;},get monthlyLimit(){return config.jarvisMonthlyLimit;}};
@@ -317,7 +349,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const emails = selectedApprovalEmails(ctx.groups,input.contacts);
     const prediction=learningEnabled() ? shadow.bind(ctx.row,initial) : null;
     let live;
-    const checkAttachments=routing || ctx.coordinator || initial.memory?.record || initial.learnedRoute;
+    const checkAttachments=routing || ctx.intake || ctx.coordinator || initial.memory?.record || initial.learnedRoute;
     if (checkAttachments) {
       await routing?.verifyFiles(ctx);
       live=await reader.readActionContext(id);
@@ -384,7 +416,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     return publicAttempt(record);
   }
   return {
-    detail, openDetail, generate, getAttempt:id=>publicAttempt(attempt(id)), learningExamples, learningStamp,
+    detail, openDetail, generate, getAttempt:id=>publicAttempt(attempt(id)),isPreparing:id=>jobs.has(id), learningExamples, learningStamp,
     memoryRules,shadow:shadow.overview,
     editMemory:(id,input)=>runExclusive(async ()=>{
       await mutateMemory(decisions=>{

@@ -60,6 +60,12 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
   const [, , , area, id, command, ...extra] = url.pathname.split("/");
   const canPropose = Boolean(actionsEnabled && jarvis.actions);
   try {
+    if (area==="intake") {
+      if (req.method!=="POST" || !jarvis.requestIntake || command!==undefined || !/^[1-9]\d{0,15}$/.test(id)) fail(404);
+      const input=await readInput(req,origin);
+      if (!fields(input,["version","confirmed"]) || !validId(input.version) || input.confirmed!==true) fail(400);
+      return sendJson(res,202,await jarvis.requestIntake(id,input.version));
+    }
     if (area==="orchestrator") {
       if (!jarvis.workflow || command!==undefined) fail(404);
       if (req.method==="GET" && id===undefined) return sendJson(res,200,jarvis.workflow.overview());
@@ -245,6 +251,7 @@ export async function serveJarvisApi({ req, res, url, origin, sendJson, jarvis, 
     }
     fail(404);
   } catch (error) {
+    if (area==="intake" && error instanceof AiError) return sendJson(res,error.status,{error:error.message});
     if (area==="rules" && error.code==="RULES") return sendJson(res,error.status,{error:error.message});
     if (area==="proactive" && error.code==="PROACTIVE") return sendJson(res,error.status,{error:error.message});
     if (area==="learning" && error.code==="LEARNING") return sendJson(res,error.status,{error:error.message});

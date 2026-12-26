@@ -224,6 +224,8 @@ function click(event) {
     case "status": go({page:"workspace",filter:"status:"+statuses(ui.state.rows)[arg]});break;
     case "view": go({...ui,board:arg==="board"},true);break;
     case "submit": card?.submit();break;
+    case "intake": void card?.analyze();break;
+    case "reloadApprovers": card?.reloadApprovers();break;
   }
 }
 document.addEventListener("click",click);

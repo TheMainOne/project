@@ -144,7 +144,9 @@ function showSystem(status) {
   const items = [
     "Smartsheet · " + (monitor[status.monitorState] || status.monitorState || ui("нет данных", "no data")),
     ui("Последний снимок · ", "Latest snapshot · ") + when(status.lastSyncAt),
-    ui("Автоанализ · ", "Automatic analysis · ") + (status.autoAnalyze ? (status.aiConfigured ? ui("включён", "on") : ui("нужен ключ AI", "AI key required")) : ui("выключен", "off")),
+    ui("Автоанализ · ", "Automatic analysis · ") + (!status.aiConfigured ? ui("нужен ключ AI","AI key required") :
+      status.autoAnalyze ? ui("все активные ECN","all active ECNs") :
+      status.numberedAnalysis ? ui("новые ECN с номером","newly numbered ECNs") : ui("выключен","off")),
     ui("Подбор для всех Initial Review · ", "Approver suggestions for all Initial Review ECNs · ") + (status.autoApprovals ? ui("включён", "on") : ui("выключен", "off")),
     ui("Запись из задач · ", "Task submissions · ") + (status.actionsEnabled ? ui("после подтверждения", "after confirmation") : ui("выключена", "off")),
   ];
@@ -453,7 +455,7 @@ function drawTask(task, actions) {
     content.push(deps);
   }
   if (["BLOCKED","FAILED","WAITING_FOR_USER"].includes(task.status)) {
-    if (!system.autoAnalyze) content.push(node("p",ui("Для ручного разбора открой строку ECN, выполни ИИ-разбор и верни задачу в очередь.", "For manual analysis, open the ECN row, run an AI review and requeue the task.")));
+    if (!system.autoAnalyze && !task.numberedAnalysis) content.push(node("p",ui("Для ручного разбора открой строку ECN, выполни ИИ-разбор и верни задачу в очередь.", "For manual analysis, open the ECN row, run an AI review and requeue the task.")));
     content.push(btn(ui("Вернуть в очередь", "Requeue"),()=>mutate(()=>api(taskPath(task.id)+"/retry",{version:task.sourceVersion}))));
   }
   const reviewedRouting=task.canPrepareApproval && system.approvalReviewEnabled;

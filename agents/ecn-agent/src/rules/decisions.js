@@ -3,6 +3,13 @@ import { t } from "../i18n.js";
 import { canonicalDepartments } from "../learning/intent.js";
 import { axes, classify, clean, dimensions, revision, topicById } from "./topics.js";
 import { matchesScope } from "./analysis.js";
+import { activeCoordinatorRules, coordinatorDecision } from "../routing/coordinator.js";
+
+// The same authority order applies to AI intake, the form and the work plan.
+export function publishedDecision(row,config,official,acceptance) {
+  return coordinatorDecision(row,activeCoordinatorRules(config,official),acceptance) ||
+    reviewedDecision(row,activeReviews(config,official));
+}
 
 export function scopeOf(value) {
   if (!value || typeof value!=="object" || Array.isArray(value) ||

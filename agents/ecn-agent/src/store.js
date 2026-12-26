@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createAiBudget } from "./core/ai-budget.js";
+import { t } from "./i18n.js";
 import { commentEntries, commentFingerprints, commentRevision, summarizeComments } from "./comments.js";
 import { createTaskStore } from "./core/task-store.js";
 import { createChecklistStore } from "./implementation/checklist.js";
@@ -40,7 +41,7 @@ function attachmentFingerprints(row) {
   return new Map((row.attachments || []).map(attachment => [attachment.id, JSON.stringify(attachment)]));
 }
 
-export function openStore(filename, sheetId, { operations, jarvisEnabled = false, approvalMonitorEnabled = jarvisEnabled, jarvisContextVersion = () => "", jarvisNow = Date.now } = {}) {
+export function openStore(filename, sheetId, { operations, jarvisEnabled = false, approvalMonitorEnabled = jarvisEnabled, jarvisContextVersion = () => "", jarvisNow = Date.now, numberedAnalysisEnabled = () => false, projectIntake } = {}) {
   if (!operations) mkdirSync(dirname(filename), { recursive: true });
   const db = operations?.database("main") ?? new DatabaseSync(filename);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;");
@@ -96,9 +97,35 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
   function readRows() {
     return db.prepare("SELECT snapshot FROM rows").all().map(record => JSON.parse(record.snapshot));
   }
+  function row(id) {
+    const record = db.prepare("SELECT snapshot FROM rows WHERE id = ?").get(id);
+    if (!record) return null;
+    const row = JSON.parse(record.snapshot);
+    return { ...row, discussions: row.discussions || [], ...summarizeComments(row, seenComments(id)), commentsLoaded: getMeta("commentsInitialized") === true,
+      attachments: row.attachments || [], attachmentCount: (row.attachments || []).length, attachmentsLoaded: getMeta("attachmentsInitialized") === true };
+  }
   if(jarvisEnabled)db.exec("CREATE INDEX IF NOT EXISTS events_new_comments ON events(row_id,id) WHERE kind='comment_added'");
   const latestCommentEvents=db.prepare("SELECT row_id AS rowId,id FROM (SELECT row_id,id,ROW_NUMBER() OVER (PARTITION BY row_id ORDER BY at DESC,id DESC) AS position FROM events WHERE kind='comment_added') WHERE position=1");
   const jarvis = jarvisEnabled ? createTaskStore(db, transaction, jarvisNow) : null;
+  // Enrol at observation time, never while materializing/retrying the historical queue.
+  // The roster follows the row through late comments and file revisions until it leaves intake.
+  const intakeKey="numberedAnalysis/v1";
+  function observeNumbers(rows,previous,baseline) {
+    const prior=getMeta(intakeKey) || {};
+    const enroll=numberedAnalysisEnabled() && !baseline;
+    const active={};
+    for (const row of rows) {
+      const number=String(row.ecnNumber || "").trim();
+      if (!number || !/^initial review$/i.test(row.status?.trim())) continue;
+      if (prior[row.id]===number) {active[row.id]=number; continue;}
+      if (!enroll) continue;
+      const old=previous.get(row.id);
+      if (old && String(JSON.parse(old.snapshot).ecnNumber || "").trim()) continue;
+      if (db.prepare("SELECT 1 FROM jarvis_events WHERE row_id=? LIMIT 1").get(row.id)) continue;
+      active[row.id]=number;
+    }
+    if (JSON.stringify(prior)!==JSON.stringify(active)) putMeta(intakeKey,active);
+  }
   const checklists=jarvis ? createChecklistStore({db,transaction,getMeta,putMeta,now:jarvisNow}) : null;
   let numberingBudget;
   function taskContext(commentsLoaded, attachmentsLoaded) {
@@ -153,6 +180,33 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
     },
     recentErrors:()=>db.prepare("SELECT at,message FROM events WHERE kind LIKE '%error%' OR kind LIKE '%failed%' ORDER BY id DESC LIMIT 8").all(),
     tasks: jarvis?.api || null,
+    numberedIntake:id=>getMeta(intakeKey)?.[id] || jarvis?.api.manualIntake(id)?.number || null,
+    intakeState(id) {
+      if (!jarvis) return null;
+      const requested=jarvis.api.manualIntake(id);
+      if (!requested && !getMeta(intakeKey)?.[id]) return null;
+      const state=jarvis.api.intakeState(id);
+      if (state.result && projectIntake) {
+        try {
+          state.result=projectIntake(row(id),state.result);
+          if (!state.result) {
+            delete state.result;
+            state.status="BLOCKED";
+            state.reason=t("Данные заявки или база знаний изменились. Повтори разбор OpenAI.",
+              "The ECN or knowledge base has changed. Rerun OpenAI analysis.");
+          }
+        }
+        catch (error) {
+          if (error.status!==503) throw error;
+          // A temporary knowledge outage must not hide the entire ECN or
+          // expose an unchecked draft. Leave the persisted task untouched.
+          delete state.result;
+          state.status="BLOCKED";
+          state.reason=error.message;
+        }
+      }
+      return {...state,requested:!!requested};
+    },
     workflows:jarvis ? createWorkflowStore({db,transaction,getMeta,putMeta}) : null,
     checklists,
     reserveNumberedApproval(id,basis,limits) {
@@ -210,6 +264,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
         const commentsBaseline = sheet.commentsLoaded === true && getMeta("commentsInitialized") !== true;
         const attachmentsBaseline = sheet.attachmentsLoaded === true && getMeta("attachmentsInitialized") !== true;
         const previous = new Map(db.prepare("SELECT id, hash, snapshot FROM rows").all().map(row => [row.id, row]));
+        if (jarvis) observeNumbers(sheet.rows,previous,baseline);
         const now = new Date().toISOString();
         const old=getMeta("approvalTracking");
         if (approvalMonitorEnabled || old) {
@@ -325,13 +380,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
       });
     },
     latestCommentEvents: () => latestCommentEvents.all(),
-    row(id) {
-      const record = db.prepare("SELECT snapshot FROM rows WHERE id = ?").get(id);
-      if (!record) return null;
-      const row = JSON.parse(record.snapshot);
-      return { ...row, discussions: row.discussions || [], ...summarizeComments(row, seenComments(id)), commentsLoaded: getMeta("commentsInitialized") === true,
-        attachments: row.attachments || [], attachmentCount: (row.attachments || []).length, attachmentsLoaded: getMeta("attachmentsInitialized") === true };
-    },
+    row,
     markCommentsSeen(id, revision) {
       return transaction(() => {
         const record = db.prepare("SELECT snapshot FROM rows WHERE id = ?").get(id);
@@ -343,6 +392,8 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
       });
     },
     state(followups) {
+      const intake=jarvis && {...getMeta(intakeKey)};
+      if (intake) for (const {rowId,number} of jarvis.api.manualIntakeRows()) intake[rowId]=number;
       const rows = readRows();
       const active = rows.filter(isActiveRow);
       const summaries = rows.map(({ fields, approvals, discussions, attachments, ...summary }) => {
@@ -350,7 +401,8 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
         // Column metadata is shared at sheet level. The grid only needs populated display values.
         const gridValues = Object.fromEntries((fields || []).filter(f => f.value !== "" && f.value != null)
           .map(f => [f.columnId, f.value]));
-        return { ...summary, ...comments, gridValues, attachmentCount: (attachments || []).length, active: isActiveRow(summary) };
+        return { ...summary, ...comments, gridValues, attachmentCount: (attachments || []).length, active: isActiveRow(summary),
+          ...(intake?.[summary.id] ? {numberedAI:jarvis.api.intakeState(summary.id,false)} : {}) };
       });
       return {
         followupCount: followups ? followups.list(active).length : 0,

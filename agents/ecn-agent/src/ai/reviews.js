@@ -2,7 +2,10 @@ import { language, withLanguage } from "../i18n.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { loadKnowledge, digest } from "./knowledge.js";
+import { loadKnowledge, loadOfficialKnowledge, digest } from "./knowledge.js";
+import { publishedMatrix } from "./intake-context.js";
+import { runIntake } from "./intake.js";
+import { projectIntake } from "./intake-resolution.js";
 import { snapshot, reviewContext } from "./context.js";
 import { fileLimits, attachmentOption, readSelectedFiles, reviewFiles, reviewFileIds, AiError } from "./attachments.js";
 import { modelIdentity, requestReview } from "./openai.js";
@@ -12,7 +15,7 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   if (!config.operations) mkdirSync(dirname(config.reviewDatabasePath), { recursive:true });
   const db = config.operations?.database("reviews") ?? new DatabaseSync(config.reviewDatabasePath);
   db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS ai_reviews (sheet TEXT NOT NULL,row_id TEXT NOT NULL,cache_key TEXT NOT NULL,body TEXT NOT NULL,last_used INTEGER NOT NULL,PRIMARY KEY(sheet,row_id,cache_key));");
-  const latest = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? ORDER BY (json_extract(body,'$.basis')=?) DESC, (COALESCE(json_extract(body,'$.language'),'ru')=?) DESC, last_used DESC, rowid DESC LIMIT 1");
+  const latest = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? AND cache_key NOT LIKE 'part/%' ORDER BY (json_extract(body,'$.basis')=?) DESC, (COALESCE(json_extract(body,'$.language'),'ru')=?) DESC, last_used DESC, rowid DESC LIMIT 1");
   const cached = db.prepare("SELECT body FROM ai_reviews WHERE sheet=? AND row_id=? AND cache_key=?");
   const save = db.prepare("INSERT INTO ai_reviews(sheet,row_id,cache_key,body,last_used) VALUES (?,?,?,?,(SELECT COALESCE(MAX(last_used),0)+1 FROM ai_reviews WHERE sheet=? AND row_id=?)) ON CONFLICT(sheet,row_id,cache_key) DO UPDATE SET last_used=excluded.last_used");
   const inFlight = new Map();
@@ -20,14 +23,18 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   function current(rowId) {
     const row = store.row(rowId);
     if (!row) throw new AiError(404,"Строка отсутствует в последнем снимке ECF.");
-    let kb;
-    try { kb = loadKnowledge(config.knowledgeSource || config.knowledgeDirectory); }
+    let kb,official;
+    try {
+      const source=config.knowledgeSource || config.knowledgeDirectory;
+      official=loadOfficialKnowledge(source);
+      kb=loadKnowledge(source,official);
+    }
     catch (error) {
       if (error instanceof AiError) throw error;
       throw new AiError(503,config.knowledgeSource ? "Не удалось прочитать опубликованную базу знаний MongoDB." :
         "Опубликованная база знаний повреждена или недоступна. Проверь data/knowledge и выполни npm run kb:publish.");
     }
-    return { row,kb,snap:snapshot(row,kb,modelIdentity(config)) };
+    return { row,kb,official,snap:snapshot(row,kb,modelIdentity(config)) };
   }
   function summarize(rowId, ctx, result) {
     return {
@@ -40,7 +47,10 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
   function status(rowId) {
     const ctx = current(rowId);
     const hit = latest.get(config.sheetId,rowId,ctx.snap.basis,language());
-    return summarize(rowId,ctx,hit && JSON.parse(hit.body));
+    const result=projectIntake(config,ctx.row,hit && JSON.parse(hit.body));
+    const view=summarize(rowId,ctx,result);
+    if (hit && !result) view.stale=true;
+    return view;
   }
   async function work(rowId, ctx, ids, beforeRequest, analystVersion) {
     const { kb,snap,row } = ctx;
@@ -102,7 +112,26 @@ export function createReviewService({ config, store, reader, fetchImpl = fetch }
     inFlight.set(rowId,{job,promise});
     return promise;
   }
-  return { status,analyze,async close() {
+  function intakeReady() {
+    try {return publishedMatrix(loadOfficialKnowledge(config.knowledgeSource || config.knowledgeDirectory));}
+    catch {return false;}
+  }
+  function analyzeIntake(rowId,beforeRequest) {
+    if (inFlight.has(rowId)) throw new AiError(409,"Для этого ECN уже выполняется разбор.");
+    const ctx=current(rowId);
+    const signal=AbortSignal.any([stopping.signal,AbortSignal.timeout(210_000)]);
+    const promise=withLanguage(language(),()=>runIntake({
+      ctx,config,store,reader,fetchImpl,signal,current:()=>current(rowId),beforeRequest,
+      read:key=>JSON.parse(cached.get(config.sheetId,rowId,key)?.body || "null"),
+      save:(key,result)=>save.run(config.sheetId,rowId,key,JSON.stringify(result),config.sheetId,rowId)
+    })).catch(error=>{
+      if (signal.aborted) throw new AiError(504,"Разбор прерван. Проверка повторится.");
+      throw error;
+    }).finally(()=>inFlight.delete(rowId));
+    inFlight.set(rowId,{job:"numbered",promise});
+    return promise;
+  }
+  return { status,analyze,analyzeIntake,intakeReady,isBusy:id=>inFlight.has(id),async close() {
     stopping.abort();
     await Promise.allSettled([...inFlight.values()].map(x => x.promise));
     db.close();

@@ -18,6 +18,7 @@ import { createSmartsheetWriter } from "./smartsheet-write.js";
 import { createCommentService, createWriteQueue } from "./comment-service.js";
 
 import { createReviewService } from "./ai/reviews.js";
+import { projectIntake } from "./ai/intake-resolution.js";
 import { createSapService } from "./sap/service.js";
 import { analysisContextVersion } from "./core/agent-registry.js";
 import { createOrchestrator } from "./core/orchestrator.js";
@@ -71,15 +72,22 @@ try {
     knowledgeConnection = await connectKnowledge(config.knowledgeMongo, {lazy:true});
     knowledge = createKnowledgeRuntime(knowledgeConnection.store);
     config.knowledgeSource = knowledge;
-    try { await knowledge.refresh(); }
+    const refreshKnowledge=async()=>{
+      await knowledge.refresh();
+      if (config.jarvisEnabled && config.jarvisArchiveEnabled && config.jarvisLearningEnabled)
+        await Promise.resolve(knowledge.guidanceStudy()).catch(()=>{ /* Optional evidence, retry on next refresh. */ });
+    };
+    try { await refreshKnowledge(); }
     catch (error) { console.error(messageText(error.status === 503 ? error.message : "Не удалось прочитать базу знаний MongoDB.",language())); }
-    knowledgeTimer = setInterval(() => { void knowledge.refresh().catch(()=>{}); }, 15000);
+    knowledgeTimer = setInterval(() => { void refreshKnowledge().catch(()=>{}); }, 15000);
     knowledgeTimer.unref();
   }
   store = openStore(config.databasePath, config.sheetId, {
     operations,
     approvalMonitorEnabled:policyMode("approval.monitor",config)==="AUTO",
     jarvisEnabled: config.jarvisEnabled,
+    numberedAnalysisEnabled: () => config.jarvisNumberedAnalysis,
+    projectIntake: (row,result) => projectIntake(config,row,result),
     jarvisContextVersion: () => analysisContextVersion(config),
   });
   const reader = createSmartsheetReader({ sheetId: config.sheetId, token: config.token });
@@ -131,7 +139,7 @@ try {
     const actions = createActionExecutor({ config, store, comments, approvals, followups, reader });
     const workers={...createEvidenceWorkers({config,store,reviews}),...createRouteWorker({config,store,approvals})};
     const workflow=createWorkflow({config,store,monitor,reviews,workers});
-    jarvis = createOrchestrator({ config, store, reviews, monitor, actions, workflow });
+    jarvis = createOrchestrator({ config, store, reviews, monitor, actions, workflow, approvals });
   }
   const approvalMonitor=policyMode("approval.monitor",config)==="AUTO" ?
     createApprovalMonitor({config,store,comments,reader,monitor,approvals}) : null;

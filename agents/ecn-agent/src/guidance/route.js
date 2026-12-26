@@ -76,6 +76,19 @@ export function preApproval({row,info,cohort,matrix,decision,detail,groups,warni
     reason=t("Применена твоя поправка. ","Your correction applies. ")+memory.record.reason;
     confidence="confirmed";
     manual=false;
+  } else if (plan?.numberedAI && plan.routeCheck) {
+    choices=plan.choices;
+    departments=choices.map(c=>c.department);
+    reason=plan.routeCheck.reason;
+    manual=plan.routeCheck.status!=="confirmed" || !departments.length;
+    if (!manual) confidence="confirmed";
+  } else if (plan?.numberedAI && (!decision || decision.manual)) {
+    // A review hold calls for checking the suggestion, not hiding it. Only
+    // confirmed rules and saved corrections have precedence over this draft.
+    choices=plan.choices;
+    departments=choices.map(c=>c.department);
+    reason=plan.note;
+    manual=!!hold || plan.manual || !departments.length;
   } else if (decision?.manual) {
     reason=coordinatorText(decision);
   } else if (hold) {
@@ -84,7 +97,7 @@ export function preApproval({row,info,cohort,matrix,decision,detail,groups,warni
       departments=matrix.departments;
       reason+=" "+t("Перечислены роли матрицы для сверки.","Matrix roles are shown for comparison.");
     }
-  } else if (decision || isSimpleCsd(row)) {
+  } else if (decision || (isSimpleCsd(row) && !plan?.numberedAI)) {
     departments=decision ? decision.rule.departments : ["Engineering"];
     reason=decision ? coordinatorText(decision) : t("Создание только CSD для существующего изделия.","CSD creation only for an existing item.");
     confidence="confirmed";
@@ -127,7 +140,7 @@ export function preApproval({row,info,cohort,matrix,decision,detail,groups,warni
         "Select site approvers in the approval form where no person is listed."));
     }
   }
-  if (top) {
+  if (top && !plan?.routeCheck) {
     const matches=votes.filter(v=>sameSet(v.departments,departments)).reduce((n,v)=>n+v.count,0);
     if (departments.length) reason+=" "+t("Совпадение ролей среди подтверждённых маршрутов · ",
       "Matching roles among verified routes · ")+freq(matches,top.total)+".";

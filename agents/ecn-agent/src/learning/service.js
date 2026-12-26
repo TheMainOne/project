@@ -54,7 +54,7 @@ export function createLearning({store,config={},approvals,sap,tasks=store.tasks,
     const view=viewOf(saved,revision);
     const pack=confirmed(revision);
     const reviews=activeReviews(config,revision);
-    const guidance=row && enabled() ? [...applicable(row,view),...coordinatorGuidance(pack,row),...reviewedGuidance(reviews,row)] : [];
+    const guidance=row && enabled() ? [...applicable(row,view),...coordinatorGuidance(pack,row,store.intakeState?.(row.id)?.result),...reviewedGuidance(reviews,row)] : [];
     return {enabled:enabled(),revision:saved.revision,rows,departments,
       ...(config.jarvisArchiveEnabled && config.knowledgeSource?.ruleSnapshot && {rulesEnabled:true}),
       ...(config.jarvisArchiveEnabled && config.knowledgeSource?.implementationSnapshot && {implementationEnabled:true}),
@@ -75,7 +75,7 @@ export function createLearning({store,config={},approvals,sap,tasks=store.tasks,
     const revision=knowledgeRevision(config);
     if (revision===null) return [];
     const existing=Object.keys(saved.rules).length ? applicable(row,viewOf(saved,revision)) : [];
-    return [...existing,...coordinatorGuidance(confirmed(revision),row),...reviewedGuidance(activeReviews(config,revision),row)];
+    return [...existing,...coordinatorGuidance(confirmed(revision),row,store.intakeState?.(row.id)?.result),...reviewedGuidance(activeReviews(config,revision),row)];
   }
   function update(input,apply) {
     if (!enabled()) fail(409,"Обучение отключено в панели управления.","Learning is disabled in the control panel.");

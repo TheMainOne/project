@@ -1,4 +1,5 @@
 import { AiError } from "../ai/reviews.js";
+import { t } from "../i18n.js";
 import { createAgentRegistry } from "./agent-registry.js";
 import { policyMode } from "./policy-engine.js";
 import { isApprovalEligible } from "../approvals.js";
@@ -10,12 +11,14 @@ const manual = "Автоанализ выключен. Можно выполни
 const noKey = "Для анализа требуется настроить доступ к AI.";
 const budget = "Исчерпан лимит автоматических AI-запросов.";
 const paused = "Мониторинг на паузе.";
+const incomplete = "Ожидается полная загрузка комментариев и вложений ECN.";
+const missingRules = "Ожидается опубликованная база знаний с матрицей согласования.";
 
 class Waiting extends AiError {
   constructor(reason) { super(409, reason); }
 }
 
-export function createOrchestrator({ config, store, reviews, monitor, actions, workflow }) {
+export function createOrchestrator({ config, store, reviews, monitor, actions, workflow, approvals }) {
   const tasks = store.tasks;
   const registry = createAgentRegistry(reviews);
   const limits = { get dailyLimit(){return config.jarvisDailyLimit;}, get monthlyLimit(){return config.jarvisMonthlyLimit;} };
@@ -25,20 +28,57 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
   let activeTaskId = null;
   let lastError = null;
 
-  function authorizeAnalysis() {
+  function intake(task) {
+    if (!config.jarvisNumberedAnalysis && !tasks.manualIntake?.(task.rowId)) return false;
+    return store.numberedIntake?.(task.rowId)===task.ecnNumber && tasks.currentVersion(task.rowId)===task.sourceVersion;
+  }
+  function intakeVersion(rowId) {
+    if (!isApprovalEligible(store.row(rowId)) || approvals?.getAttempt?.(rowId)) return null;
+    return tasks.currentVersion(rowId);
+  }
+
+  async function requestIntake(rowId,version) {
+    if (!config.openaiKey) throw new AiError(503,t(noKey,"Configure OpenAI access first."));
+    await config.knowledgeSource?.refresh();
+    await config.operations?.refresh();
+    if (stopped || store.getMeta("paused")) throw new AiError(409,t(paused,"Monitoring is paused."));
+    if (!reviews.intakeReady()) throw new AiError(503,t(missingRules,"Publish the knowledge base with its approval matrix first."));
+    store.refreshJarvisSources();
+    if (!version || intakeVersion(rowId)!==version) throw new AiError(409,t(
+      "Заявка изменилась. Открой актуальную ECN с номером в Initial Review.",
+      "This ECN has changed. Open the current numbered ECN in Initial Review."));
+    if (!store.getMeta("workflowSnapshotComplete")) throw new AiError(409,t(incomplete,"Waiting for all ECN comments and files."));
+    if (reviews.isBusy?.(rowId) || approvals?.isPreparing?.(rowId)) throw new AiError(409,t(
+      "Для этой ECN уже идёт разбор.","An analysis is already running for this ECN."));
+    const usage=tasks.budgetUsage();
+    if (usage.monthly>=limits.monthlyLimit || usage.daily>=limits.dailyLimit) {
+      const monthly=usage.monthly>=limits.monthlyLimit;
+      throw new AiError(429,(monthly ? t("Исчерпан месячный лимит","Monthly limit reached") : t("Исчерпан дневной лимит","Daily limit reached"))+
+        " · "+(monthly ? usage.monthly+"/"+limits.monthlyLimit : usage.daily+"/"+limits.dailyLimit)+" UTC");
+    }
+    tasks.materialize();
+    const state=tasks.requestIntake(rowId,version);
+    void wake();
+    return state;
+  }
+  function authorizeAnalysis(task,numbered) {
     if (stopped || store.getMeta("paused")) throw new Waiting(paused);
-    if (policyMode("ecn.analyze", config) !== "AUTO") throw new Waiting(manual);
+    if (numbered ? !intake(task) : policyMode("ecn.analyze", config) !== "AUTO") throw new Waiting(manual);
     if (!config.openaiKey) throw new Waiting(noKey);
+    if (numbered && !store.getMeta("workflowSnapshotComplete")) throw new Waiting(incomplete);
+    if (numbered && !reviews.intakeReady()) throw new Waiting(missingRules);
   }
 
   async function execute(task) {
     const agent = registry.forTask(task.type);
     if (!agent || agent.id !== task.agent) return { status: "BLOCKED", reason: "Для задачи отсутствует обработчик." };
     try {
-      const result = await agent.run(task, () => {
-        authorizeAnalysis();
-        if (!tasks.reserveAnalysis(task.id, task.claimToken, limits)) throw new Waiting(budget);
-      }, authorizeAnalysis);
+      const numbered=intake(task);
+      const check=()=>authorizeAnalysis(task,numbered);
+      const result = await agent.run(task, part => {
+        check();
+        if (!tasks.reserveAnalysis(task.id, task.claimToken, limits,part)) throw new Waiting(budget);
+      }, check, numbered);
       // A knowledge publication or a concurrent poll can supersede a running analysis.
       store.refreshJarvisSources();
       return { status: "COMPLETED", result };
@@ -49,7 +89,10 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
         if ([401,403,404].includes(error.providerStatus) || error.status === 503 || (error.providerUnavailable && !error.retryable)) {
           return { status: "BLOCKED", reason: error.message };
         }
-        const retryable = Boolean(error.retryable || error.status === 409 || error.status === 504);
+        // A malformed model answer can be generated again, with a fresh
+        // reservation and the normal bounded task backoff. Never reuse it.
+        const invalidAnswer=intake(task) && error.status===502 && !error.providerStatus && !error.providerUnavailable;
+        const retryable = Boolean(error.retryable || invalidAnswer || error.status === 409 || error.status === 504);
         return { status: "FAILED", reason: error.message, retryable, onExhaustion: retryable ? "BLOCKED" : "FAILED" };
       }
       return { status: "FAILED", reason: "Ошибка локальной обработки задачи." };
@@ -62,11 +105,17 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
     tasks.materialize();
     if (store.getMeta("paused")) return;
     tasks.resumeWaiting(paused);
-    if (policyMode("ecn.analyze", config) === "AUTO" && config.openaiKey) {
-      tasks.resumeWaiting(manual);
-      tasks.resumeWaiting(noKey);
+    const all=policyMode("ecn.analyze", config) === "AUTO";
+    if ((all || config.jarvisNumberedAnalysis || tasks.manualIntakeRows?.().length) && config.openaiKey) {
+      const eligible=task=>all || intake(task);
+      tasks.resumeWaiting(manual,eligible);
+      tasks.resumeWaiting(noKey,eligible);
+      if (store.getMeta("workflowSnapshotComplete")) {
+        tasks.resumeWaiting(incomplete,intake);
+        if (reviews.intakeReady()) tasks.resumeWaiting(missingRules,intake);
+      }
       const usage = tasks.budgetUsage();
-      if (usage.daily < limits.dailyLimit && usage.monthly < limits.monthlyLimit) tasks.resumeWaiting(budget);
+      if (usage.daily < limits.dailyLimit && usage.monthly < limits.monthlyLimit) tasks.resumeWaiting(budget,eligible);
     }
     for (let count = 0; count < 20 && !stopped && !store.getMeta("paused"); count++) {
       const task = tasks.claim();
@@ -89,7 +138,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
     return preview ? Promise.all([running,preview]) : running;
   }
   return {
-    actions, workflow, wake,
+    actions, workflow, wake, intakeVersion, requestIntake,
     start() {
       if (stopped || timer) return;
       timer = setInterval(wake, 5000);
@@ -105,7 +154,11 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
     },
     getTask(id) {
       const task = tasks.get(id);
-      return task && {...task, canPrepareApproval:isApprovalEligible(store.row(task.rowId))};
+      if (task?.result?.intake && intake(task)) {
+        const current=store.intakeState?.(task.rowId);
+        if (current?.id===task.id) task.result=current.result || null;
+      }
+      return task && {...task, numberedAnalysis:intake(task),canPrepareApproval:isApprovalEligible(store.row(task.rowId))};
     },
     setDeadline(id, {version,previousDueDate,dueDate}) {
       store.refreshJarvisSources();
@@ -120,6 +173,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
     getStatus() {
       return {
         enabled: true, autoAnalyze: config.jarvisAutoAnalyze, autoApprovals: config.jarvisAutoApprovals, aiConfigured: Boolean(config.openaiKey),
+        numberedAnalysis:Boolean(config.jarvisNumberedAnalysis),
         running: Boolean(running), paused: Boolean(store.getMeta("paused")), activeTaskId, lastError,
         approvalReviewEnabled:Boolean(config.jarvisApprovalReviewEnabled),
         approvalMonitorEnabled:Boolean(config.jarvisApprovalMonitorEnabled),

@@ -2,6 +2,7 @@ import { t } from "../i18n.js";
 import { createHash } from "node:crypto";
 import { SmartsheetError } from "../smartsheet.js";
 import { extname } from "node:path";
+import { Worker } from "node:worker_threads";
 
 export class AiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -26,8 +27,9 @@ const formats = new Map(Object.entries({
   ".xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".txt":"text/plain", ".csv":"text/csv", ".png":"image/png", ".jpg":"image/jpeg", ".jpeg":"image/jpeg", ".webp":"image/webp",
 }));
-export function attachmentOption(item) {
-  const mime = formats.get(extname(item.name || "").toLowerCase());
+export function attachmentOption(item, allowMail=false) {
+  const ext=extname(item.name || "").toLowerCase();
+  const mime = formats.get(ext) || (allowMail===true && [".msg",".eml"].includes(ext) ? "message/"+ext.slice(1) : "");
   let reason = "";
   if (item.attachmentType !== "FILE" || !["ROW","COMMENT"].includes(item.parentType)) reason = t("Доступны только файлы строки или её комментария","Only files attached to the row or its comments are available");
   else if (!mime) reason = t("Формат не поддерживается","Unsupported file type");
@@ -104,7 +106,27 @@ function compatible(bytes, mime) {
   return !bytes.subarray(0,1024).includes(0);
 }
 
-export async function readSelectedFiles(items, { reader, fetchImpl, signal, ensureCurrent }) {
+// Outlook messages can contain deeply nested structures. Keep parsing off the
+// server event loop and never execute HTML, follow links or open embedded files.
+async function mailText(bytes,mime,signal) {
+  const worker=new Worker(new URL("./intake-mail.js",import.meta.url),{
+    workerData:{bytes,mime},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:96},
+  });
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
+  try {
+    const data=await new Promise(resolve=>{
+      worker.once("message",resolve);
+      worker.once("error",()=>resolve(null));
+      worker.once("exit",()=>resolve(null));
+      deadline.addEventListener("abort",()=>resolve(null),{once:true});
+    });
+    signal.throwIfAborted();
+    if (!data?.text) throw new AiError(422,t("Не удалось извлечь текст письма.","Could not extract the message text."));
+    return data;
+  } finally { await worker.terminate(); }
+}
+
+export async function readSelectedFiles(items, { reader, fetchImpl, signal, ensureCurrent, allowMail=false }) {
   let remaining = fileLimits.total;
   const files = [];
   for (const saved of items) {
@@ -125,11 +147,18 @@ export async function readSelectedFiles(items, { reader, fetchImpl, signal, ensu
       if (error instanceof AiError) throw error;
       throw connectionError("Скачивание файла из хранилища Smartsheet",error);
     }
-    const { mime } = attachmentOption(saved);
-    if (!compatible(bytes, mime)) throw new AiError(422,"Содержимое файла не соответствует формату: " + saved.name);
+    const { mime } = attachmentOption(saved,allowMail);
+    if (!mime) throw new AiError(422,"Формат не поддерживается");
+    const hash=createHash("sha256").update(bytes).digest("hex");
     remaining -= bytes.length;
+    if (mime.startsWith("message/")) {
+      const {text,partial}=await mailText(bytes,mime,signal);
+      files.push({id:"file:"+saved.id,hash,size:bytes.length,input:{type:"input_text",text},partial});
+      continue;
+    }
+    if (!compatible(bytes, mime)) throw new AiError(422,"Содержимое файла не соответствует формату: " + saved.name);
     const data = "data:" + mime + ";base64," + bytes.toString("base64");
-    files.push({ id: "file:" + saved.id, hash:createHash("sha256").update(bytes).digest("hex"),
+    files.push({ id: "file:" + saved.id, hash, size:bytes.length,
       input: mime.startsWith("image/") ? { type:"input_image", image_url:data, detail:"auto" } :
         { type:"input_file", filename:saved.name, file_data:data } });
   }

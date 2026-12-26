@@ -5,8 +5,7 @@ import { validateReview } from "../ai/openai.js";
 import { matchingPrecedents, siteKey } from "../archive/analysis.js";
 import { classify, clean, dimensions, revision, topicById } from "../rules/topics.js";
 import { matchesScope } from "../rules/analysis.js";
-import { activeReviews, reviewedDecision } from "../rules/decisions.js";
-import { activeCoordinatorRules, coordinatorDecision } from "../routing/coordinator.js";
+import { publishedDecision } from "../rules/decisions.js";
 import { routingCatalog } from "../routing/evidence.js";
 import { isApprovalEligible } from "../approvals.js";
 
@@ -32,12 +31,11 @@ function currentReview(status) {
   catch { return null; }
 }
 
-function knowledgeResult(row,prior,config) {
+function knowledgeResult(row,prior,config,review) {
   const {kb,official}=library(config);
   const topic=topicById(selectedTopic(row,prior));
   const catalog=routingCatalog(row,official);
-  const decision=coordinatorDecision(row,activeCoordinatorRules(config,official.version)) ||
-    reviewedDecision(row,activeReviews(config,official.version));
+  const decision=publishedDecision(row,config,official.version,review?.intake?.resolution?.acceptance);
   const query=[row.description,row.itemDescription,row.ecnType,row.site].filter(Boolean).join(" ");
   const rules=catalog.rules.map(rule=>({...rule,heading:rule.label,
     line:rule.matrix ? Number(rule.label.match(/DWKID-7206 · строка (\d+)/u)?.[1]) : 0}));
@@ -117,7 +115,7 @@ function autoEligible(row,files) {
     files.reduce((n,f)=>n+f.sizeInKb*1024,0)<=fileLimits.total;
 }
 
-async function attachmentResult(ctx,config,reviews) {
+async function attachmentResult(ctx,config,reviews,numbered) {
   const {row,signal}=ctx;
   const files=row.attachments || [];
   const required=referencesFile.test(row.description) ||
@@ -137,7 +135,7 @@ async function attachmentResult(ctx,config,reviews) {
   // All or nothing for auto-selection. Never silently sample the first few
   // files or download arbitrary links. The review service checks live metadata,
   // byte limits and file signatures before submitting to the model.
-  if (required && ctx.allowAi && config.jarvisWorkflowFilesEnabled && typeof ctx.beforeRequest==="function" &&
+  if (!numbered && required && ctx.allowAi && config.jarvisWorkflowFilesEnabled && typeof ctx.beforeRequest==="function" &&
       status?.enabled && status.smartsheetConfigured && !status.busy && autoEligible(row,files) &&
       ids.some(id=>!review?.attachmentIds?.includes(id))) {
     const response=await reviews.analyze(row.id,{basis:status.basis,attachmentIds:ids},{
@@ -151,6 +149,10 @@ async function attachmentResult(ctx,config,reviews) {
     review=response?.basis===status.basis ? currentReview(response) : null;
   }
   const cited=new Set(review ? [review.analysis.summary,...review.analysis.changes].flatMap(c=>c.sources) : []);
+  if (review?.intake) {
+    for (const f of review.intake.observations) if (f.readable) cited.add(f.id);
+    for (const f of review.intake.unread) cited.delete(f.id);
+  }
   const supplied=new Set(review?.sources?.filter(s=>s.kind==="file").map(s=>s.id));
   const reviewed=ids.filter(id=>review?.attachmentIds?.includes(id) && supplied.has("file:"+id) && cited.has("file:"+id));
   data.reviewId=review?.id || "";
@@ -184,10 +186,11 @@ export function createEvidenceWorkers({store,config,reviews}) {
       [row.ecnNumber,row.ecnType,row.site,row.itemNumber],data);
   }
   async function analysis({row}) {
-    const {id:topic,mixed}=classify(row);
-    const {title}=topicById(topic);
     let review;
     try { review=currentReview(reviews?.status(row.id)); } catch { /* Local scope detection is independent of AI. */ }
+    const verified=review?.intake?.resolution?.acceptance?.status==="verified";
+    const {id:topic,mixed}=verified ? {id:"inspection-release",mixed:false} : classify(row);
+    const {title}=topicById(topic);
     const questions=review?.analysis.questions.map(q=>short(q.text)) || [];
     const data={topic,mixed,site:dimensions(row).site,reviewId:review?.id || "",reviewBasis:review?.basis || "",questions};
     const evidence=[row.description,row.itemDescription,review?.analysis.summary.text,...questions];
@@ -197,14 +200,15 @@ export function createEvidenceWorkers({store,config,reviews}) {
       review ? t("с актуальным ИИ-разбором","current AI analysis") : t("по полям ECN","ECN fields")].filter(Boolean).join(" · "),evidence,data);
   }
   async function knowledge({row,prior}) {
-    try { return knowledgeResult(row,prior,config); }
+    try { return knowledgeResult(row,prior,config,store?.intakeState?.(row.id)?.result); }
     catch { return unavailable(); }
   }
   async function archive({row,prior,signal}) {
     try { return await archiveResult(row,prior,config,signal); }
     catch { signal?.throwIfAborted();return unavailable(); }
   }
-  const workers={intake,analysis,knowledge,archive,attachments:ctx=>attachmentResult(ctx,config,reviews)};
+  const workers={intake,analysis,knowledge,archive,attachments:ctx=>attachmentResult(ctx,config,reviews,
+    config.jarvisNumberedAnalysis && store?.numberedIntake?.(ctx.row.id))};
   return Object.fromEntries(Object.entries(workers).map(([name,worker])=>[name,async ctx=>{
     ctx.signal?.throwIfAborted();
     return worker(ctx);
