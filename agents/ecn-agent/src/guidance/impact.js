@@ -78,7 +78,8 @@ function scan(row,verifiedRelease=false) {
     const quote=String(phrase).replace(/(?:https?:\/\/|www\.)\S+|@?[\w.%+-]+@[\w.-]+\.[a-z]{2,}\b|@[\p{L}\d_.-]+/giu,"[…]")
       .replace(/\s+/g," ").trim();
     if (!quote) return;
-    const text=normalize(quote).replaceAll("’","'").replaceAll("n't"," not");
+    const text=normalize(quote).replaceAll("’","'").replaceAll("n't"," not")
+      .replace(/\bpurchase(?=\s+reviews?\b)/g,"purchasing");
     if (datedUpdate.test(text)) return;
     const has=id=>factors[id][2].test(text);
     // "Three lots accepted without defects" describes the result, not a

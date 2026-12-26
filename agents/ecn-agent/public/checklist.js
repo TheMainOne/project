@@ -4,6 +4,7 @@ export const isChecklist=task=>task?.type==="ecn.implementation";
 export const requiredActions=t("После согласования","Required actions");
 export const checklistTitle=task=>"ECN "+task.ecnNumber+" · "+requiredActions;
 const states={
+  required:t("Требуется","Required"),
   open:t("К выполнению","To do"), requested:t("Запрошено","Requested"), pending:t("Ожидается","Pending"),
   recommended:t("Проверить","Review suggested"), unclear:t("Уточнить","Unclear"), conflict:t("Противоречие","Conflict"),
   completed:t("Выполнено","Done"), notRequired:t("Не требуется","Not required"), blocked:t("Пока недоступно","Blocked"),

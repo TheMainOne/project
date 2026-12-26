@@ -86,8 +86,8 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
   }
   for (const a of card.actions) {
     const signal=current.get(a.id);
-    if (blocked.has(a.id) && !signal) continue;
-    items.set(a.id,{...a,current:!!signal,sources:[],
+    if (blocked.has(a.id) && !signal && !a.reviewRule) continue;
+    items.set(a.id,{...a,current:!!signal,sources:a.sources || [],
       examples:a.examples.map(e=>({...e,archived:clean(e.number)!==clean(row.ecnNumber)}))});
   }
   for (const {action:id,state,evidence} of signals) {
@@ -100,7 +100,7 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
     }
     const item=items.get(id);
     if (!item) continue;
-    item.sources=unique(evidence.map(e=>sourceName(e.source)));
+    item.sources=unique([...item.sources,...evidence.map(e=>sourceName(e.source))]);
     if (id==="purchasingPlanning" && item.status==="completed") item.status="check";
     if (checklist?.facts?.[id]?.recheck && item.status==="completed") {
       item.status="check";
@@ -112,13 +112,13 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
   for (const rule of rules) {
     const factor=byFactor.get(rule.impactId);
     const item=items.get(rule.id);
-    if (item && resolved(item)) continue;
+    if (item && (resolved(item) || item.reviewRule)) continue;
     const source=factor.label+(factor.conditional ? t(" (уточнить)"," (check)") : "")+" · "+sourceName(rule.source);
     add(rule.id,rule.reason,source,rule.departments,rule.status,rule.stage);
   }
   for (const item of items.values()) {
     const relevant=rules.filter(r=>r.id===item.id);
-    if (relevant.length && relevant.every(r=>byFactor.get(r.impactId).conditional) &&
+    if (!item.reviewRule && relevant.length && relevant.every(r=>byFactor.get(r.impactId).conditional) &&
         !current.get(item.id)?.evidence.some(e=>e.source!=="description")) {
       item.status="check";
       item.reason=t("Подтверди, выполняется ли условие в описании. ","Check whether the condition in the request applies. ")+item.reason;
@@ -130,6 +130,9 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
   for (const a of ai?.intake.actions || []) {
     if (!labels[a.id]) continue;
     const old=items.get(a.id);
+    // The sheet and the coordinator's review rules outrank an old model
+    // recommendation. Do not attach contradictory AI prose to a known step.
+    if (old?.reviewRule || (["purchasing","planning"].includes(a.id) && current.has(a.id))) continue;
     const previous=old?.status;
     const reason="OpenAI · "+a.text;
     const item=add(a.id,reason,"OpenAI");
@@ -142,7 +145,8 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
       item.conflict=true;
     } else if (a.status==="notRequired") {
       item.status=ai.intake.manual || old ? "check" : "notRequired";
-    } else if (previous!=="required") item.status=a.status;
+    } else if (previous!=="required" && !(previous==="likely" && a.status==="check" &&
+        ["planning","purchasing"].includes(a.id))) item.status=a.status;
   }
   // Answers describe scope, never completion. Retain observations from the
   // sheet. Opposing instructions require a review rather than a silent waiver.

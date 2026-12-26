@@ -17,10 +17,10 @@ function timestamp(value) {
 
 function fieldEvent(title,value,at,emit) {
   const name=title.trim().replace(/\s+/g," ");
-  const review=/^(purchasing\s*\/\s*planning|purchasing|planning|pricing) has reviewed$/i.exec(name);
+  const review=/^(purchasing\s*\/\s*planning|planning\s*\/\s*purchasing|purchasing|planning|pricing) has reviewed$/i.exec(name);
   const result=String(value).trim();
   if (review && /^(true|reviewed)$/i.test(result))
-    emit(reviewers.get(review[1].toLowerCase().replaceAll(" ","")),"completed","field",at,name);
+    emit(review[1].includes("/") ? "purchasingPlanning" : reviewers.get(review[1].toLowerCase()),"completed","field",at,name);
   if (!/^(approved|submitted|declined|pending)$/i.test(result)) return;
   const quote=name+" · "+result;
   // Signing off the proposed notification does not establish delivery.
@@ -42,7 +42,11 @@ function normalized(text) {
     .replace(/(?:отдел\p{L}* )?ценообразовани\p{L}*/gu,"pricing")
     .replace(/провер(?:к\p{L}*|ить)|рассмотрени\p{L}*/gu,"review")
     .replace(/проверил\p{L}*|проверен\p{L}*/gu,"reviewed")
-    .replace(/\b(?:planning\s*(?:\/| or )\s*purchasing|purchasing\s*(?:\/| or )\s*planning)\b/g,"joint")
+    // Only a review label aliases Purchase to Purchasing. Purchase orders,
+    // prices and instructions to review a purchase are not department names.
+    .replace(/\bpurchase(?= reviews?\b|\s*(?:\/|&|and |or )\s*planning (?:for )?reviews?\b)/g,"purchasing")
+    .replace(/\b(?:planning(?: review)?\s*(?:\/| (?:and\/)?or )\s*purchasing|purchasing(?: review)?\s*(?:\/| (?:and\/)?or )\s*planning)\b/g,"joint")
+    .replace(/\b(?:planning purchasing|purchasing planning) (?=reviews?\b)/g,"joint ")
     .replace(/[,:–—-]+/g," ").replace(/\s+/g," ").trim();
 }
 
@@ -50,10 +54,14 @@ function normalized(text) {
 // separate independent clauses so one department cannot close another's work.
 function sharesVerb(left,right) {
   const before=normalized(left),after=normalized(right);
+  if (/^(?:if|unless|если)\s/u.test(before) && /\b(?:purchasing|planning|joint)\b/.test(after)) return true;
+  if (/\bpurchase$/.test(before) && /^planning (?:for )?reviews?\b/.test(after)) return true;
   if (/\b(?:planning|purchasing|pricing)$/.test(before) &&
     /^(?:planning|purchasing|pricing|please|review|kindly)\b/.test(after)) return true;
-  if (/\b(?:sent|forwarded|submitted)\b.*\breviews?$/.test(before) &&
-    /^(?:to .{1,50} for )?(?:planning|purchasing|pricing) reviews?[.!?]?$/.test(after)) return true;
+  if (/^(?:both )?(?:planning|purchasing) reviews?$/.test(before) &&
+    /^(?:planning|purchasing) reviews? (?:are |were )?(?:required|needed|completed|pending|not required)\b/.test(after)) return true;
+  if (/\b(?:send|sent|forwarded|submitted|request|need|require)\b.*\breviews?$/.test(before) &&
+    /^(?:(?:to .{1,50} )?for )?(?:planning|purchasing|pricing) reviews?[.!?]?$/.test(after)) return true;
   return /^(?:approved|updated|completed|archived)\b/.test(after);
 }
 function* clauses(text) {
@@ -85,7 +93,8 @@ const subjects=[
 function* signals(text) {
   // Planning as a verb, BOM planning parameters and purchasing info records
   // aren't departmental reviews. Pricing pre-approval is a separate stage.
-  if (/\breview(?:s|ed|ing)?\b/.test(text)) {
+  const both=/\b(?:send|sent|forwarded|submitted) (?:for|to) both (?:planning and purchasing|purchasing and planning)[.!?]?$/.test(text);
+  if (both || /\breview(?:s|ed|ing)?\b/.test(text)) {
     const words=text.replace(/\b(?:am|are|is|was|were|been|i'm|we're) planning\b/g,"")
       .replace(/\b(?:planning|purchasing|pricing) (?:info|information|parameter\w*|data|group|view|field|type|record|strategy|calendar|procedure|conditions?)\b/g,"")
       .split(/[^a-z]+/);
@@ -147,6 +156,7 @@ export function extractActions(row) {
   const number=row.number || row.ecnNumber;
   function read(value,source,at="") {
     for (const line of String(value ?? "").split(/\r?\n/)) {
+      if (/^\s*(?:>|from:|от:|-{2,}\s*(?:original message|forwarded message))/i.test(line)) break;
       const date=datePrefix.exec(line);
       if (source==="note" && date) {
         const [,iso,m,d,y]=date;
@@ -156,7 +166,10 @@ export function extractActions(row) {
       if (number && (statement.match(/\b\d{8}-\d{2,}\b/g) || []).some(n=>n!==number)) continue;
       for (const quote of clauses(statement)) {
         const text=normalized(quote);
-        for (const action of signals(text)) emit(action,stateFor(action,text),source,at,quote);
+        for (const action of signals(text)) {
+          if ((reviewers.has(action) || action==="purchasingPlanning") && /\b(?:previous|prior|other|another|last) ecn\b/.test(text)) continue;
+          emit(action,stateFor(action,text),source,at,quote);
+        }
       }
     }
   }

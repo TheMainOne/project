@@ -31,7 +31,7 @@ const label=implementationLabel;
 const departments={planning:"Planning",purchasing:"Purchasing",pricing:"Pricing"};
 function stepLabel(action,state) {
   const department=departments[action];
-  if (department && state==="recommended")
+  if (department && (state==="required" || state==="recommended"))
     return t("Отправить на "+department+" Review","Send for "+department+" review");
   if (department && (state==="requested" || state==="pending"))
     return t("Проверить результат "+department+" Review","Check the "+department+" review outcome");
@@ -114,7 +114,7 @@ function project(record,row,guide={},details=true) {
   const card=implementationCard(row,proposals,{commentsAvailable,conversations});
   const items=[], available=[], rules=[];
   for (const step of card.actions) {
-    const {action,evidence,proposal}=step;
+    const {action,evidence,proposal,requirement}=step;
     let {state,reason}=step;
     const decision=record.manual[action];
     const manual=decision && !conversations.some(c=>c.action===action && c.since>decision.at) ? decision : null;
@@ -127,6 +127,7 @@ function project(record,row,guide={},details=true) {
     }
     const ruleKey=state==="recommended" ? proposal.key : undefined;
     if (ruleKey) rules.push([ruleKey,proposal.reason]);
+    if (requirement) rules.push([action,requirement.rule]);
     if (previous && !evidence.length) {
       state="unclear";
       reason=t("Прежний источник недоступен. Проверь историю ECN.","Earlier evidence is unavailable. Review the ECN history.");
@@ -143,7 +144,7 @@ function project(record,row,guide={},details=true) {
         t("Проверь необходимость действия и результат.","Check whether this action is needed and verify the outcome.");
     }
     if (manual) state={complete:"completed",waive:"notRequired",reopen:"open"}[manual.decision];
-    const removable=(added || !!assigned) && !previous && !ruleKey && !evidence.length && action!=="sap";
+    const removable=(added || !!assigned) && !previous && !ruleKey && !requirement && !evidence.length && action!=="sap";
     items.push({action,label:stepLabel(action,state),state,reason,evidence,manual,ruleKey,allowed:choices(state,manual,removable),
       ...(step.conversation ? {conversation:step.conversation} : {})});
   }
@@ -167,7 +168,7 @@ function project(record,row,guide={},details=true) {
       "Close the ECN in Smartsheet. The task leaves the queue after sync.") :
       t("Сначала подтверди выполнение изменений.","Verify implementation first.")});
   const progress={done:items.filter(i=>resolved(i.state)).length,total:items.length,
-    attention:items.filter(i=>["recommended","conflict","unclear"].includes(i.state)).length + Number(!commentsAvailable || unavailable)};
+    attention:items.filter(i=>["required","recommended","conflict","unclear"].includes(i.state)).length + Number(!commentsAvailable || unavailable)};
   const task={id,rowId,ecnNumber:number,type:"ecn.implementation",agent:"implementation",source:"smartsheet",
     sourceVersion:digest([id,record.revision,record.source,basis]),status:"WAITING_FOR_USER",
     description:t("Сопровождение ECN ","Required actions for ECN ")+number,priority:/^urgent$/i.test(row.priority) ? 2 : 1,

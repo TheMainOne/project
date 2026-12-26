@@ -54,6 +54,20 @@ function releaseScope(text) {
   return parts.some(confirmed) ? "accepted" : "verify";
 }
 
+// The downstream review depends on the request to remove the flag, not on
+// the Pre-Approval status or on proof that the lots have been accepted.
+export function requestsInspectionRelease(row) {
+  if (clean(row.ecnType)!=="change") return false;
+  const text=clean(row.description).replace(/^["'“”«»]+|["'“”«»]+$/gu,"").trim();
+  if (releaseScope(text)) return true;
+  // A second, independent task in the description must not hide a release.
+  return text.split(/(?<=[.!])\s+|[;\n]+/u).some(part=>{
+    if (/\?|\b(?:if|unless|not|don't|never|whether|cancel|example|previous|prior|may|reference)\b|(?:^| )(?:не |если |отмен)/u.test(part)) return false;
+    return /^(?:please )?(?:remove|clear|unset|disable|lift|unflag) (?:(?:this |the )?(?:item |material )?(?:\d+ )?from )?(?:the )?(?:flag (?:for|from) )?(?:incoming inspection|inspection flag|post to insp\.? stock)(?: flag)?(?=$|[,.!]| (?:after|as|because|since|for |on |and ))/u.test(part) ||
+      /^(?:прошу |пожалуйста,? )?(?:снять|снимите|убрать|уберите|удалить) (?:флаг |признак )?(?:входно(?:го|й) контрол[ья]|incoming inspection)(?:[,.! ]|$)/u.test(part);
+  });
+}
+
 const inspection = /\bincoming inspection\b|\binspection flag\b|\bpost to insp\.? stock\b|входн(?:ой|ого|ом|ый) контрол/iu;
 const defects = [
   /\b(?:defect\w*|failure\w*|failed|damage\w*|reject\w*|complaints?|scar|non[- ]?conform\w*|out of spec\w*)\b/,

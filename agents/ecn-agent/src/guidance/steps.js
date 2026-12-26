@@ -2,6 +2,7 @@ import { actionEvidence, actionLabels } from "./actions.js";
 import { t } from "../i18n.js";
 import { positive } from "./study.js";
 import { actionStats } from "./similar.js";
+import { requiredReviews } from "./review-policy.js";
 
 function example(c,event) {
   const labels={discussion:t("Комментарий","Comment"),note:"Comment/Updates",field:"Smartsheet",
@@ -64,6 +65,9 @@ function procedure(row,matrix,sections,current,stats) {
 const names={...actionLabels,inspection:["Проверить Incoming Inspection","Check incoming inspection"],
   stock:["Проверить запасы и потребности","Check stock and requirements"]};
 function stateOf(signal) {
+  if (["planning","purchasing"].includes(signal.action) && signal.state==="requested" &&
+      signal.evidence.some(e=>e.state==="requested" && e.source!=="description" &&
+        /\b(?:sent|forwarded|assigned|submitted|emailed)\b|(?:отправ|направ)(?:ил[иа]?|лен[аоы]?)/iu.test(e.quote))) return "pending";
   if (signal.state==="requested")
     return signal.evidence.some(e=>e.source==="field" && e.state==="requested" && !/effective when/i.test(e.quote)) ? "pending" : "required";
   return ["notRequired","pending","completed"].includes(signal.state) ? signal.state : "check";
@@ -73,6 +77,8 @@ export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEv
   const current=new Map(signals.map(e=>[e.action,e]));
   const stats=Object.fromEntries(Object.keys(names).map(id=>[id,byStep[id] || actionStats(cohort.rows,id)]));
   const notes=procedure(row,matrix,sections,current,stats);
+  for (const rule of requiredReviews(row)) notes.set(rule.id,{...rule,status:"required",
+    departments:[rule.id==="purchasing" ? "Purchasing" : "Planning"]});
   const result=[];
   for (const [id,label] of Object.entries(names)) {
     const signal=current.get(id), note=notes.get(id);
@@ -99,7 +105,7 @@ export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEv
           "Instructions differ from the procedure. Verify the exception."));
       }
     }
-    if (note && !["completed","notRequired"].includes(status)) reasons.push(note.reason);
+    if (note && !["completed","notRequired","pending"].includes(status)) reasons.push(note.reason);
     if (id==="purchasingPlanning") reasons.push(t("Общая отметка не указывает, какой отдел выполнил проверку.",
       "The combined field does not identify the department that reviewed the change."));
     if (total) {
@@ -131,7 +137,8 @@ export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEv
       const negative=stats[id].exception;
       if (negative) examples.push(example(negative,negative.actions[id]));
     }
-    result.push({id,label:t(...label),status,departments,reason:reasons.join(" "),count,total,examples});
+    result.push({id,label:t(...label),status,departments,reason:reasons.join(" "),count,total,examples,
+      ...(note?.rule ? {reviewRule:note.rule,sources:[note.source],conflict:signal?.state==="notRequired"} : {})});
   }
   const priority=["required","pending","likely","check","completed","notRequired"];
   return result.sort((a,b)=>priority.indexOf(a.status)-priority.indexOf(b.status));

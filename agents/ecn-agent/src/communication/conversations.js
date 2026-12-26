@@ -5,7 +5,8 @@ const email=value=>String(value || "").trim().toLowerCase();
 const excerpt=text=>String(text || "").normalize("NFKC")
   .replace(/(?:https?:\/\/|www\.)\S+/gi," ").replace(address," ").replace(/@[\p{L}\d_.-]+/gu," ")
   .replace(/\s+/gu," ").trim().replace(/^[,:–—-]\s*/,"");
-const normalize=text=>excerpt(text).toLowerCase().replaceAll("ё","е").replaceAll("’","'");
+const normalize=text=>excerpt(text).toLowerCase().replaceAll("ё","е").replaceAll("’","'")
+  .replace(/\bpurchase(?=\s+reviews?\b)/g,"purchasing");
 
 // Topic hints are deliberately independent of outcome. "Pricing review" in a
 // question, for example, does not establish that a review has taken place.

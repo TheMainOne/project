@@ -10,6 +10,33 @@ import {knowledgeVersion,loadOfficialKnowledge} from "./knowledge.js";
 import {modelIdentity} from "./openai.js";
 import {intakeHistory} from "./intake-history.js";
 import {checkPreApproval,csdDecision} from "./preapproval-check.js";
+import {requiredReviews} from "../guidance/review-policy.js";
+import {actionEvidence,actionLabels} from "../guidance/actions.js";
+
+// Reconcile saved analyses on read. Keep the action order aligned with the
+// rendered findings. The current sheet is the authority for actual progress.
+function projectReviews(row,{intake,analysis},sources,fact) {
+  const requirements=requiredReviews(row);
+  if (!requirements.length) return {actions:intake.actions,nextSteps:analysis.nextSteps};
+  const evidence=actionEvidence(row);
+  const actions=[],nextSteps=[];
+  for (const {id,rule,source,reason} of requirements) {
+    // A recorded request, waiver or result has its own state in the live plan.
+    // Never issue a duplicate instruction from an earlier AI finding.
+    if (evidence.some(e=>e.action===id)) continue;
+    const ruleId="review:"+rule+":"+id;
+    if (!sources.some(s=>s.id===ruleId)) sources.push({id:ruleId,kind:"handbook",label:source,text:reason});
+    const refs=[fact,ruleId];
+    actions.push({id,status:"required",text:reason,sources:refs});
+    nextSteps.push({text:t(...actionLabels[id])+t(" · Требуется — "," · Required — ")+reason,sources:refs});
+  }
+  for (const [i,action] of intake.actions.entries()) {
+    if (requirements.some(r=>r.id===action.id)) continue;
+    actions.push(action);
+    if (analysis.nextSteps[i]) nextSteps.push(analysis.nextSteps[i]);
+  }
+  return {actions,nextSteps};
+}
 
 function precedents(config,row,official,initial,decision,intake) {
   if (!config.jarvisArchiveEnabled || config.jarvisLearningEnabled===false) return {history:null,examples:[]};
@@ -126,7 +153,8 @@ export function projectIntake(config,row,result) {
     "ИИ предложил другой состав. Проверь решение координатора.","The model proposed a different route. Check the coordinator rule."),sources:refs});
   const manual=status!=="confirmed";
   const resolution={ruleId:decision?.rule.id,version:decision?.version,manual,acceptance,status,departments,rules};
-  return {...result,sources,analysis:{...analysis,summary,approvers,questions},
-    intake:{...intake,choices,routeCheck,resolution,manual:manual || !!questions.length || !!result.coverage.length ||
-      intake.actions.some(a=>a.status==="check")}};
+  const {actions,nextSteps}=projectReviews(row,result,sources,fact);
+  return {...result,sources,analysis:{...analysis,summary,approvers,questions,nextSteps},
+    intake:{...intake,choices,routeCheck,resolution,actions,manual:manual || !!questions.length || !!result.coverage.length ||
+      actions.some(a=>a.status==="check")}};
 }

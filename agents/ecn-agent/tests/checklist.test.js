@@ -108,6 +108,46 @@ test("new requests, replies, waivers and review flags reconcile independently, i
   assert.equal(step(read(),"planning").manual,null);
 });
 
+test("inspection release keeps Purchasing as a required step through approval, dispatch and completion",t=>{
+  const {row,sync,read,act,reply}=fixture(t);
+  row.ecnType="Change";
+  row.description="Please remove this item from Incoming Inspection, as we have already completed inspections on three lots. Thank you!";
+  sync();
+  const task=withLanguage("en",()=>read());
+  const purchase=step(task,"purchasing");
+  assert.equal(purchase.state,"required");
+  assert.equal(purchase.label,"Send for Purchasing review");
+  assert.deepEqual(purchase.evidence,[],"a rule does not fabricate dispatch evidence");
+  assert.equal(step(task,"planning"),undefined);
+  assert.equal(task.sourceVersion,withLanguage("ru",()=>read().sourceVersion));
+  assert.equal(step(act("sap","waive"),"verify").state,"blocked");
+  assert.equal(step(act("purchasing","waive"),"verify").state,"open");
+  assert.equal(step(act("purchasing","reset"),"purchasing").state,"required");
+  row.fields.push({columnId:"999",title:"Purchasing/Planning has Reviewed",value:true});
+  sync();
+  assert.equal(step(read(),"purchasingPlanning").state,"unclear");
+  assert.equal(step(read(),"purchasing").state,"required");
+  assert.equal(step(read(),"planning"),undefined);
+  reply("Sent to Purchasing for review.","2026-12-02");
+  sync();
+  assert.equal(step(read(),"purchasing").state,"requested");
+  reply("Purchasing review completed.","2026-12-03");
+  sync();
+  assert.equal(step(read(),"purchasing").state,"completed");
+  assert.equal(step(read(),"verify").state,"blocked","a joint flag still needs clarification");
+});
+
+test("a waiver in the sheet conflicting with required Purchasing calls for review until explicitly resolved",t=>{
+  const {row,sync,read,act,reply}=fixture(t);
+  row.ecnType="Change";
+  row.description="Remove this item from Incoming Inspection. Three lots have been accepted.";
+  reply("Purchasing review not required.","2026-12-01");
+  sync();
+  assert.equal(step(read(),"purchasing").state,"conflict");
+  assert.equal(step(act("purchasing","waive"),"purchasing").state,"notRequired");
+  assert.equal(step(act("purchasing","reset"),"purchasing").state,"conflict");
+});
+
 test("a shared checkbox cannot complete either department or permit an unverified closure",t=>{
   const {row,sync,read,act}=fixture(t);
   row.fields.push({columnId:"999",title:"Purchasing/Planning has Reviewed",value:"true"});

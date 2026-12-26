@@ -76,6 +76,30 @@ test("monitor separates sent work from possible work, respects business dates an
   assert.equal(item(await service.overview()).draft,"");
 });
 
+test("a required review without dispatch has no waiting clock or draft, even with an assigned owner",async t=>{
+  const {service,row,sync}=fixture(t);
+  row.ecnType="Change";
+  row.description="Please remove this item from Incoming Inspection, as we have already completed inspections on three lots. Thank you!";
+  row.discussions[0].comments=[];
+  sync();
+  const get=async()=>item(await service.overview(),"purchasing");
+  const review=await get();
+  assert.equal(review.state,"required");
+  assert.equal(review.phase,"todo");
+  assert.equal(review.dueDate,null);
+  await service.assign(change(review,"buyer@example.test"));
+  const assigned=await get();
+  assert.equal(assigned.phase,"todo");
+  assert.equal(assigned.since,null);
+  assert.equal(assigned.draft,"");
+  row.discussions[0].comments.push(request("Sent to @buyer@example.test for Purchasing review."));
+  sync();
+  assert.equal((await get()).phase,"waiting");
+  row.discussions[0].comments.push(request("Purchasing review completed.","16"));
+  sync();
+  assert.equal(await get(),undefined);
+});
+
 test("the assigned owner's later reply suppresses the draft and requests a human check",async t=>{
   const {row,service,sync}=fixture(t);
   const first=item(await service.overview());

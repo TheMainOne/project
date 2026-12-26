@@ -258,6 +258,8 @@ test("a tentative inspection release shows AI choices under a manual hold and se
   const state=f.store.intakeState(id);
   assert.equal(state.status,"COMPLETED",state.reason);
   const sources=f.requests[0].packet.sources;
+  assert.deepEqual(f.requests[0].packet.reviewRequirements,[{action:"purchasing",ruleId:"review:inspection-release:purchasing"}]);
+  assert.ok(sources.some(s=>s.id==="review:inspection-release:purchasing" && s.text.includes("Purchasing Review")));
   assert.deepEqual(JSON.parse(sources.find(s=>s.id==="coordinator:inspection-release").text).ifVerified,["Quality"]);
   const matches=sources.filter(s=>s.id.startsWith("history:")).map(s=>JSON.parse(s.text).approvedContacts);
   assert.equal(matches.length,3);
@@ -319,6 +321,9 @@ test("an Accept in the inspection log counts as a third distinct lot, overriding
   assert.match(result.analysis.summary.text,/Quality/i);
   assert.doesNotMatch(result.analysis.summary.text,/Materials/);
   assert.ok(result.analysis.summary.sources.includes("file:103"));
+  assert.equal(result.intake.actions.find(a=>a.id==="purchasing")?.status,"required");
+  assert.ok(result.analysis.nextSteps.some(a=>a.text.includes("Purchasing Review")));
+  assert.ok(!result.intake.actions.some(a=>a.id==="planning"));
   assert.ok(!result.analysis.questions.some(q=>/third PDF/i.test(q.text)));
   assert.deepEqual(plan.choices.map(c=>c.department),["Quality"]);
   assert.equal(plan.choices[0].email,"");

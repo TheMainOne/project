@@ -4,6 +4,10 @@
 
 ## AI review after numbering
 
+**Request actions** tracks Purchasing Review and Planning Review separately from Pre-Approval. Removing Incoming Inspection requires Purchasing Review, even if lot documentation still needs verification. This requirement follows the ECN through approval. For a new CleanPack WV item, handbook section 16 calls for both reviews. Other requests use the ECN instructions, discussions, sheet fields, attachment analysis and comparable cases.
+
+**Required** means a review needs to be requested. The agent does not send it automatically. A combined Purchasing/Planning checkbox cannot complete both reviews. If an explicit waiver contradicts a mandatory rule, verify the exception and record your decision in the plan.
+
 In **Overview** and **Approvals**, open **Verification evidence** under Pre-Approval. JARVIS checks the AI proposal against the request, attachment findings, applicable coordinator rules and the Pre-Approval section of the published matrix. Implementation Review and Completion Notification appear separately. The archive counts cover comparable requests with recorded approvals. Examples help explain or challenge a proposal. They cannot authorize a new role.
 
 When the evidence conflicts or the scope is unclear, review the proposal and select the recipients yourself. Existing assignments and your explicit corrections are preserved. Opening a current saved review repeats the checks locally. If the request or knowledge version has changed, run a new analysis before relying on the result.

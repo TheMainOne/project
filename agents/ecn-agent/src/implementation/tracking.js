@@ -84,7 +84,7 @@ function recipient(origin,event,ownEmail) {
   const tail=clean(text.slice(found[0].index+found[0][0].length)).replace(/\s+/g," ");
   const after=tail.replace(/^[,:\s–—-]+/,"");
   const quote=clean(event.quote);
-  if (/\b(?:sent|forwarded|submitted|assigned|emailed) (?:for (?:purchasing|planning|pricing) review )?(?:to|for review by)$|(?:отправ|направ)(?:ил[аи]?|лен[аоы]?)$/iu.test(before)) {
+  if (/\b(?:sent|forwarded|submitted|assigned|emailed) (?:for (?:purchase|purchasing|planning|pricing) review )?(?:to|for review by)$|(?:отправ|направ)(?:ил[аи]?|лен[аоы]?)$/iu.test(before)) {
     // Ensure the addressee falls inside this particular request, not in
     // an adjacent clause about a different task in the same sentence.
     const redacted=before+" "+tail;

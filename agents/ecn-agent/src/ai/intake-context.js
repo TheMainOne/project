@@ -7,6 +7,7 @@ import {publishedDecision} from "../rules/decisions.js";
 import {compatibleStudy} from "../guidance/study.js";
 import {clean} from "../rules/topics.js";
 import {intakeHistory,inspectionMatch} from "./intake-history.js";
+import {requiredReviews} from "../guidance/review-policy.js";
 import {contactKey,siteKey} from "../archive/analysis.js";
 import {isSimpleCsd} from "../csd-approvals.js";
 
@@ -43,6 +44,12 @@ export async function intakeContext({row,snap,kb,official},config,columns) {
       text:JSON.stringify({scope:t(rule.reason.ru,rule.reason.en),manual,
         preApproval:manual ? [] : rule.departments,ifVerified:conditional ? rule.departments : undefined})});
   } else if (isSimpleCsd(row)) sources.push({...csdRule,kind:"handbook"});
+
+  const reviewRequirements=requiredReviews(row).map(({id,rule,reason,source})=>{
+    const ruleId="review:"+rule+":"+id;
+    sources.push({id:ruleId,kind:"handbook",label:source,text:reason});
+    return {action:id,ruleId};
+  });
 
   const query=[row.description,row.itemDescription,row.itemNumber,row.site,...snap.files.map(f=>f.name),
     ...snap.comments.slice(0,8).map(c=>c.text)].filter(Boolean).join(" ");
@@ -83,5 +90,5 @@ export async function intakeContext({row,snap,kb,official},config,columns) {
     } else coverage.push(t("Сопоставимые архивные ECN недоступны.","Comparable archive ECNs are unavailable."));
   }
   return {sources,coverage,directory,sections:published.length,matrix:matrix.length,matrixRuleIds:matrix.map(s=>s.id),
-    examples,history,manual:!!decision?.manual,inspectionRelease};
+    examples,history,manual:!!decision?.manual,inspectionRelease,reviewRequirements};
 }

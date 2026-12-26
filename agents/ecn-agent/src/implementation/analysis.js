@@ -4,6 +4,7 @@ import { classify, clean, dimensions, revision as topicRevision, topicById } fro
 import { decision, trackedDepartments } from "../approval-monitor/tracking.js";
 import { actions, extractActions } from "./extract.js";
 import { applyConversations } from "../communication/outcomes.js";
+import { requiredReviews } from "../guidance/review-policy.js";
 
 // Increment for changes to the extractor or the interpretation of evidence.
 export const revision="1."+topicRevision;
@@ -173,6 +174,7 @@ function explanation(state,action,proposal) {
 export function implementationCard(row,proposals,{sapEnabled=false,commentsAvailable=true,conversations=[]}={}) {
   const {id:topic,mixed}=classify(row), site=dimensions(row).site;
   const evidence=extractActions(row);
+  const requirements=new Map(requiredReviews(row).map(review=>[review.id,review]));
   const applicable=proposals.filter(p=>p.topic===topic && p.mixed===mixed && (!p.site || p.site===site));
   const items=actions.map(action=>{
     const matches=applicable.filter(p=>p.action===action);
@@ -182,17 +184,23 @@ export function implementationCard(row,proposals,{sapEnabled=false,commentsAvail
       broad?.status==="approved" ? broad : specific || broad;
     const facts=evidence.filter(e=>e.action===action);
     let state=outcome(facts);
+    // A requirement is not a request sent to a person. Leave the dispatch
+    // clock and archive extraction tied to real notes and conversations.
+    const requirement=requirements.get(action);
+    if (requirement && state==="unknown") state="required";
+    if (requirement && state==="notRequired") state="conflict";
     const approved=proposal?.eligible && proposal.status==="approved";
     if (state==="unknown" && approved && !mixed && commentsAvailable) state="recommended";
-    const reason=commentsAvailable ? explanation(state,action,proposal) :
+    const reason=state==="required" ? requirement.reason : commentsAvailable ? explanation(state,action,proposal) :
       t("Обсуждения не загружены. Проверь данные в Smartsheet.","Discussions are unavailable. Check Smartsheet.");
-    const step={action,state,reason,evidence:facts,proposal};
+    const step={action,state,reason,evidence:facts,proposal,...(requirement ? {requirement} : {})};
+    if (requirement && state==="conflict") step.reason+=" "+requirement.reason;
     return commentsAvailable && conversations.length ? applyConversations(step,conversations) : step;
   });
   const tracked=trackedDepartments(row).filter(a=>a.available!==false);
   const reviewClosure=commentsAvailable && !mixed && clean(row.status)==="approved" &&
     tracked.length>0 && !row.approvals?.some(a=>a.available===false) &&
-    tracked.every(a=>decision(a)==="approved") && !items.some(i=>["requested","pending","conflict","recommended","unclear"].includes(i.state));
+    tracked.every(a=>decision(a)==="approved") && !items.some(i=>["required","requested","pending","conflict","recommended","unclear"].includes(i.state));
   return {id:row.id,number:row.ecnNumber,status:row.status,description:row.description,site,
     title:topicById(topic).title,mixed,commentsAvailable,preApproval:tracked.map(a=>a.department),
     actions:items,closure:reviewClosure ? "check" : "pending",sapEnabled};

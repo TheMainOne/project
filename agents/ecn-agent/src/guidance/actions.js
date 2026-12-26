@@ -205,11 +205,9 @@ export function actionEvidence(row) {
     // notification delivery and specification preparation. Split these below.
     if (action==="customerNotification" || action==="packagingSpec") continue;
     if (event.source==="description" && tentative.some(s=>s.includes(event.quote))) event.state="unclear";
-    if (reviewNames.has(action) && event.source!=="field" && /\b(?:pricing (?:file|worksheet)|planning (?:to|on)|purchasing info)\b/i.test(event.quote)) continue;
-    if (["planning","purchasing"].includes(action) && /\b(?:purchasing planning|planning purchasing) review\b/i.test(event.quote)) {
-      add("purchasingPlanning",event);
-      continue;
-    }
+    if (event.source!=="field" && ((action==="pricing" && /\bpricing (?:file|worksheet)\b/i.test(event.quote)) ||
+        (action==="planning" && /\bplanning (?:to|on)\b/i.test(event.quote)) ||
+        (action==="purchasing" && /\bpurchasing info\b/i.test(event.quote)))) continue;
     add(action,event);
   }
   extraActions(row,add);

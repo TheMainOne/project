@@ -47,6 +47,7 @@ const names={
   packagingSpec:t("Спецификация упаковки","Packaging specification"),sap:t("Действия в SAP","SAP actions"),
 };
 const states={
+  required:t("Требуется","Required"),
   requested:t("Запрошено","Requested"),pending:t("Ожидается","Pending"),
   completed:t("Выполнено","Completed"),notRequired:t("Не требуется","Not required"),
   unclear:t("Нужно уточнить","Unclear"),unknown:t("Нет сведений","No evidence"),
@@ -562,7 +563,7 @@ function card(row) {
   const review=box("panel",node("h3",t("Проверка действий","Action review")),
     muted(t("Сверь отметки с первоисточником. Если сведений нет, проверь применимость действия по процедуре.",
       "Verify each result against the source. When evidence is missing, check the procedure for applicability.")));
-  const order=["conflict","recommended","pending","requested","unclear","completed","notRequired","unknown"];
+  const order=["conflict","required","recommended","pending","requested","unclear","completed","notRequired","unknown"];
   for (const item of [...row.actions].sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state))) {
     const record=node("details",null,"signal"), title=node("summary");
     title.append(box("line",node("strong",actionName(item)),badge(item.state,states[item.state])));
@@ -578,7 +579,7 @@ function card(row) {
         "?key="+encodeURIComponent(p.key));
       record.append(box("buttons",open,stateBadge(p),node("small",p.site || allSites)));
     }
-    record.open=["recommended","conflict"].includes(item.state);
+    record.open=["required","recommended","conflict"].includes(item.state);
     review.append(record);
   }
   const closure=box("panel",node("h3",t("Перед закрытием","Before closure")),
