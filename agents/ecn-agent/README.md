@@ -60,6 +60,15 @@ Only unique closed ECNs with descriptions enter the sample. Complete routes requ
 
 Run the archive scan under [Intelligent Learning 4.0](http://127.0.0.1:4310/jarvis/implementation) to refresh the evidence. MongoDB updates `kb_state.guidanceStudy` with the verified implementation snapshot. Opening a card or report does not write to Smartsheet or call a model. Evidence comes from sheet fields and conversations. Review attachment contents separately.
 
+## ECN workflow and Purchasing and Planning requests
+
+1. Open **Action plan** to see the current Smartsheet stage and next step. Expand a step to see prerequisites. Pre-Approval, packaging signatures, notification approval, dispatch and responses are tracked separately. Independent reviews can proceed in parallel.
+2. **Intelligent Learning 5.0** selects comparable ECNs per action using change type, topic, scope, site and matrix evidence. It also considers material, customer and product family when enough examples exist. The explanation separates actual outcomes, requests, waivers, conflicts and unknowns. Missing evidence cannot waive a review. For routine Incoming Inspection removal after three accepted lots, Quality Pre-Approval and mandatory Purchasing Review are separate steps.
+3. After confirmed Pre-Approval, use **Overview** or **Action plan** → **Prepare request**. For likely or uncertain reviews, expand **Confirm whether a review is needed** and confirm the need separately. Holds, declines, incomplete sync and outstanding prerequisites block sending.
+4. Check the address and edit the English comment. Keep a single `@email`, the ECN number and a direct Purchasing Review or Planning Review request. Select **Preview request** → **Confirm and send**. JARVIS rechecks the row, files, discussions and contact list before posting a new Smartsheet comment. Status, assignees and review flags stay unchanged.
+5. A saved checklist assignment takes priority. Otherwise a suggestion requires at least two consistent individual reviews on the same site, type and topic and a match to the current department list. Shared Purchasing/Planning and Pre-Approval contacts are excluded. Restricted columns allow listed addresses only. The next Implementation archive scan adds hashed reviewer keys. Existing studies already support action comparisons.
+6. Check the recipient and due date on the card or in **Implementation Monitor** after sync. This form allows one confirmed request per row, ECN number and department. When delivery is uncertain, inspect the discussion and use **Verify delivery** if a receipt exists. JARVIS does not retry automatically. With Conversation Intelligence enabled, a clear recipient response in the same thread can resolve the step. A promise to reply keeps it pending.
+
 ## Orchestrator 2.0
 
 Open the [Orchestrator dashboard](http://127.0.0.1:4310/jarvis/orchestrator) from Command Center. When JARVIS is enabled, the default shadow mode evaluates numbered **Initial Review** rows from a fresh, complete snapshot. The existing numberer retains responsibility for assigning numbers.

@@ -5,10 +5,10 @@ import { language, t } from "../i18n.js";
 import { implementationCard, outcome } from "./analysis.js";
 import { extractActions } from "./extract.js";
 import { conversationsFor } from "../communication/outcomes.js";
+import { isDownstreamStatus } from "../guidance/workflow.js";
 
 export const CHECKLIST_PREFIX="jarvisChecklist/v1/";
 const approval=/^approved(?:\s*[-–—]\s*awaiting further action)?$/i;
-const downstream=/^customer notification(?:\s*[-–—].*)?$/i;
 const resolved=state=>state==="completed" || state==="notRequired";
 const fail=status=>{throw Object.assign(new Error("Checklist request rejected"),{status});};
 const labels={
@@ -75,7 +75,13 @@ function observeRow(row,old,commentsAvailable,at) {
   const number=String(row.ecnNumber || "").trim(), status=String(row.status || "").trim();
   if (!number) return null;
   if (old?.number!==number) old=null;
-  if (!approval.test(status) && !(old && downstream.test(status))) return null;
+  if (!approval.test(status)) {
+    // Keep the same owner, decisions and due date through specialist rounds.
+    // A sheet can also be first observed after a review has already been sent.
+    if (!isDownstreamStatus(status) && !(old && /^customer notification(?:\s*[-–—].*)?$/i.test(status))) return null;
+    if (!old && !(commentsAvailable && extractActions(row).some(e=>e.source==="discussion" &&
+        ["purchasing","planning"].includes(e.action) && ["requested","pending"].includes(e.state)))) return null;
+  }
   const source=digest([rowContentHash(row),commentsAvailable]);
   if (old?.source===source) {
     // Older checklists recorded request IDs without observation times.

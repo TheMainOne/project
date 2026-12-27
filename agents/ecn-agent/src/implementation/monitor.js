@@ -55,7 +55,12 @@ function monitorStep({task,row,assignments,facts,cutoffs},step,ctx) {
     Object.assign(track,{sent:true,email:conversation.recipient,emailSource:"discussion",since:conversation.since,
       sinceSource:"discussion",discussionId:conversation.discussionId,commentId:conversation.sourceId,quote:conversation.request});
   }
-  const ambiguous=step.state==="conflict" || step.state==="unclear" || !task.checklist.commentsAvailable ||
+  // A review draft can be redirected after a checklist owner was saved.
+  // Keep the manual assignment editable, but never address a reminder to
+  // that person until the assignment agrees with the actual dispatch.
+  const differentReviewer=["planning","purchasing"].includes(action) && saved?.owner &&
+    track.email && track.email!==saved.owner.toLowerCase();
+  const ambiguous=differentReviewer || step.state==="conflict" || step.state==="unclear" || !task.checklist.commentsAvailable ||
     action==="purchasingPlanning" || track.replyPending || (track.ambiguous && (!track.sent || !saved?.owner));
   const phase=ambiguous ? "review" : track.sent && !reopened ? "waiting" : "todo";
   const observed=facts[action]?.observedAt;
@@ -77,7 +82,9 @@ function monitorStep({task,row,assignments,facts,cutoffs},step,ctx) {
     ...(conversation ? {conversationState:conversation.state} : {})};
   if (phase==="todo" && ["requested","pending"].includes(state) && ["planning","purchasing","pricing"].includes(action))
     item.label=t("Проверить отправку на ","Check dispatch for ")+action[0].toUpperCase()+action.slice(1)+" Review";
-  item.next=conversation && phase==="review" && !reopened ? step.reason : actionHint(item,track);
+  item.next=differentReviewer ? t("Запрос отправлен другому адресату. Сверь ответственного с получателем ",
+    "The review was sent to a different recipient. Check the assigned owner against ")+track.email+"." :
+    conversation && phase==="review" && !reopened ? step.reason : actionHint(item,track);
   item.draft=ctx.warning || track.ambiguous ? "" : reminder(item);
   return item;
 }

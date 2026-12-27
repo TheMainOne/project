@@ -1,7 +1,8 @@
 import { actionEvidence, actionLabels } from "./actions.js";
 import { t } from "../i18n.js";
 import { positive } from "./study.js";
-import { actionStats } from "./similar.js";
+import { actionStats, observedEvent } from "./similar.js";
+import { impactActionLabels, suppressedActions } from "./impact.js";
 import { requiredReviews } from "./review-policy.js";
 
 function example(c,event) {
@@ -73,21 +74,60 @@ function stateOf(signal) {
   return ["notRequired","pending","completed"].includes(signal.state) ? signal.state : "check";
 }
 
-export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEvidence(row)}) {
+// Attach the same explanation to a handbook prompt, a current observation
+// or an archive-only suggestion, without altering the underlying decision.
+function withHistory(item,stats) {
+  if (!stats?.learning || !stats.total) return item;
+  const {learning,count,total,completed,waived,conflicts,support,exceptions}=stats;
+  const examples=[...item.examples,...support.slice(0,2).map(c=>example(c,observedEvent(c,item.id)))];
+  for (const c of exceptions) {
+    const action=c.actions[item.id],entry=example(c,action);
+    const label=action.state==="conflict" ? t("Противоречие","Conflict") : t("Исключение","Exception");
+    examples.push({...entry,counterexample:true,source:label+" · "+entry.source});
+  }
+  const reason=[item.reason,
+    t("Отбор аналогов · ","Comparable cases · ")+learning.basis+".",
+    t("Выполнено или подписано ","Completed or signed ")+completed+
+    t(", запрошено или ожидается ",", requested or pending ")+(count-completed)+
+    t(", явно отменено или не требуется ",", explicitly waived or cancelled ")+waived+
+    t(", противоречий ",", conflicting ")+conflicts+
+    t(", без ясного ответа ",", no clear evidence ")+learning.unknown+".",
+    !learning.strong && t("Мало точных совпадений или условия неоднозначны. Проверь вручную.",
+      "Few exact matches or ambiguous conditions. Verify manually.")].filter(Boolean).join(" ");
+  return {...item,reason,examples,learning,count,total};
+}
+
+// Impact-only steps (e.g. BOM) and the overview use the same denominator.
+// Do not promote a weak combination by retrying one factor at a time.
+export function archiveEvidence(items,byStep={},blocked) {
+  for (const [id,stats] of Object.entries(byStep)) {
+    const previous=items.get(id);
+    if (blocked.has(id) || previous?.learning || (!previous && !stats.likely)) continue;
+    const label=impactActionLabels[id] || actionLabels[id];
+    if (!label || !(stats.count || stats.waived || stats.conflicts)) continue;
+    const item=previous || {id,label:t(...label),status:"likely",reason:"",departments:[],examples:[],sources:[]};
+    if (!item.current && item.status==="check" && stats.likely && !id.startsWith("customer")) item.status="likely";
+    items.set(id,withHistory(item,stats));
+  }
+}
+
+export function nextSteps({row,matrix,sections,byStep={},signals=actionEvidence(row)}) {
   const current=new Map(signals.map(e=>[e.action,e]));
-  const stats=Object.fromEntries(Object.keys(names).map(id=>[id,byStep[id] || actionStats(cohort.rows,id)]));
+  const blocked=suppressedActions(row);
+  const stats=Object.fromEntries(Object.keys(names).map(id=>[id,byStep[id] || actionStats([],id)]));
   const notes=procedure(row,matrix,sections,current,stats);
   for (const rule of requiredReviews(row)) notes.set(rule.id,{...rule,status:"required",
     departments:[rule.id==="purchasing" ? "Purchasing" : "Planning"]});
   const result=[];
   for (const [id,label] of Object.entries(names)) {
     const signal=current.get(id), note=notes.get(id);
-    const {count,total,completed,waived,conflicts,groups,support,likely}=stats[id];
+    if (blocked.has(id) && !signal && !note?.rule) continue;
+    const {count,total,groups,support,likely}=stats[id];
     const signature=id.endsWith("Approval");
     const core=signature || ["planning","purchasing","customerNotificationDraft","customerNotification","packagingSpec","spec"].includes(id);
     if (!signal && !note && !(count>=2 && count>=total*(core ? .15 : .4))) continue;
     let status=signal ? stateOf(signal) : note?.status==="required" ? "required" :
-      likely && (cohort.strong || stats[id].byTopic) && !(id.startsWith("customer") && note) ? "likely" : "check";
+      likely && !(id.startsWith("customer") && note) ? "likely" : "check";
     const reasons=[], examples=[];
     let departments=signal?.departments.length ? signal.departments : note?.departments || [];
     if (signal) {
@@ -96,36 +136,28 @@ export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEv
         [relevant.find(positive),relevant.find(e=>e.state==="notRequired") || relevant.at(-1)].filter(Boolean) :
         (relevant.length ? relevant : signal.evidence).slice(-2);
       examples.push(...visible.map(e=>example({number:row.ecnNumber,link:""},e)));
-      reasons.push(signal.state==="conflict" ?
+      reasons.push(signal.reason || (signal.state==="conflict" ?
         t("В текущей ECN есть противоречие. Проверь последние указания.","The current ECN contains conflicting instructions. Check the latest update.") :
-        t("Есть сведения в текущей ECN. Сверь источник ниже.","There is evidence in this ECN. Verify the source below."));
+        t("Есть сведения в текущей ECN. Сверь источник ниже.","There is evidence in this ECN. Verify the source below.")));
       if (note?.status==="required" && status==="notRequired") {
         status="check";
         reasons.push(t("Указания в заявке расходятся с процедурой. Уточни исключение.",
           "Instructions differ from the procedure. Verify the exception."));
       }
     }
-    if (note && !["completed","notRequired","pending"].includes(status)) reasons.push(note.reason);
+    if (note && !signal?.conversation && !["completed","notRequired","pending"].includes(status)) reasons.push(note.reason);
     if (id==="purchasingPlanning") reasons.push(t("Общая отметка не указывает, какой отдел выполнил проверку.",
       "The combined field does not identify the department that reviewed the change."));
     if (total) {
-      if (stats[id].byTopic) reasons.push(t("Для этого шага учтены все ECN той же темы и типа, включая составные запросы.",
-        "This step uses all requests for this topic and ECN type, including mixed changes."));
-      reasons.push(t("В аналогах выполнено или подписано ","Completed or signed in similar ECNs · ")+completed+
-        t(", запрошено или ожидается ",", requested or pending · ")+(count-completed)+
-        t(", явно отменено или не требуется ",", explicitly waived or cancelled · ")+waived+
-        t(", противоречий ",", conflicting · ")+conflicts+
-        t(", без ясного ответа ",", no clear evidence · ")+(total-count-waived-conflicts)+".");
       if (groups.length && signature) {
         reasons.push(t("Группы подписантов в архиве · ","Archived sign-off groups · ")+
           groups.slice(0,3).map(([name,n])=>name+" ("+n+")").join(" / ")+".");
-        if (!departments.length && count>=5 && id!=="customerNotificationApproval" && !signal) {
+        if (!departments.length && likely && id!=="customerNotificationApproval" && !signal) {
           const common=new Map();
           for (const c of support) for (const dept of c.actions[id].departments)
             common.set(dept,1+(common.get(dept) || 0));
           departments=[...common].filter(([,n])=>n>=.8*count).map(([d])=>d);
-          if (departments.length)
-          reasons.push(t("Указаны типичные подписанты по архиву. Проверь актуальный состав.",
+          if (departments.length) reasons.push(t("Указаны типичные подписанты по архиву. Проверь актуальный состав.",
             "These are typical signers in the archive. Verify current roles."));
           const autopack=common.get("Production Autopack");
           if (autopack && !departments.includes("Production Autopack"))
@@ -133,12 +165,10 @@ export function nextSteps({row,cohort,matrix,sections,byStep={},signals=actionEv
               autopack+t(" из "," of ")+count+t(" случаев."," cases."));
         }
       }
-      examples.push(...support.slice(0,2).map(c=>example(c,c.actions[id])));
-      const negative=stats[id].exception;
-      if (negative) examples.push(example(negative,negative.actions[id]));
     }
-    result.push({id,label:t(...label),status,departments,reason:reasons.join(" "),count,total,examples,
-      ...(note?.rule ? {reviewRule:note.rule,sources:[note.source],conflict:signal?.state==="notRequired"} : {})});
+    result.push(withHistory({id,label:t(...label),status,departments,reason:reasons.join(" "),count,total,examples,
+      ...(note?.rule ? {reviewRule:note.rule,sources:[note.source],conflict:signal?.state==="notRequired"} : {}),
+      ...(signal?.conversation && ["unclear","conflict"].includes(signal.state) ? {conflict:true} : {})},stats[id]));
   }
   const priority=["required","pending","likely","check","completed","notRequired"];
   return result.sort((a,b)=>priority.indexOf(a.status)-priority.indexOf(b.status));

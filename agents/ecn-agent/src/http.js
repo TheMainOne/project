@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SmartsheetError } from "./smartsheet.js";
 import { CommentRequestError, OPERATION_ID } from "./comment-service.js";
+import { createReviewRequests } from "./review-request.js";
+import { reviewDirectory } from "./review-contacts.js";
+import { CHECKLIST_PREFIX } from "./implementation/checklist.js";
 import { MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
 
 import { AiError } from "./ai/reviews.js";
@@ -43,6 +46,21 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
   const conversations=jarvis && store?.checklists ? createConversationIntelligence({config,store,monitor,readGuide}) : null;
   const implementationMonitor=jarvis && store?.checklists ? createImplementationMonitor({config,store,monitor,readGuide}) : null;
   const activeMonitor=()=>policyMode("implementation.monitor",config)==="AUTO" ? implementationMonitor : null;
+  const requests=config.jarvisEnabled && config.token && comments?.get && reader?.readActionContext
+    ? createReviewRequests({config,store,comments,reader,monitor,async getContext(rowId,action,live) {
+      const source=config.knowledgeSource;
+      await source?.refresh?.();
+      const guide=await guidanceFor(rowId,{config,store,approvals,followupIds:comments.followupIds});
+      const row=store.row(rowId);
+      if (!row || !guide) return null;
+      const study=guide.report && source?.cachedGuidanceStudy?.();
+      const record=store.getMeta(CHECKLIST_PREFIX+rowId);
+      const owner=record?.number===row.ecnNumber ? record.assignments?.[action]?.owner : "";
+      const contacts=reviewDirectory({row,action,owner,rows:store.readRows(),
+        columns:live?.columns ?? store.getMeta("sheet")?.columns,
+        cases:study && compatibleStudy(study,config,source.official().version) ? study.cases : []});
+      return {row,plan:guide.executionPlan,...contacts};
+    }}) : null;
   const proactiveAvailable=()=>proactive && config.jarvisProactiveEnabled!==false;
   let cachedPreview;
   async function preview(execution) {
@@ -72,7 +90,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
     ["/", ["work.html", "text/html; charset=utf-8"]],
     ["/sheet", ["index.html", "text/html; charset=utf-8"]],
-    ...["work","work-icons","work-feed","work-card","work-layout","work-approvals","work-discussion","work-chat"].map(name=>
+    ...["work","work-icons","work-feed","work-card","work-layout","work-approvals","work-discussion","work-chat","work-review"].map(name=>
       ["/"+name+".js",[name+".js","text/javascript; charset=utf-8"]]),
     ...["work","work-approvals","work-discussion","work-chat"].map(name=>["/"+name+".css",[name+".css","text/css; charset=utf-8"]]),
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
@@ -234,6 +252,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           mode: status.numbering?.enabled ? "auto_number" : "observe",
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
+          reviewRequestsEnabled: Boolean(requests),
           displayName: config.displayName || "",
           approvalMonitorEnabled: Boolean(approvalMonitor && config.jarvisApprovalMonitorEnabled!==false),
           implementationMonitorEnabled: Boolean(activeMonitor()),
@@ -278,6 +297,27 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           "Content-Security-Policy":"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
         return res.end(html);
       }
+      const reviewRoute=/^\/api\/rows\/([1-9]\d{0,15})\/review-requests\/(purchasing|planning)\/(prepare|confirm|verify)$/.exec(url.pathname);
+      if (reviewRoute && req.method==="POST") {
+        if (req.headers.origin!==origin || req.headers["x-ecn-ui"]!=="1") return sendJson(res,403,{error:"Используй локальную панель."});
+        if (!requests) return sendJson(res,403,{error:"Отправка комментариев отключена."});
+        if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
+        const chunks=[];
+        let size=0;
+        for await (const chunk of req) {
+          size+=chunk.length;
+          if (size>49152) return sendJson(res,413,{error:"Слишком большой запрос."});
+          chunks.push(chunk);
+        }
+        const [,rowId,action,method]=reviewRoute;
+        let input;
+        try {input=JSON.parse(Buffer.concat(chunks).toString());} catch {return sendJson(res,400,{error:"Некорректный JSON."});}
+        const allowed={prepare:[],confirm:["basis","email","text","confirmed","needConfirmed"],verify:["operationId"]};
+        if (!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!allowed[method].includes(k)))
+          return sendJson(res,400,{error:"Некорректный запрос."});
+        const result=method==="prepare" ? await requests.prepare(rowId,action) : await requests[method]({...input,rowId,action});
+        return sendJson(res,200,result);
+      }
       const guidanceRoute=/^\/api\/guidance\/([1-9]\d{0,15})(?:\/(decision|answers))?$/.exec(url.pathname);
       if (guidanceRoute && req.method===(guidanceRoute[2] ? "POST" : "GET")) {
         const lang=url.searchParams.get("lang");
@@ -313,6 +353,15 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
             dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit};
         }
         if (row && jarvis && store.checklists?.hasRow(row.id)) row.checklistActive=true;
+        if (row?.ecnNumber && requests) row.reviewStatuses=requests.statuses(row);
+        if (row?.checklistActive && activeMonitor()) {
+          try {
+            const execution=await activeMonitor().overview();
+            row.reviewDeadlines=execution.items.filter(i=>i.rowId===row.id && ["purchasing","planning"].includes(i.action) &&
+              (i.phase==="waiting" || i.phase==="review" && i.discussionId))
+              .map(({action,phase,dueDate,overdue,owner,next})=>({action,phase,dueDate,overdue,owner,next}));
+          } catch { /* The main ECN and its action plan remain available when tracking is offline. */ }
+        }
         return sendJson(res, row ? 200 : 404, row ? withGuidance(row.id,row) : {error:"Строка отсутствует в последнем снимке ECF."});
       }
       if (followups && req.method === "GET" && url.pathname === "/api/followups") {

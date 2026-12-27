@@ -78,7 +78,9 @@ export function normalizeSheet(sheet) {
       type: String(column.type || "TEXT_NUMBER"),
       locked: column.locked === true,
       ...(Number.isSafeInteger(column.width) && column.width > 0 ? { width: column.width } : {}),
-      ...(APPROVALS.some(([, id]) => id === String(column.id)) ? {
+      ...(APPROVALS.some(([, id]) => id === String(column.id)) ||
+        (["CONTACT_LIST","MULTI_CONTACT_LIST"].includes(column.type) &&
+          /^(planning|purchasing)$/i.test(String(column.title).trim())) ? {
         restricted: column.validation === true,
         contactOptions: (column.contactOptions || []).filter(c => c.email).map(c => ({ name: String(c.name || ""), email: String(c.email).toLowerCase() })),
       } : {}),

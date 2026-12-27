@@ -4,6 +4,7 @@ import {esc,btn,badge,status,title,hint,switcher,av,dateText,subject,customer} f
 import {guidancePanel,hasGuidanceDraft,states} from "./guidance.js";
 import {mountApprovals,routeCheckPanel} from "./work-approvals.js";
 import {mountDiscussion} from "./work-discussion.js";
+import {createReviewComposer} from "./work-review.js";
 export {mountCard};
 
 const openPlan=t("Открыть план","View plan");
@@ -51,7 +52,7 @@ function intakeSummary(r) {
    ${lines.length?`<details class="review-notes"><summary>${t("Вопросы и ограничения","Questions and limitations")} · ${lines.length}</summary>
     ${lines.map(line=>`<p class="preserve">${esc(line)}</p>`).join("")}</details>`:""}
    ${later.length?`<details class="review-notes"><summary>${t("После Pre-Approval · проверка исполнения и уведомления","After Pre-Approval · implementation review and notifications")}</summary>${findings(later)}</details>`:""}
-   ${analysis.nextSteps.length?`<details class="review-notes"><summary>${t("Действия по заявке","Request actions")}</summary>${findings(analysis.nextSteps)}</details>`:""}
+   ${analysis.nextSteps.length?`<details class="review-notes"><summary>${t("Исходные предложения OpenAI","Original OpenAI suggestions")}</summary>${findings(analysis.nextSteps)}</details>`:""}
    <details class="review-notes"><summary>${t("Итог проверки и данные из файлов","Verification summary and attachment findings")}</summary>
     <p class="preserve">${esc(analysis.summary.text)}</p><p class="sub">${analysis.summary.sources.map(id=>esc(refs.get(id))).join(" · ")}</p>
     ${details.join("")}
@@ -77,11 +78,17 @@ function summary(r,guide) {
  const departments=assigned.length?assigned:guide?.route.departments||[];
  const contacts=guide?.route.contacts || [];
  const plan=guide?.executionPlan;
- const items=(plan?.impactAnalysis||guide?.actions||[]).filter(i=>!["unknown","notRequired"].includes(i.status));
+ const priority={conflict:0,required:1,pending:2,likely:3,check:4,blocked:5,completed:6};
+ const items=(plan?.impactAnalysis||guide?.actions||[]).filter(i=>Object.hasOwn(priority,i.status))
+   .sort((a,b)=>priority[a.status]-priority[b.status]);
  const desc=guide===undefined?t("Загружаем рекомендации…","Loading guidance…"):t("Проверь маршрут вручную.","Review routing manually.");
- const detail=items.slice(0,6).map(i=>btn("tab:plan",esc(i.label)+badge(states[i.status]||states.unknown,({completed:"green",required:"blue",conflict:"red",likely:"purple"})[i.status]||"orange"),"between wide workLink")).join("");
+ const detail=items.slice(0,6).map(i=>{
+   const step=plan?.stages?.flatMap(s=>s.items).find(step=>step.id===i.id);
+   const wait=step?.waitingFor?.includes("preApproval") ? t(" · после Pre-Approval"," · after Pre-Approval") : "";
+   return btn("tab:plan",esc(i.label+wait)+badge(states[i.status],({completed:"green",required:"blue",pending:"gray",conflict:"red",likely:"purple"})[i.status]||"orange"),"between wide workLink");
+ }).join("");
  return `<div class="panel pad stack"><h2>${t("Что меняется","What’s changing")}</h2><p class="preserve">${esc(r.description||r.itemDescription||"—")}</p>
- ${checked && !assigned.length ? "" : `<div class="divider"></div><div class="between wrap"><h3>${assigned.length?t("Назначено в Smartsheet","Assigned in Smartsheet"):t("Рекомендованные отделы","Suggested departments")} · ${departments.length}</h3>${changeTab("approvals",t("Посмотреть","View"))}</div>
+ ${!assigned.length && (checked || !/^initial review$/i.test(r.status?.trim())) ? "" : `<div class="divider"></div><div class="between wrap"><h3>${assigned.length?t("Назначено в Smartsheet","Assigned in Smartsheet"):t("Рекомендованные отделы","Suggested departments")} · ${departments.length}</h3>${changeTab("approvals",t("Посмотреть","View"))}</div>
  <div class="row wrap">${departments.map(d=>{
    const contact=assigned.length?r.approvals.find(a=>a.department===d)?.contacts?.[0]:contacts.find(c=>c.department===d);
    return `<span class="flag blue">${esc([d,contact?.name||contact?.email].filter(Boolean).join(" · "))}</span>`;
@@ -93,7 +100,7 @@ function summary(r,guide) {
 function side(r,state,item,tab,guide) {
  const plan=guide?.executionPlan;
  const next=plan?.next;
- const recommendation=tab==="approvals" && (r.numberedAI?.result?.intake?.routeCheck?.reason || guide?.route?.reason) || [next?.label,next?.reason].filter(Boolean).join(" · ") ||
+ const recommendation=tab==="approvals" && /^initial review$/i.test(r.status?.trim()) && (r.numberedAI?.result?.intake?.routeCheck?.reason || guide?.route?.reason) || [next?.label,next?.reason].filter(Boolean).join(" · ") ||
    item?.reason || t("Сверь изменения с описанием и вложениями.","Check the scope against the description and attachments.");
  const tip=hint(t("Рекомендация JARVIS","JARVIS guidance"),esc(recommendation),tab==="plan"?"fields":"tab:plan",tab==="plan"?t("Все поля ECN","All ECN fields"):openPlan);
  const id=encodeURIComponent(r.id);
@@ -122,6 +129,7 @@ function mountCard(main,ui,{refresh,notify}) {
  <div class="split"><div class="stack" id="sections"><div class="panel pad">${t("Загрузка…","Loading…")}</div></div>
  <div class="stack" id="row-side"></div></div></div><div class="bar" hidden></div>`;
  const item=()=>ui.feed.byId.get(id);
+ const requests=createReviewComposer(main,id,()=>{if (!disposed) void refresh(true);});
  function footer() {
   if (!row || disposed) return;
   let cta="";
@@ -142,6 +150,7 @@ function mountCard(main,ui,{refresh,notify}) {
  function context() {
   const opened=Array.from(main.querySelectorAll("#overview details"),d=>[d.querySelector("summary")?.textContent,d.open]);
   $("#overview").innerHTML=intakeSummary(row)+summary(row,guide);
+  requests.render($("#review-requests"),guide?.executionPlan,ui.state.reviewRequestsEnabled,row);
   for (const details of main.querySelectorAll("#overview details")) {
    const previous=opened.find(([title])=>title===details.querySelector("summary")?.textContent);
    if (previous) details.open=previous[1];
@@ -198,7 +207,7 @@ function mountCard(main,ui,{refresh,notify}) {
   const original=row;
   row=next;
   if (!original) {
-   $("#sections").innerHTML=`<div id="overview" class="stack" data-tabs="overview"></div><div id="editor" class="work-editor" data-tabs="approvals"></div>
+   $("#sections").innerHTML=`<div id="review-requests" class="panel" data-tabs="overview plan"></div><div id="overview" class="stack" data-tabs="overview"></div><div id="editor" class="work-editor" data-tabs="approvals"></div>
    <div id="plan" class="panel pad" data-tabs="plan"></div><div id="discussion" data-tabs="comments files"></div>`;
   }
   if (editor && original && reviewStamp(row)!==reviewStamp(original)) {
@@ -211,7 +220,7 @@ function mountCard(main,ui,{refresh,notify}) {
     reviewError=t("Во время разбора заявка изменилась. Проверь данные и запусти разбор ещё раз.",
       "The ECN changed during analysis. Review the changes and run it again.");
   if (!row.intakeVersion) reviewError="";
-  const version=JSON.stringify([row.modifiedAt,row.commentsRevision,row.attachmentCount,ui.state.learningStamp,reviewStamp(row)]);
+  const version=JSON.stringify([row.status,row.modifiedAt,row.commentsRevision,row.attachmentCount,row.commentsLoaded,row.attachmentsLoaded,ui.state.learningStamp,reviewStamp(row)]);
   if (row.ecnNumber) {
    const updated=guidancePanel(id,row.ecnNumber,{version,previous:panel,compact:true,onData(data,source){
     if (disposed || source!==panel) return;
@@ -298,10 +307,11 @@ function mountCard(main,ui,{refresh,notify}) {
  return {id,switchTab,update,analyze,submit(){if (tab==="approvals"&&!requesting&&!editorOutdated&&!action?.disabled) action?.submit();},
   reloadApprovers(){if (editor?.canLeave()) {resetEditor();switchTab();}},
   fields(){return (row?.fields||[]).map(f=>`<div class="field-entry"><b>${esc(f.title)}</b><p class="preserve">${esc(f.value??"—")}</p></div>`).join("");},
-  hasDraft(){return editor?.hasDraft() || hasGuidanceDraft(panel);},
+  hasDraft(){return requests.hasDraft() || editor?.hasDraft() || hasGuidanceDraft(panel);},
   canLeave(){
+   if (!requests.canLeave()) return false;
    if (editor && !editor.canLeave()) return false;
    return !hasGuidanceDraft(panel) || confirm(t("Закрыть ECN без сохранения изменений плана?","Discard unsaved changes to this plan?"));
   },
-  destroy(){disposed=true;clearTimeout(reviewTimer);discussion?.destroy();editor?.destroy();}};
+  destroy(){disposed=true;clearTimeout(reviewTimer);requests.destroy();discussion?.destroy();editor?.destroy();}};
 }

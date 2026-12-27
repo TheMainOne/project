@@ -92,6 +92,16 @@ export function buildGuidanceStudy({rows,counts},{version,official,sections,shee
       const d=pre.find(p=>p.department===dept);
       return contactKey(d.contactEmail ?? d.contact);
     });
+    // Separate completed implementation reviews from Pre-Approval contacts.
+    // Keep only keys that can be matched against today's department directory.
+    const reviewContacts={};
+    for (const action of ["purchasing","planning"]) {
+      if (!r.decisions?.some(d=>d.stage==="Implementation Review" &&
+          clean(d.department)===action && clean(d.decision)==="reviewed")) continue;
+      const reviewer=r.fields?.find(f=>clean(f.title)===action);
+      const key=contactKey(reviewer?.reviewEmail ?? reviewer?.value);
+      if (key) reviewContacts[action]=key;
+    }
     const matches=matrixGuidance(r,sections).matches;
     if (matches.length) totals.matchedMatrix++;
     if (matches.some(m=>m.confidence==="exact")) totals.exactMatrix++;
@@ -103,6 +113,7 @@ export function buildGuidanceStudy({rows,counts},{version,official,sections,shee
     cases.push({...info,number:r.number,description:excerpt(r.description),link:safeLink(r.link),history,impacts,
       possible:[...new Set(factors.filter(f=>f.conditional && !impacts.includes(f.id)).map(f=>f.id))],
       completed:r.completed,route,contacts,actions:Object.fromEntries(signals.map(compactAction)),
+      ...(Object.keys(reviewContacts).length ? {reviewContacts} : {}),
       lines:matches.map(m=>m.line),exact:matches.filter(m=>m.confidence==="exact").map(m=>m.line)});
   }
   cases.sort((a,b)=>b.number.localeCompare(a.number));

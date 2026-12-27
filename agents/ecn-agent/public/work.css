@@ -186,6 +186,22 @@ textarea,.query{border:1px solid #d6e1ee;resize:vertical;padding:12px;border-rad
 .bar .muted{font-size:13px}
 .sheet{border:none;padding:0;width:min(475px,94vw);max-height:90vh;color:var(--ink);border-radius:16px;box-shadow:0 18px 100px #0b254331;outline:none}
 .sheet::backdrop{background:#12254152;backdrop-filter:blur(3px)}
+#review-requests:empty{display:none}
+.reviewLine{padding:14px 22px}
+.reviewLine p{overflow-wrap:anywhere}
+.reviewLine .reviewDue{color:#a2430a}
+.reviewReason{padding:0 22px 14px;overflow-wrap:anywhere}
+.reviewReason summary{cursor:pointer;color:var(--link)}
+.reviewOptional>summary{cursor:pointer;color:var(--link);padding:14px 22px}
+#review-requests>:not(:first-child):is(.reviewOptional,.reviewLine){border-top:1px solid var(--faint)}
+.sheet.reviewDialog{width:min(565px,95vw);overflow:auto}
+.reviewDialog .query{width:100%;min-height:40px}
+.reviewDialog label{font-weight:600}
+.reviewDialog .stack{gap:10px}
+.reviewDialog .reviewNotice,.reviewDialog .reviewPreview{padding:12px;border-radius:8px;background:#f4f7fe;overflow-wrap:anywhere}
+.reviewDialog .reviewPreview{background:#f5fbf9}
+.reviewDialog .reviewPreview p{white-space:pre-wrap}
+.reviewDialog .row.wrap{justify-content:flex-end}
 .sheet .panelHead{padding:15px 19px 15px 24px}
 .sheet .panelHead h2{font-size:18px}
 .sheet .pad{padding-block:19px 23px}

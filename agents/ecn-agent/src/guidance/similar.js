@@ -72,41 +72,31 @@ export function rankedRoutes(rows) {
   return [...votes.values()].sort((a,b)=>b.count-a.count);
 }
 
-export function actionStats(rows,id) {
-  const support=rows.filter(c=>positive(c.actions[id]));
+// The compact archive can quote the original request even when a later
+// checked field established completion. Cite the independent evidence in that
+// case. A request that only exists in the intake description is not a vote.
+export function observedEvent(c,id) {
+  const action=c.actions[id];
+  if (action?.source!=="description") return action;
+  const events=c.history?.events?.filter(e=>e.action===id && e.source!=="description") || [];
+  return events.find(e=>e.state===action.state) ||
+    (positive(action) && events.find(positive)) || (action.written ? action : null);
+}
+
+export function actionStats(rows,id,{observedOnly=false}={}) {
+  const support=rows.filter(c=>positive(c.actions[id]) && (!observedOnly || positive(observedEvent(c,id))));
   const count=support.length,total=rows.length;
   const countState=state=>rows.filter(c=>c.actions[id]?.state===state).length;
-  const completed=countState("completed"),waived=countState("notRequired"),conflicts=countState("conflict");
+  const completed=support.filter(c=>c.actions[id].state==="completed").length;
+  const waived=countState("notRequired"),conflicts=countState("conflict");
   const signatures=new Map();
   for (const c of support) {
     const names=c.actions[id].departments.join(", ");
     if (names) signatures.set(names,(signatures.get(names)||0)+1);
   }
   const groups=[...signatures].sort((a,b)=>b[1]-a[1]);
-  return {id,support,count,total,completed,waived,conflicts,groups,exception:rows.find(c=>c.actions[id]?.state==="notRequired"),
+  const exceptions=["notRequired","conflict"].map(state=>rows.find(c=>c.actions[id]?.state===state)).filter(Boolean);
+  return {id,support,count,total,completed,waived,conflicts,groups,exception:exceptions[0],exceptions,
     likely:total>=6 && count/total>=0.8 && completed/total>=0.7 && !conflicts && !waived &&
       !["purchasingPlanning","coverLetter"].includes(id)};
-}
-
-// Some tasks have their own consistent follow-up irrespective of incidental
-// nouns in the description. Keep a separate denominator for that step.
-const comparableSteps={
-  "cgs-new":["purchasing"],mro:["purchasing"],stockroom:["purchasing"],
-  "inspection-release":["purchasing"],source:["purchasing"],"where-used":["purchasing"],
-  rate:["planning"],routing:["planning"],"pack-spec":["packagingSpec","packagingSpecApproval","packagingSpecRelease"],
-  "private-label":["packagingSpec","packagingSpecApproval"],
-};
-
-export function stepStats(info,number,cases,sample) {
-  const ids=comparableSteps[info.id];
-  if (!ids) return {};
-  const pool=cases.filter(c=>c.id===info.id && c.type===info.type && clean(c.number)!==clean(number) &&
-    !(info.site && c.site && info.site!==c.site));
-  if (pool.length<6) return {};
-  return Object.fromEntries(ids.map(id=>{
-    const full=actionStats(pool,id),local=actionStats(sample.rows,id);
-    if (sample.strong && local.total>=8) return [id,local];
-    if (local.waived || local.conflicts || (local.total>=3 && local.count/local.total<.5)) full.likely=false;
-    return [id,{...full,byTopic:true}];
-  }));
 }

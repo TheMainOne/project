@@ -5,10 +5,14 @@ import { clean, topicById } from "../rules/topics.js";
 import { publishedDecision } from "../rules/decisions.js";
 import { matrixGuidance } from "./matrix.js";
 import { profile, compatibleStudy } from "./study.js";
-import { cohort, stepStats } from "./similar.js";
+import { cohort } from "./similar.js";
+import { learnedSteps } from "./learning.js";
 import { preApproval } from "./route.js";
 import { nextSteps } from "./steps.js";
 import { recordedWork } from "./history.js";
+import { CHECKLIST_PREFIX } from "../implementation/checklist.js";
+import { conversationsFor } from "../communication/outcomes.js";
+import { reviewProgress } from "./workflow.js";
 import { executionPlan, executionState, saveAnswers } from "./execution.js";
 import { clarify } from "./questions.js";
 import { policyMode } from "../core/policy-engine.js";
@@ -17,7 +21,12 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
     simulation=false,state=executionState(row,store)}) {
   const {sections}=kb;
   const warnings=[...initial];
-  const signals=recordedWork(row);
+  const list=store?.getMeta?.(CHECKLIST_PREFIX+row.id);
+  const checklist=list?.number===state.number ? list : null;
+  const live=!simulation && row.commentsLoaded!==false && checklist?.commentsAvailable!==false;
+  const conversations=live ? conversationsFor(row,conversationOptions,checklist?.assignments) : [];
+  const current=recordedWork(row);
+  const signals=live ? reviewProgress(row,current,conversations,conversationOptions) : current;
   const clarification=simulation ? {row,questions:[],impacts:[],effects:[]} : clarify(row,state.answers,signals);
   row=clarification.row;
   const matrix=matrixGuidance(row,sections);
@@ -42,7 +51,8 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
     route.manual=true;
     route.reason=t("Учтены твои ответы. ","Your answers were applied. ")+route.reason;
   }
-  const actions=nextSteps({row,signals,cohort:similar,matrix,sections,byStep:stepStats(info,row.ecnNumber,study?.cases || [],similar)});
+  const byStep=learnedSteps({row,info,matrix,cases:study?.cases || [],impacts:clarification.impacts});
+  const actions=nextSteps({row,signals,matrix,sections,byStep});
   const size=similar.rows.length;
   if (study && !size) warnings.push(t("Близких аналогов нет. Уточни объём работ и недостающие данные.",
     "No close examples. Clarify the scope and missing details."));
@@ -54,7 +64,7 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
       " · ECN Archive v"+study.version : "",route,actions,warnings:[...new Set(warnings)]};
   const ai=simulation ? null : store?.intakeState?.(row.id)?.result;
   if (ai) card.warnings.push(...ai.coverage,...ai.analysis.questions.map(q=>q.text));
-  card.executionPlan=executionPlan({row,card,kb,study,signals,info,store,enabled,input,conversationOptions,state,clarification,simulation,ai});
+  card.executionPlan=executionPlan({row,card,kb,study,signals,info,store,enabled,input,checklist,conversations,state,clarification,simulation,ai,byStep});
   return card;
 }
 

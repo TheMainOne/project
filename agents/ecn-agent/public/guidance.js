@@ -384,7 +384,7 @@ function planSummary(plan,body,targets,ctx) {
   if (plan.next) {
     const next=plan.next;
     const jump=button("",()=>reveal(next.id),"guide-next");
-    jump.append(node("span",t("Следующий шаг","Next step")),node("strong",next.label));
+    jump.append(node("span",[plan.workflow?.label,t("Следующий шаг","Next step")].filter(Boolean).join(" · ")),node("strong",next.label));
     if (next.reason) jump.append(node("span",next.reason,"guide-note"));
     body.append(jump);
     // Keep downstream work visible even when Pre-Approval is still open.
@@ -422,6 +422,7 @@ function planSummary(plan,body,targets,ctx) {
 function planStages(data,body,targets,approvalUrl,ctx) {
   const plan=data.executionPlan;
   const groups=node("div",null,"guide-stages");
+  const labels=new Map(plan.stages.flatMap(s=>s.items.map(i=>[i.id,i.label])));
   for (const [index,section] of plan.stages.entries()) {
     const items=section.items;
     const done=items.filter(item=>["completed","notRequired"].includes(item.status) && !item.recheck).length;
@@ -441,6 +442,10 @@ function planStages(data,body,targets,approvalUrl,ctx) {
     if (!items.length) stage.append(node("div",t("Пока нет шагов.","No steps identified yet."),"guide-note"));
     for (const item of items) {
       const action=actionRow(item,true);
+      if (item.waitingFor?.length) {
+        const waits=item.waitingFor.map(id=>labels.get(id)).filter(Boolean);
+        if (waits.length) action.append(node("div",t("Сначала выполни — ","Complete first — ")+waits.join(" · "),"guide-note guide-reason"));
+      }
       action.dataset.guideAction=item.id;
       action.open=ctx.open.get("step-"+item.id) ?? false;
       if (ctx.edits.has(item.id)) stage.open=action.open=true;

@@ -41,6 +41,32 @@ function fixture(t,{operations,readGuide}={}) {
   return {...args,service,proactive,status,sheet,row,sync};
 }
 
+test("a dispatched review keeps the same deadline across signatures and Customer Service",async t=>{
+  const {service,row,sync}=fixture(t);
+  const first=item(await service.overview());
+  for (const status of ["Sent for Packaging Spec Approvals","Sent for Customer Notification Approval",
+    "Customer Notification - To be sent","Customer Service - Awaiting Further Action"]) {
+    row.status=status;
+    sync();
+    const current=item(await service.overview());
+    assert.equal(current.id,first.id);
+    assert.equal(current.dueDate,first.dueDate);
+    assert.equal(current.owner,first.owner);
+  }
+  row.status="Initial Review";
+  sync();
+  assert.equal(item(await service.overview()),undefined);
+  row.status="Sent for Packaging Spec Approvals";
+  row.discussions[0].comments=[request("Hi @planner@example.test, please complete the Planning Review for ECN 20261221-02. Thank you!")];
+  sync();
+  assert.equal(item(await service.overview()),undefined,"a different ECN cannot start this checklist");
+  row.discussions[0].comments=[request("Hi @planner@example.test, please complete the Planning Review for ECN "+row.ecnNumber+". Thank you!")];
+  sync();
+  const restored=item(await service.overview());
+  assert.equal(restored.owner,first.owner);
+  assert.equal(restored.dueDate,first.dueDate);
+});
+
 test("monitor separates sent work from possible work, respects business dates and disables drafts on stale snapshots",async t=>{
   const {service,store,status,sheet,sync}=fixture(t);
   const result=await service.overview();
@@ -98,6 +124,27 @@ test("a required review without dispatch has no waiting clock or draft, even wit
   row.discussions[0].comments.push(request("Purchasing review completed.","16"));
   sync();
   assert.equal(await get(),undefined);
+});
+
+for (const department of ["Purchasing","Planning"]) test(department+" dispatch to another reviewer suspends reminders to the saved owner",async t=>{
+  const {row,service,sync}=fixture(t);
+  const get=async()=>item(await withLanguage("en",()=>service.overview()),department.toLowerCase());
+  row.discussions[0].comments=[request(department+" Review required.")];
+  sync();
+  await service.assign(change(await get(),"original@example.test"));
+  t.mock.timers.tick(60*1000);
+  row.discussions[0].comments.push({...request("Hi @actual@example.test, please complete the "+department+" Review for ECN "+
+    row.ecnNumber+". Thank you!","18"),createdAt:new Date().toISOString()});
+  t.mock.timers.tick(7*24*3600*1000);
+  sync();
+  const conflict=await get();
+  assert.equal(conflict.phase,"review");
+  assert.equal(conflict.draft,"");
+  assert.match(conflict.next,/actual@example.test/);
+  await service.assign(change(conflict,"actual@example.test"));
+  const corrected=await get();
+  assert.equal(corrected.phase,"waiting");
+  assert.match(corrected.draft,/@actual@example.test/);
 });
 
 test("the assigned owner's later reply suppresses the draft and requests a human check",async t=>{

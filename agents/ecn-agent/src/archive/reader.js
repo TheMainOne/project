@@ -78,7 +78,15 @@ function normalize(row, schema) {
     const url = new URL(row.permalink || row.permaLink);
     if (url.origin === "https://app.smartsheet.com" && !url.username && !url.password) link = url.href;
   } catch {}
-  const fields=schema.extra.map(f=>({title:f.title,value:value(f.id)}));
+  const fields=schema.extra.map(f=>{
+    const field={title:f.title,value:value(f.id)};
+    if (/^(purchasing|planning)$/i.test(f.title)) {
+      const contacts=contactsFrom(cells.get(f.id));
+      if (contacts.length===1 && contacts[0].email) field.reviewEmail=contacts[0].email;
+      else if (contacts.length>1) field.reviewEmail="";
+    }
+    return field;
+  });
   return {id, ...result, notes, decisions, link,...(fields.length ? {fields} : {})};
 }
 

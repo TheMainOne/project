@@ -1,13 +1,12 @@
 import { AiError } from "../ai/attachments.js";
 import { digest } from "../ai/knowledge.js";
 import { t } from "../i18n.js";
-import { CHECKLIST_PREFIX } from "../implementation/checklist.js";
-import { conversationsFor } from "../communication/outcomes.js";
 import { clean } from "../rules/topics.js";
 import { actionLabels } from "./actions.js";
 import { detectImpacts, impactRules, impactActionLabels, stageOf, suppressedActions } from "./impact.js";
-import { actionStats } from "./similar.js";
+import { archiveEvidence } from "./steps.js";
 import { timelineSources } from "./timeline.js";
+import { workflowFor, addWorkflowSteps, nextWorkflowStep } from "./workflow.js";
 
 export const EXECUTION_PREFIX="jarvisExecution/v1/";
 const stages={
@@ -31,48 +30,7 @@ const sourceName=key=>key==="answer" ? t("Твой ответ","Your answer") : 
 const stale=()=>{throw new AiError(409,t("План изменился. Обнови его и проверь отметку.","The plan changed. Reload and review the decision."));};
 const invalid=()=>{throw new AiError(400,t("Проверь шаг, отметку и причину.","Check the step, decision and reason."));};
 
-// Compare like-for-like records for each factor. Missing observations stay
-// in the denominator. A combination of factors is never counted as N cases.
-function archiveEvidence(items,impacts,study,row,info,blocked) {
-  if (!study || !info.type) return;
-  const factors=impacts.filter(i=>!i.conditional);
-  if (!factors.length) return;
-  const number=clean(row.ecnNumber);
-  const cases=study.cases.filter(c=>c.type===info.type && clean(c.number)!==number &&
-    !(info.site && c.site && info.site!==c.site));
-  const pools=factors.map(f=>({label:f.label,rows:cases.filter(c=>c.impacts.includes(f.id))}));
-  if (pools.length>1) pools.unshift({label:t("Сочетание изменений","Combined changes"),
-    rows:pools[0].rows.filter(c=>factors.every(f=>c.impacts.includes(f.id)))});
-  const candidates=new Map();
-  for (const {label,rows} of pools) {
-    if (rows.length<3) continue;
-    for (const id of unique(rows.flatMap(c=>Object.keys(c.actions)))) {
-      if (blocked.has(id) || !labels[id] || items.get(id)?.total || candidates.has(id)) continue;
-      const stats=actionStats(rows,id);
-      if (!stats.count && !stats.waived) continue;
-      if (!items.has(id) && !stats.likely) continue;
-      candidates.set(id,{label,...stats});
-    }
-  }
-  for (const [id,stats] of candidates) {
-    const item=items.get(id) || {id,label:t(...labels[id]),status:"likely",reason:"",
-      departments:[],examples:[],sources:[]};
-    const {label,count,completed,total,support,exception,waived,conflicts}=stats;
-    if (!item.current && item.status==="check" && stats.likely && !id.startsWith("customer")) item.status="likely";
-    Object.assign(item,{count,total});
-    item.reason=[item.reason,t("Фактор в архиве · ","Archive factor · ")+label+". "+
-      t("Выполнено ","Completed ")+completed+t(", запрошено или ожидается ",", requested or pending ")+(count-completed)+
-      t(", исключено ",", waived ")+waived+t(", противоречий ",", conflicts ")+conflicts+
-      t(", без ясного ответа ",", no clear evidence ")+(total-count-waived-conflicts)+"."].filter(Boolean).join(" ");
-    for (const c of [...support.slice(0,2),exception].filter(Boolean)) {
-      const event=c.actions[id];
-      item.examples.push({archived:true,number:c.number,link:c.link,source:sourceName(event.source),excerpt:event.quote});
-    }
-    items.set(id,item);
-  }
-}
-
-function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarification,ai}) {
+function collectWork({row,card,kb,signals,checklist,impacts,clarification,ai,byStep}) {
   const items=new Map(), blocked=suppressedActions(row);
   const current=new Map(signals.map(s=>[s.action,s]));
   function add(id,reason,source,departments=[],status="check",stage=stageOf(id)) {
@@ -124,7 +82,7 @@ function collectWork({row,card,study,kb,info,signals,checklist,impacts,clarifica
       item.reason=t("Подтверди, выполняется ли условие в описании. ","Check whether the condition in the request applies. ")+item.reason;
     }
   }
-  archiveEvidence(items,impacts,study,row,info,blocked);
+  archiveEvidence(items,byStep,blocked);
   // Evidence from the current row, explicit answers and manual decisions
   // outrank a model. An inferred waiver never silently cancels required work.
   for (const a of ai?.intake.actions || []) {
@@ -206,28 +164,19 @@ function impactAnalysis(work,signals) {
     if (!item) return {id,label:t(...labels[id]),status:"unknown",departments:[],sources:[],
       reason:t("Нет достаточных оснований для вывода. Сверь применимость вручную.",
         "Insufficient evidence. Verify whether this area is affected.")};
-    const {label,status,reason,departments,count,total,sources,stage,manual,recheck}=item;
+    const {label,status,reason,departments,count,total,sources,stage,manual,recheck,learning}=item;
     const conflict=recheck || (!manual && (conflicts.has(id) || item.conflict));
     const explanation=recheck ? t("Данные изменились. Перепроверь прежнюю отметку.","Evidence changed. Recheck your previous decision.") :
       manual ? t("Твоя отметка · ","Your decision · ")+manual.reason : reason;
-    return {id,label,status:conflict ? "conflict" : status,reason:explanation,departments,count,total,sources,stage};
+    return {id,label,status:conflict ? "conflict" : status,reason:explanation,departments,count,total,sources,stage,
+      ...(learning ? {learning} : {})};
   });
-}
-
-function preApproval(row,closed) {
-  const approved=closed || /^(?:approved(?:\s*[-–—]\s*awaiting further action)?|customer notification(?:\s*[-–—].*)?)$/i.test(clean(row.status));
-  const pending=/^sen[td] for approvals?$/i.test(clean(row.status));
-  return {id:"preApproval",stage:"preApproval",editable:false,departments:[],examples:[],sources:["Smartsheet"],
-    label:approved ? t("Предварительное согласование пройдено","Pre-Approval complete") :
-      pending ? t("Проверить ответы согласующих","Check approver replies") : t("Проверить маршрут согласования","Review the approval route"),
-    status:approved ? "completed" : pending ? "pending" : "check",
-    reason:approved || pending ? String(row.status) : t("Сверь отделы и контакты в форме согласования.","Verify departments and contacts in Approvals.")};
 }
 
 function project(context,record) {
   const {row,card,kb,study,enabled,signals,checklist}=context;
-  const cancelled=/^(?:(?:deleted\s*\/\s*)?cancelled|(?:deleted\s*\/\s*)?canceled|deleted|rejected|declined)$/i.test(clean(row.status));
-  const closed=cancelled || /^(?:completed?|closed|completed?\s*(?:and|&|[-/])\s*closed)$/i.test(clean(row.status));
+  const workflow=workflowFor(row,{commentsAvailable:checklist?.commentsAvailable});
+  const {closed,cancelled,approval}=workflow;
   const editable=enabled && !closed;
   const {clarification}=context;
   const detected=detectImpacts(row,context.info.id==="inspection-release");
@@ -242,7 +191,6 @@ function project(context,record) {
       missing:true,reason:t("Раньше этот шаг был в плане. Его основание больше не найдено.",
         "This step was in the previous plan. Its original evidence is no longer available.")});
   }
-  const approval=preApproval(row,closed && !cancelled);
   const files=(row.attachments || []).map(f=>[f.id,f.name,f.sizeInKb,f.createdAt,f.modifiedAt]);
   const scope=digest([row.id,row.ecnNumber,row.ecnType,row.site,row.customer,row.itemNumber,row.itemDescription,row.description,row.implementation]);
   const snapshot=digest([scope,row.status,row.fields,row.approvals,row.discussions,row.notes,files,row.commentsLoaded,
@@ -278,7 +226,12 @@ function project(context,record) {
     items.push(apply(item,basis));
     delete item.current;
   }
-  const completeSnapshot=row.commentsLoaded!==false && row.attachmentsLoaded!==false && checklist?.commentsAvailable!==false;
+  const prompt=addWorkflowSteps(items,workflow,row);
+  // An in-progress round may be indicated only by the sheet status.
+  // Keep the overview and the detailed plan consistent in that case.
+  if (prompt && !["statusReview","hold"].includes(prompt) && !work.has(prompt))
+    work.set(prompt,items.find(item=>item.id===prompt));
+  const completeSnapshot=workflow.synced;
   const ready=!closed && completeSnapshot && items.every(resolved);
   const verify={id:"verify",label:t(...labels.verify),stage:"closure",sources:["JARVIS"],departments:[],examples:[],
     status:ready ? "required" : "blocked",reason:!completeSnapshot ?
@@ -295,11 +248,12 @@ function project(context,record) {
   const priority=["required","check","likely","pending","blocked","completed","notRequired"];
   const sections=Object.entries(stages).map(([id,pair])=>({id,label:t(...pair),items:items.filter(i=>i.stage===id)
     .sort((a,b)=>priority.indexOf(a.status)-priority.indexOf(b.status))}));
-  const outstanding=sections.flatMap(s=>s.items).filter(i=>!resolved(i) && i.status!=="blocked");
-  const priorConsent=impacts.some(i=>i.id==="customerApproval" && i.source==="Effective When") &&
-    outstanding.find(i=>i.id==="customerSignoff");
-  const next=!closed && (!resolved(approval) ? approval : priorConsent || outstanding[0]);
-  const plan={version:digest([snapshot,record.revision]),editable,impacts:impacts.map(i=>({...i,source:sourceName(i.source)})),
+  // An explicit consent prerequisite can appear in either the request or
+  // Effective When. Impact detection merges duplicate mentions of a factor.
+  const priorConsent=impacts.some(i=>i.id==="customerApproval" && i.source==="Effective When") ||
+    ["required","pending"].includes(work.get("customerSignoff")?.status);
+  const next=nextWorkflowStep(workflow,sections,prompt,priorConsent,resolved);
+  const plan={version:digest([snapshot,record.revision]),workflow,editable,impacts:impacts.map(i=>({...i,source:sourceName(i.source)})),
     questions:clarification.questions,impactAnalysis:context.simulation ? [] : impactAnalysis(work,signals),
     next:next ? {stage:next.stage,id:next.id,label:next.label,reason:next.reason.split(". ")[0]} : null,
     stages:sections,completed:items.filter(resolved).length,total:items.length,
@@ -342,11 +296,8 @@ export function saveAnswers(state,store,plan,input) {
 }
 
 export function executionPlan({row,store,input,state,...rest}) {
-  const {key,record,number}=state;
-  const list=store?.getMeta(CHECKLIST_PREFIX+row.id);
-  const checklist=list?.number===number ? list : null;
-  const conversations=conversationsFor(row,rest.conversationOptions,checklist?.assignments);
-  const context={...rest,row,enabled:!!(rest.enabled && store?.shared?.update),checklist,conversations};
+  const {key,record}=state;
+  const context={...rest,row,enabled:!!(rest.enabled && store?.shared?.update)};
   const {plan,bases}=project(context,record);
   if (input===undefined) return plan;
   if (!plan.editable) throw new AiError(403,t("План доступен только для чтения.","This plan is read-only."));
