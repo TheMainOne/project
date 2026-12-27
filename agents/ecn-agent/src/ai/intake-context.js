@@ -8,6 +8,9 @@ import {compatibleStudy} from "../guidance/study.js";
 import {clean} from "../rules/topics.js";
 import {intakeHistory,inspectionMatch} from "./intake-history.js";
 import {requiredReviews} from "../guidance/review-policy.js";
+import {recordedWork} from "../guidance/history.js";
+import {clarify,clarifySteps,allAnswerLabels} from "../guidance/questions.js";
+import {stepComparison,actionHistory} from "../guidance/learning.js";
 import {contactKey,siteKey} from "../archive/analysis.js";
 import {isSimpleCsd} from "../csd-approvals.js";
 
@@ -18,7 +21,7 @@ export function publishedMatrix(kb) {
 
 // Publication is the authority boundary. Archive material and training examples
 // remain precedents, even if the source document was a handbook.
-export async function intakeContext({row,snap,kb,official},config,columns) {
+export async function intakeContext({row,snap,kb,official},config,columns,answers={}) {
   const {sources,coverage}=reviewContext(row,snap,emptyKnowledge,[],false,true);
   const desc=sources.find(f=>f.id==="field:"+FIELDS.description || f.id==="field:description");
   if (row.description?.trim()) {
@@ -67,11 +70,28 @@ export async function intakeContext({row,snap,kb,official},config,columns) {
     const column=columns.find(c=>c.columnId===id && c.type==="CONTACT_LIST");
     return {department,options:(column?.contactOptions || []).map(({name,email},i)=>({key:id+"-"+i,name,email}))};
   });
-  let examples=0,history=null;
+  // Answers describe the scope of this row. Do not rewrite its fields, the
+  // directory or Pre-Approval history to make them fit an action precedent.
+  const current=recordedWork(row);
+  const clarification=clarify(row,answers,current);
+  clarifySteps(clarification,answers,new Map(reviewRequirements.map(r=>[r.action,{reviewRule:r.ruleId}])),current);
+  const coordinatorAnswers=allAnswerLabels(answers,clarification.questions);
+  const actionScope=clarification.effects.map(({id,status,questionId})=>({id,status,questionId}));
+  let actions=[],ifReleaseVerified;
+  let examples=0,history=null,studyVersion=null;
   if (config.jarvisArchiveEnabled && config.jarvisLearningEnabled!==false && config.knowledgeSource?.guidanceStudy) {
     let study;
     try {study=await config.knowledgeSource.guidanceStudy();} catch { /* optional archive */ }
     if (compatibleStudy(study,config,official.version)) {
+      studyVersion=study.signature || study.version;
+      const comparison={row,decision,sections:published,study,clarification};
+      const {byStep,info}=stepComparison(comparison);
+      const summarize=steps=>Object.values(steps).filter(s=>s.count || s.waived || s.conflicts).map(actionHistory).filter(Boolean);
+      actions=summarize(byStep);
+      // Attachment evidence may change the comparison group after the
+      // request. Include that alternative without asserting lot acceptance.
+      if (inspectionRelease && (info.id!=="inspection-release" || info.mixed))
+        ifReleaseVerified=summarize(stepComparison({...comparison,compareReleaseOnly:true}).byStep);
       const {rows,...stats}=intakeHistory(row,official,study,decision);
       history=stats;
       for (const c of rows) {
@@ -90,5 +110,6 @@ export async function intakeContext({row,snap,kb,official},config,columns) {
     } else coverage.push(t("Сопоставимые архивные ECN недоступны.","Comparable archive ECNs are unavailable."));
   }
   return {sources,coverage,directory,sections:published.length,matrix:matrix.length,matrixRuleIds:matrix.map(s=>s.id),
-    examples,history,manual:!!decision?.manual,inspectionRelease,reviewRequirements};
+    examples,history,manual:!!decision?.manual,inspectionRelease,reviewRequirements,
+    studyVersion,actionHistory:actions,ifReleaseVerified,coordinatorAnswers,actionScope};
 }

@@ -99,6 +99,11 @@ details.guidance { container-type: inline-size; min-width: 0; }
 .guidance .guide-count { white-space: nowrap; }
 .guidance .guide-questions[open] .guide-question-preview { display: none; }
 .guidance .guide-questions > .guide-note { padding-bottom: 7px; }
+.guidance .guide-other-questions > summary { font-size: 12px; font-weight: 500; padding-block: 7px; border-top: 1px solid #dce6ed; }
+.guidance .guide-other-questions[open] { margin-bottom: 7px; }
+.guidance .guide-proof { margin: 5px 0 7px 20px; display: grid; gap: 4px; padding: 7px 10px;
+  border-left: 3px solid #90b5d9; background: #f3f7fc; font-size: 12px; overflow-wrap: anywhere; }
+.guidance .guide-proof-warning { color: #7e4709; background: #fff5e2; padding: 4px 6px; }
 .guidance .guide-question {
   display: grid; grid-template-columns: minmax(0,1fr) minmax(100px,28%); align-items: center; gap: 8px;
   padding: 8px 0; margin: 0; font: inherit; color: inherit; border-top: 1px solid #dce6ed;

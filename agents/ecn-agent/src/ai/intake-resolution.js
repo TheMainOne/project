@@ -12,13 +12,16 @@ import {intakeHistory} from "./intake-history.js";
 import {checkPreApproval,csdDecision} from "./preapproval-check.js";
 import {requiredReviews} from "../guidance/review-policy.js";
 import {actionEvidence,actionLabels} from "../guidance/actions.js";
+import {checkAction} from "./action-proof.js";
+import {actionState} from "./intake-decision.js";
+import {impactActionLabels} from "../guidance/impact.js";
 
 // Reconcile saved analyses on read. Keep the action order aligned with the
 // rendered findings. The current sheet is the authority for actual progress.
 function projectReviews(row,{intake,analysis},sources,fact) {
   const requirements=requiredReviews(row);
-  if (!requirements.length) return {actions:intake.actions,nextSteps:analysis.nextSteps};
-  const evidence=actionEvidence(row);
+  const byId=new Map(sources.map(s=>[s.id,s]));
+  const evidence=requirements.length ? actionEvidence(row) : [];
   const actions=[],nextSteps=[];
   for (const {id,rule,source,reason} of requirements) {
     // A recorded request, waiver or result has its own state in the live plan.
@@ -32,8 +35,11 @@ function projectReviews(row,{intake,analysis},sources,fact) {
   }
   for (const [i,action] of intake.actions.entries()) {
     if (requirements.some(r=>r.id===action.id)) continue;
-    actions.push(action);
-    if (analysis.nextSteps[i]) nextSteps.push(analysis.nextSteps[i]);
+    const checked=checkAction(action,byId,intake.observations || [],intake.unread || []);
+    actions.push(checked);
+    const label=actionLabels[action.id] || impactActionLabels[action.id];
+    if (label) nextSteps.push({text:t(...label)+" · "+actionState(checked.status)+" — "+checked.text,sources:checked.sources});
+    else if (analysis.nextSteps[i]) nextSteps.push(analysis.nextSteps[i]);
   }
   return {actions,nextSteps};
 }
@@ -154,7 +160,8 @@ export function projectIntake(config,row,result) {
   const manual=status!=="confirmed";
   const resolution={ruleId:decision?.rule.id,version:decision?.version,manual,acceptance,status,departments,rules};
   const {actions,nextSteps}=projectReviews(row,result,sources,fact);
+  const actionHistory=acceptance?.status==="verified" && intake.ifReleaseVerified || intake.actionHistory;
   return {...result,sources,analysis:{...analysis,summary,approvers,questions,nextSteps},
-    intake:{...intake,choices,routeCheck,resolution,actions,manual:manual || !!questions.length || !!result.coverage.length ||
+    intake:{...intake,choices,routeCheck,resolution,actions,actionHistory,manual:manual || !!questions.length || !!result.coverage.length ||
       actions.some(a=>a.status==="check")}};
 }

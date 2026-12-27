@@ -241,7 +241,8 @@ test("missing key keeps eligible rows waiting and no historical snapshot leaves 
 });
 test("no data upload for terminal rows, someone else's requests, only automatic reminders, or oversized history",async t=>{
   const row=normalizeSheet(rawSheet()).rows[0], base=structuredClone(row);
-  for(const [comment,overrides] of [[message(31,0,"Please approve.",qa),{}],[message(31,0,prefix+" for ECN 123."),{}],[message(31,0,"Please approve."),{status:"Complete and Closed"}]]) {
+  for(const [comment,overrides] of [[message(31,0,"Please approve.",qa),{}],[message(31,0,prefix+" for ECN 123."),{}],
+    [message(31,0,"Please approve."),{status:"On Hold"}],[message(31,0,"Please approve."),{status:"Complete and Closed"}]]) {
     Object.assign(row,base,overrides);row.discussions=normalizeDiscussions([thread(21,comment)]);
     assert.equal(buildHistory(row,config),null);
   }

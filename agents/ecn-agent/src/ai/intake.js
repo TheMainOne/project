@@ -4,6 +4,7 @@ import {digest} from "./knowledge.js";
 import {modelIdentity} from "./openai.js";
 import {intakeContext,publishedMatrix} from "./intake-context.js";
 import {extractBatch,decide} from "./intake-decision.js";
+import {executionState} from "../guidance/execution.js";
 
 function batches(items) {
   const groups=[];
@@ -28,6 +29,9 @@ export async function runIntake({ctx,config,store,reader,fetchImpl,signal,curren
   const columns=()=>store.getMeta("sheet")?.columns || [];
   const directoryStamp=()=>digest(columns().filter(c=>c.type==="CONTACT_LIST").map(c=>[c.columnId,c.contactOptions]));
   const contacts=directoryStamp();
+  const readAnswers=()=>executionState(row,store).answers;
+  const answers=readAnswers(),answerStamp=digest(answers);
+  let context;
   const requested=store.tasks.manualIntake(row.id)?.version;
   const cacheKey=parts=>digest(requested ? [...parts,"manual",requested] : parts);
   const ensureCurrent=()=>{
@@ -35,8 +39,13 @@ export async function runIntake({ctx,config,store,reader,fetchImpl,signal,curren
     if (!store.getMeta("workflowSnapshotComplete") || !row.attachmentsLoaded || !row.commentsLoaded ||
         store.numberedIntake(row.id)!==row.ecnNumber || (!requested && !config.jarvisNumberedAnalysis) ||
         store.tasks.manualIntake(row.id)?.version!==requested ||
-        current().snap.basis!==snap.basis || contacts!==directoryStamp())
+        current().snap.basis!==snap.basis || contacts!==directoryStamp() || digest(readAnswers())!==answerStamp)
       throw new AiError(409,"Данные ECN, контакты или база знаний изменились. Разбор будет обновлён.");
+    if (context?.studyVersion && config.knowledgeSource?.cachedGuidanceStudy) {
+      const study=config.knowledgeSource.cachedGuidanceStudy();
+      if ((study?.signature || study?.version)!==context.studyVersion)
+        throw new AiError(409,"Архив ECN изменился во время разбора. Проверь рекомендации заново.");
+    }
   };
   async function recheck() {
     await config.operations?.refresh();
@@ -44,10 +53,11 @@ export async function runIntake({ctx,config,store,reader,fetchImpl,signal,curren
     ensureCurrent();
   }
   ensureCurrent();
-  const key=cacheKey(["numbered/1",snap.basis,contacts]);
+  context=await intakeContext(ctx,config,columns(),answers);
+  ensureCurrent();
+  const key=cacheKey(["numbered/2",snap.basis,contacts,answerStamp,context.studyVersion,language()]);
   const cached=read(key);
   if (cached?.intake) return cached;
-  const context=await intakeContext(ctx,config,columns());
   const api={key:config.openaiKey,model:config.openaiModel,endpoint:config.openaiResponsesUrl,signal,fetchImpl};
   const unread=[],items=[],notes=[],files=[],hashes=[];
   const gap=(f,reason)=>unread.push({id:"file:"+f.id,name:f.name,reason});
@@ -119,7 +129,7 @@ export async function runIntake({ctx,config,store,reader,fetchImpl,signal,curren
   const sources=context.sources.filter(s=>s.kind==="file" || refs.has(s.id));
   const result={id:key,language:language(),model:config.openaiModel,basis:snap.basis,knowledgeVersion:kb.version,
     attachmentIds:hashes.map(([id])=>id.slice(5)),createdAt:new Date().toISOString(),analysis,sources,coverage:context.coverage,
-    intake:{...intake,hashes,total:snap.files.length}};
+    intake:{...intake,hashes,total:snap.files.length,answerStamp,studyVersion:context.studyVersion}};
   save(key,result);
   return result;
 }

@@ -68,12 +68,21 @@ function quickLink(item,cls="link",extra="") {
  return item.href && /^\/(jarvis|followups)[/?]/.test(item.href)?
   `<a href="${esc(item.href)}" class="${cls}">${label}</a>`:btn(jump(item.row,item.tab),label,cls);
 }
+function planDetail({plan,deadline,late}) {
+ if (!plan) return "";
+ const date=deadline?.dueDate;
+ const due=date ? t("Срок ","Due ")+dateText(date+"T12:00:00") : "";
+ const source=plan.sources?.filter(Boolean).join(", ");
+ const info=[deadline?.other,due,deadline?.owner,plan.stageLabel,source].filter(Boolean).join(" · ");
+ const title=[info,plan.reason].filter(Boolean).join(" — ");
+ return info ? `<div class="line2"><span class="${late?"red ":""}ellipsis" title="${esc(title)}">${esc(info)}</span></div>` : "";
+}
 function line(item,k,items) {
  const {row:r,kind,late,reason}=item;
- const [ic,color]=late?["alert","red"]:({new:["approvals","blue"],waiting:["clock","orange"],reply:["comment","purple"],task:["tasks","green"]})[kind]||["alert","orange"];
+ const [ic,color]=late?["alert","red"]:({new:["approvals","blue"],waiting:["clock","orange"],hold:["clock","gray"],reply:["comment","purple"],task:["tasks","green"]})[kind]||["alert","orange"];
  const primary=kind==="new" && k===items.findIndex(i=>i.kind==="new");
- return `<div class="actionrow" data-do="${esc(jump(r))}">${img(ic,color,20)}<div class="grow">
- <div class="proseTitle" title="${esc(subject(r))}">${esc(subject(r))}</div><div class="line2">${number(r)}<i class="minidot"></i><span class="${color} ellipsis" title="${esc(reason)}">${esc(reason)}</span></div></div>
+ return `<div class="actionrow" data-do="${esc(jump(r,item.plan?"plan":"overview"))}">${img(ic,color,20)}<div class="grow">
+ <div class="proseTitle" title="${esc(subject(r))}">${esc(subject(r))}</div><div class="line2">${number(r,item.plan?"plan":"overview")}<i class="minidot"></i><span class="${color} ellipsis" title="${esc(reason)}">${esc(reason)}</span></div>${planDetail(item)}</div>
  ${quickLink(item,"button "+(primary?"primary":""),primary?icon("arrowRight",15):"")}</div>`;
 }
 const select=(id,choices,selected,label)=>`<select id="${id}" aria-label="${label}">${choices.map(([s,name])=>`<option value="${esc(s)}" ${s===selected?"selected":""}>${esc(name)}</option>`).join("")}</select>`;
@@ -85,7 +94,7 @@ function home({state,feed,filter,showAll}) {
  const greeting=hour<6?t("Доброй ночи","Hello"):hour<12?t("Доброе утро","Good morning"):hour<18?t("Добрый день","Good afternoon"):t("Добрый вечер","Good evening");
  const name=state.displayName?.trim().split(/\s/)[0];
  const first=state.proactive?.first;
- const suggestion=first?.number && feed.attention.find(i=>i.row.ecnNumber===first.number);
+ const suggestion=first?.number && feed.attention.find(i=>i.row.ecnNumber===first.number && i.kind==="reply" && first.kind==="reply");
  const pick=suggestion||items[0]||feed.tasks[0];
  const insight=pick?hint(t("Подсказка JARVIS","JARVIS insight"),`ECN ${esc(ref(pick.row))} · ${esc(suggestion?[first.title,first.reason].filter(Boolean).join(". "):pick.reason)}`,
    jump(pick.row,suggestion && first.kind==="reply"?"comments":pick.tab),t("Открыть ECN","Open ECN")):
@@ -167,9 +176,11 @@ function settings(s) {
 function queues({page,state,feed,filter}) {
  const approval=page==="approvals";
  const choices=approval?[["new",t("Отправить на согласование","Ready to send")],["waiting",t("Ждём решения","Awaiting approval")]]:
- [["tasks",t("К исполнению","Ready for work")],["late",t("Срок наступил","Due now")],["replies",t("Ответы","Replies")]];
+ [["tasks",t("К исполнению","Ready for work")],["late",t("Срок наступил","Due now")],["replies",t("Ответы","Replies")],["hold",t("На паузе","On hold")]];
  const controls=choices.map(([key,label])=>[key,`${label} · ${feed[key].length}`,"queue:"+key]);
- return header(title()[page],approval?t("Проверь получателей или посмотри, кто ещё не ответил.","Review the recipients or see who has yet to respond."):t("Открой план заявки, чтобы отметить выполненные действия.","Open a request to update its action plan."))+
+ const hint=filter==="hold" ? t("Сопровождение приостановлено. Открой план, чтобы проверить условия возобновления.","Tracking is paused. Open a plan to check how to resume.") :
+   t("Для каждой ECN показан следующий шаг. Открой план, чтобы проверить детали.","Each ECN shows its next step. Open the plan to review details.");
+ return header(title()[page],approval?t("Проверь получателей или посмотри, кто ещё не ответил.","Review the recipients or see who has yet to respond."):hint)+
  `<div class="panel"><div class="panelHead wrap">${switcher(controls,filter)}</div>${feed[filter].map(line).join("")||empty()}</div>
  <div class="row mt wrap">${links(approval?monitors(state).slice(0,1):monitors(state).slice(1))}</div>`;
 }

@@ -7,7 +7,7 @@ import {mountChat} from "./work-chat.js";
 
 const $=id=>document.getElementById(id);
 const main=$("main"), modal=$("modal");
-const choices={home:["attention","new","late","replies"],workspace:["all","active","files","unread","unassigned"],approvals:["new","waiting"],tasks:["tasks","late","replies"],analytics:["all"]};
+const choices={home:["attention","new","late","replies"],workspace:["all","active","files","unread","unassigned"],approvals:["new","waiting"],tasks:["tasks","late","replies","hold"],analytics:["all"]};
 const tabs=["overview","approvals","plan","comments","files"];
 const ui={recent:[],showAll:false};
 let card, chat, timer, inFlight, feedKey, feedTime=0, previousList, failed=false, busy=false;
@@ -96,7 +96,7 @@ function chrome() {
   const hasEvents=s.events?.length && String(s.events[0].id)!==read("lastEvent");
   $("bell").innerHTML=btn("events",icon("bell",20),"iconbtn"+(hasEvents?" bell":""),`aria-label="${t("Уведомления","Notifications")}"`);
   const unavailable={queue:t("согласования","approvals"),approvals:t("контроль согласований","approval monitor"),
-    execution:t("исполнение","implementation"),proactive:t("помощник","assistant")};
+    execution:t("исполнение","implementation"),guidance:t("планы ECN","ECN plans"),proactive:t("помощник","assistant")};
   const messages=[s.monitor.error,s.numbering?.error];
   if (bad && s.lastSyncAt) messages.push(t("Сохранённый снимок","Saved snapshot")+" · "+dateText(s.lastSyncAt,true));
   if (!s.tokenConfigured) messages.push(t("Проверь SMARTSHEET_API_TOKEN в .env.","Check SMARTSHEET_API_TOKEN in .env."));
@@ -219,6 +219,17 @@ function click(event) {
       break;
     }
     case "tab": go({...ui,tab:arg},true);break;
+    case "focusQuestion": {
+      go({...ui,tab:"plan"},true);
+      const input=Array.from(main.querySelectorAll("#plan select[data-question]")).find(s=>s.dataset.question===arg);
+      if (input) {
+        for (let node=input.parentElement;node && node!==main;node=node.parentElement)
+          if (node.tagName==="DETAILS") node.open=true;
+        input.focus({preventScroll:true});
+        input.scrollIntoView({block:"center"});
+      }
+      break;
+    }
     case "back": back();break;
     case "showAll": ui.showAll=!ui.showAll;list();break;
     case "status": go({page:"workspace",filter:"status:"+statuses(ui.state.rows)[arg]});break;
@@ -247,7 +258,7 @@ async function load(force) {
     if (!res.ok) throw new Error();
     const state=await res.json();
     const first=!ui.state;
-    const marker=JSON.stringify([state.lastSyncAt,state.learningStamp,state.proactive,state.events?.[0]?.id,state.paused,state.monitor.error]);
+    const marker=JSON.stringify([state.lastSyncAt,state.learningStamp,state.guidanceQueueStamp,state.proactive,state.events?.[0]?.id,state.paused,state.monitor.error]);
     const need=first || force || failed || feedKey!==marker || Date.now()-feedTime>60000;
     if (need) {
       ui.feed=await loadFeed(state);

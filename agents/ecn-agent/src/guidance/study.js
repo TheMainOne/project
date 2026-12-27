@@ -16,10 +16,11 @@ const field = (r,name) => clean(r.fields?.find(f=>clean(f.title)===name)?.value)
 
 // Attributes available at intake only. Do not predict an approval from the
 // people assigned, final status, implementation log or completed reviews.
-export function profile(row,decision) {
+export function profile(row,decision,{compareReleaseOnly=false}={}) {
   // A verified release belongs with accepted-lot precedents. Keep the
   // text-only classifier conservative for backtests and unresolved requests.
-  let {id,mixed}=decision?.acceptance?.status==="verified" ? {id:"inspection-release",mixed:false} : classify(row);
+  let {id,mixed}=compareReleaseOnly || decision?.acceptance?.status==="verified" ?
+    {id:"inspection-release",mixed:false} : classify(row);
   const {site,customer,family,item}=dimensions(row);
   const words=clean(row.description);
   if (/^(?:please )?(?:reactivat(?:e|ion of)|re-activate|reinstate)\b(?! (?:the )?(?:drawing|print|document|specification|csd|mfd)\b)/.test(words)

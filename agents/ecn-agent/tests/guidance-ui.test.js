@@ -335,6 +335,46 @@ test("impact display separates unknowns and conflicts, reveals an actual step, f
   assert.equal(step(panel,"planning").open,true);
 });
 
+test("the plan opens the two focused decisions, keeps other answers editable and renders verified sources as text",async ctx=>{
+  const data=assessment();
+  const plan=data.executionPlan;
+  const review=plan.stages.find(s=>s.id==="review").items[0];
+  review.waiverBlocked=true;
+  review.aiEvidence={fact:"<b>Carton</b>",rule:"Review the planning impact",source:"Revision 4",warning:"Check quantity",file:true};
+  const question=plan.questions[0];
+  question.rank=2;
+  plan.questions.push({...question,id:"purchasingReview",label:"Purchasing?",rank:1,targets:["purchasing"]});
+  mock(ctx,()=>data);
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  const group=panel.all("details").find(d=>d.className==="guide-questions");
+  assert.equal(group.open,true);
+  assert.deepEqual(group.all("select").slice(0,2).map(s=>s.dataset.question),["purchasingReview","supplier"]);
+  const other=group.all("details").find(d=>d.className==="guide-other-questions");
+  assert.equal(other.open,false);
+  assert.equal(input(other,"pgs").value,"yes");
+  assert.equal(input(other,"pgs").disabled,false);
+  const item=step(panel,"planning");
+  assert.equal(item.all("button").some(b=>b.textContent.includes("Исключить из плана")),false);
+  assert.equal(item.all("b").length,0);
+  for (const text of Object.values(review.aiEvidence).filter(v=>typeof v==="string")) assert.ok(item.textContent.includes(text));
+  assert.match(item.textContent,/ИИ из вложения/);
+});
+
+test("a review becoming mandatory preserves the exclusion draft text without a submit button",async ctx=>{
+  const data=assessment();
+  mock(ctx,()=>data);
+  const panel=guidancePanel(rowId,number);
+  await settle();
+  click(step(panel,"planning"),"Исключить из плана");
+  panel.all("textarea")[0].value="Previous explanation";
+  data.executionPlan.stages.find(s=>s.id==="review").items[0].waiverBlocked=true;
+  await click(panel,"guide-refresh");
+  assert.match(panel.textContent,/Previous explanation/);
+  assert.equal(step(panel,"planning").all("textarea").length,0);
+  assert.ok(!step(panel,"planning").textContent.includes("Исключить из плана"));
+});
+
 test("batch answers submit changed fields including clears once, refresh route and retain a separate decision draft",async ctx=>{
   const gate=Promise.withResolvers();
   const fetch=mock(ctx,(_url,opts)=>opts.method==="POST"?gate.promise:assessment());

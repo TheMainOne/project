@@ -47,8 +47,30 @@ function fixture(t,changes={}) {
     el.value=value;
     el.dispatchEvent(new window.Event("input",{bubbles:true}));
   };
-  return {main,find,log,composer,render,input};
+  return {main,find,log,composer,render,input,guide};
 }
+
+test("overview keeps required actions visible, groups routine checks and links to two editable plan questions",ui,async t=>{
+  const {main,find,log,guide}=fixture(t);
+  const plan=guide.executionPlan;
+  plan.editable=true;
+  plan.questions=["planningReview","sap","bom"].map((id,i)=>({id,label:id+"?",value:"",targets:[id],rank:(i+1)%3,
+    options:[{value:"yes",label:"Yes"},{value:"no",label:"No"}]}));
+  plan.impactAnalysis.push({id:"documents",status:"check",label:"Verify attachments"});
+  guide.analysisOutdated=true;
+  const page={id:row.id,tab:"overview",page:"workspace",state:{rows:[row]},feed:{byId:new Map(),waiting:[]}};
+  const card=mountCard(main,page,{refresh(){},notify(){}});
+  t.after(()=>card.destroy());
+  await tick();
+  const buttons=main.querySelectorAll('#overview button[data-do^="focusQuestion:"]');
+  assert.deepEqual([...buttons].map(b=>b.dataset.do),["focusQuestion:planningReview","focusQuestion:sap"]);
+  assert.match(find("#overview .workLink").textContent,/Purchasing/);
+  assert.match(find("#overview details").textContent,/Verify attachments/);
+  assert.equal(find("#overview details").open,false);
+  assert.match(find("#overview [role=status]").textContent,/OpenAI/);
+  assert.ok(find('#plan select[data-question="planningReview"]'));
+  assert.deepEqual(log,[]);
+});
 
 test("review requests appear on overview and action plan, never before approval",ui,async t=>{
   const {find,main,log}=fixture(t);

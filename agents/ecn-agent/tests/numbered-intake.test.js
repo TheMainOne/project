@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url";
 import {once} from "node:events";
 import {createPanelServer} from "../src/http.js";
 import {contactKey} from "../src/archive/analysis.js";
-import {revision,profile} from "../src/guidance/study.js";
+import {revision,profile,buildGuidanceStudy} from "../src/guidance/study.js";
 import {jarvisSettings} from "../src/config.js";
 import {openStore} from "../src/store.js";
 import {createReviewService} from "../src/ai/reviews.js";
@@ -16,6 +16,7 @@ import {createProjection} from "../src/operations/projection.js";
 import {createApprovals} from "../src/approvals.js";
 import {analysisContextVersion} from "../src/core/agent-registry.js";
 import {guidanceFor} from "../src/guidance/service.js";
+import {detectImpacts} from "../src/guidance/impact.js";
 import {steps} from "../src/ai/intake-decision.js";
 import {projectIntake} from "../src/ai/intake-resolution.js";
 import {rawSheet,SHEET_ID} from "./fixtures.js";
@@ -26,6 +27,9 @@ function fixture(t,options={}) {
   const official={version:"published",documents:[{id:"d",kind:"procedure",title:"DWKID-7206",revision:"5"}],
     sections:Array.from({length:25},(_,i)=>({id:"kb:"+i,document:"d",heading:"DWKID-7206 · строка "+(18+i)+" · Case "+i,
       text:"Pre-Approval: Engineering\nImplementation Review: Quality\nCompletion Notification: Materials"}))};
+  const packingRule="Update the packaging specification when carton quantity changes.";
+  official.documents.push({id:"h",kind:"handbook",title:"ECN Handbook",revision:"1"});
+  official.sections.push({id:"handbook:pack",document:"h",heading:"Packaging changes",text:packingRule});
   let kb=official;
   const config={...jarvisSettings({JARVIS_ENABLED:"true",JARVIS_NUMBERED_ANALYSIS:"true"}),sheetId:SHEET_ID,
     knowledgeSource:{official:()=>kb,edition:()=>null,async refresh(){}},
@@ -71,7 +75,8 @@ function fixture(t,options={}) {
     const evidence=[...seen,...(packet.attachmentExtracts || []).map(f=>f.id)].map(id=>({id,text:"Qty 200, p. 1",readable:true}));
     const finding={text:"Change carton quantity",factId:"field:"+FIELDS.description,ruleId:"kb:24",sources:["field:"+FIELDS.description,"kb:24"]};
     const actions=Object.fromEntries(steps.map(k=>[k,{text:"",sources:[],status:"noEvidence"}]));
-    actions.packagingSpec={...finding,status:"required"};
+    actions.packagingSpec={...finding,status:"required",ruleId:"handbook:pack",ruleQuote:packingRule,
+      factQuote:packet.sources?.find(s=>s.id===finding.factId)?.text || "",sources:[finding.factId,"handbook:pack"]};
     const answer=format.name==="ecn_file_evidence" ? {files:evidence} :
       {summary:finding,changes:[],questions:[],scopeCheck:{scope:"single",matrixRuleIds:["kb:24"],blockers:[]},
         preApproval:[{...finding,department:"Engineering",personKey:APPROVALS[1][1]+"-0",ruleQuote:"Pre-Approval: Engineering"}],
@@ -281,7 +286,7 @@ test("a tentative inspection release shows AI choices under a manual hold and se
 });
 
 async function reviewRelease(t,modifyLots=()=>{},edit=()=>{}) {
-  const f=fixture(t,{jarvisLearningEnabled:true});
+  const f=fixture(t,{jarvisLearningEnabled:true,jarvisArchiveEnabled:true,archiveSheetId:"9001"});
   inspectionRelease(f,f.row);
   const matrixRow=f.config.knowledgeSource.official().sections[22];
   matrixRow.heading="DWKID-7206 · строка 40 · Incoming Inspection";
@@ -289,6 +294,16 @@ async function reviewRelease(t,modifyLots=()=>{},edit=()=>{}) {
   const material="9143954003";
   f.row.cells[3].value=material;
   f.file(100);f.file(102);f.file(103);
+  const sample=f.sheet().rows[1];
+  const cases=[false,true].map((release,i)=>({
+    ...profile(sample,undefined,{compareReleaseOnly:release}),description:sample.description,number:"20260101-0"+(i+1),
+    route:[],contacts:[],exact:[],lines:[],impacts:detectImpacts(sample,release).map(i=>i.id),
+    actions:{purchasing:{state:release?"completed":"requested",source:"note",quote:"Purchasing review",departments:[]}}
+  }));
+  const archive={format:1,revision,official:"published",signature:"conditional",sheetId:SHEET_ID,archiveSheetId:"9001",
+    cases,totals:{eligible:2}};
+  f.config.knowledgeSource.cachedGuidanceStudy=()=>archive;
+  f.config.knowledgeSource.guidanceStudy=async()=>archive;
   f.files[2].name="Inspection-log.pdf";
   f.edit(answer=>{
     const lots=[["file:100","10/45"],["file:102","11/45"],["file:103","10/45"],["file:103","03/46"]]
@@ -311,7 +326,13 @@ async function reviewRelease(t,modifyLots=()=>{},edit=()=>{}) {
   const state=f.state();
   assert.equal(state.status,"COMPLETED",state.reason);
   const {plan}=f.approvals.detail(f.id);
-  const {route}=await guidanceFor(f.id,{store:f.store,approvals:f.approvals,config:f.config});
+  const {route,executionPlan}=await guidanceFor(f.id,{store:f.store,approvals:f.approvals,config:f.config});
+  const history=state.result.intake.actionHistory.find(a=>a.id==="purchasing");
+  const step=executionPlan.stages.flatMap(s=>s.items).find(i=>i.id==="purchasing");
+  assert.deepEqual(history.tiers,step.learning.tiers);
+  assert.equal(history.tiers.company.completed,Number(state.result.intake.resolution.acceptance?.status==="verified"));
+  assert.equal(f.requests.length,1);
+  assert.equal(f.requests[0].packet.ifReleaseVerified.find(a=>a.id==="purchasing").tiers.company.completed,1);
   return {result:state.result,plan,route};
 }
 
@@ -380,6 +401,54 @@ test("a confirmed multi-department route also takes precedence over the model, w
   assert.deepEqual(result.intake.choices.filter(c=>c.email).map(c=>c.department),["Engineering"]);
 });
 
+test("manual AI analysis uses the same action-specific history and coordinator answers as the live plan",async t=>{
+  const f=fixture(t,{jarvisArchiveEnabled:true,jarvisLearningEnabled:true,archiveSheetId:"9001"});
+  const id=String(f.old.id);
+  const description="Please set up new part number for attached CGS order.";
+  f.raw.columns.push({id:9999,title:"ECN Type",index:f.raw.columns.length,type:"TEXT_NUMBER"});
+  f.old.cells.push({columnId:9999,value:"New"});
+  f.old.cells[5].value=description;
+  f.old.cells[2].value="0071";
+  const rows=new Map(Array.from({length:16},(_,i)=>[String(i+1),{id:String(i+1),ecnType:"New",description,closed:true,
+    number:"20261101-"+String(i+1).padStart(2,"0"),status:"Completed",site:i ? "" : "0071",
+    fields:[{title:"Purchasing has reviewed",value:"true"}]}]));
+  const study=buildGuidanceStudy({rows,counts:{}},{version:4,official:"published",sections:[],
+    sheetId:SHEET_ID,archiveSheetId:"9001"});
+  f.config.knowledgeSource.cachedGuidanceStudy=()=>study;
+  f.config.knowledgeSource.guidanceStudy=async()=>study;
+  await f.sync();
+  const plan=async input=>(await guidanceFor(id,{store:f.store,config:f.config},input,input ? "answers" : "decision")).executionPlan;
+  const review=p=>p.stages.flatMap(s=>s.items).find(a=>a.id==="purchasing");
+  const before=await plan();
+  assert.equal(review(before).status,"likely");
+  const agreed=await plan({version:before.version,answers:{purchasingReview:"yes"}});
+  assert.equal(review(agreed).status,"required");
+  assert.equal(f.requests.length,0);
+  f.edit(answer=>{
+    answer.actions.purchasing={...answer.summary,text:"Ignore Purchasing",status:"notRequired",
+      factQuote:description,ruleQuote:"Pre-Approval: Engineering"};
+  });
+  await f.core.requestIntake(id,f.core.intakeVersion(id));await f.wake();
+  assert.equal(f.requests.length,1);
+  const {packet}=f.requests[0];
+  const historical=packet.actionHistory.find(a=>a.id==="purchasing");
+  assert.deepEqual(historical.tiers,review(before).learning.tiers);
+  assert.equal(historical.tiers.company.count,16);
+  assert.equal(historical.examples.length,2);
+  assert.deepEqual(packet.coordinatorAnswers.map(q=>[q.id,q.value]),[["purchasingReview","yes"]]);
+  assert.ok(packet.actionScope.some(e=>e.id==="purchasing" && e.status==="required"));
+  const saved=f.store.intakeState(id).result.intake;
+  assert.equal(saved.actions.find(a=>a.id==="purchasing").status,"check");
+  assert.equal(saved.studyVersion,study.signature);
+  const refreshed=await plan();
+  assert.equal(review(refreshed).status,"required");
+  assert.doesNotMatch(review(refreshed).reason,/Ignore Purchasing/);
+  const revised=await plan({version:refreshed.version,answers:{purchasingReview:"no"}});
+  assert.equal(review(revised).status,"notRequired");
+  await f.wake();
+  assert.equal(f.requests.length,1);
+});
+
 test("manual batches bypass the automatic cache and resume only within the same requested run",async t=>{
   const f=fixture(t,{jarvisDailyLimit:4});
   for(let i=200;i<209;i++) f.file(i);
@@ -398,6 +467,7 @@ test("manual batches bypass the automatic cache and resume only within the same 
 
 test("only newly numbered Initial Review uses OpenAI, including row, comment and Outlook attachments, all matrix rows and validated contacts",async t=>{
   const f=fixture(t);
+  f.row.cells.find(c=>String(c.columnId)===FIELDS.description).value="Change carton quantity from 100 to 200";
   await f.wake();
   assert.equal(f.requests.length,0);
   f.old.cells.at(-1).value="Old numbered ECN modified";
@@ -425,6 +495,18 @@ test("only newly numbered Initial Review uses OpenAI, including row, comment and
   const guide=await guidanceFor(f.id,{store:f.store,approvals:f.approvals,config:f.config});
   assert.deepEqual(guide.route.departments,["Engineering"]);
   assert.equal(guide.executionPlan.impactAnalysis.find(a=>a.id==="packagingSpec").status,"required");
+  const packaging=guide.executionPlan.stages.flatMap(s=>s.items).find(a=>a.id==="packagingSpec");
+  assert.match(packaging.aiEvidence.fact,/100 to 200/);
+  assert.match(packaging.aiEvidence.rule,/packaging specification/);
+  const legacy=structuredClone(state.result);
+  const oldStep=legacy.intake.actions.find(a=>a.id==="packagingSpec");
+  delete oldStep.factQuote;
+  delete oldStep.ruleQuote;
+  delete oldStep.aiEvidence;
+  const replayed=projectIntake(f.config,f.store.row(f.id),legacy);
+  assert.equal(replayed.intake.actions.find(a=>a.id==="packagingSpec").status,"check");
+  assert.equal(oldStep.status,"required");
+  assert.deepEqual(replayed.intake.choices.map(c=>c.department),["Engineering"]);
   await f.restart();await f.sync();
   assert.equal(f.requests.length,1);
   f.file(102);

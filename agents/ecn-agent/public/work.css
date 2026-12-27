@@ -178,6 +178,10 @@ progress::-webkit-progress-bar{background:#e6edf7}progress::-webkit-progress-val
 .workRow:has(input:checked) strong{color:var(--mute);text-decoration:line-through}
 .workRow:hover,.file:hover{background:#f7faff}
 .workLink{justify-content:space-between}
+.workLink>span:first-child{text-align:left}
+.workLink small{display:block;margin-top:3px}
+.workQuestions{display:grid;gap:7px;padding:12px 14px;background:var(--light);border-radius:8px}
+.workQuestions .workLink{text-align:left;color:var(--link)}
 .file{padding-inline:0;overflow-wrap:anywhere}
 .message{white-space:pre-wrap;overflow-wrap:anywhere}
 .startLine{align-items:flex-start}

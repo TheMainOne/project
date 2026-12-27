@@ -67,6 +67,46 @@ test("a dispatched review keeps the same deadline across signatures and Customer
   assert.equal(restored.dueDate,first.dueDate);
 });
 
+test("ON HOLD suspends deadlines, edits and notifications and preserves the same cycle on resumption",async t=>{
+  const {service,row,sync,store,proactive}=fixture(t);
+  const list=store.checklists;
+  await service.assign(change(item(await service.overview()),"planner@example.test","2026-12-16"));
+  const first=list.list()[0];
+  list.act(first.id,{version:first.sourceVersion,action:"sap",decision:"complete"});
+  const prior=list.get(first.id).checklist.history;
+  assert.ok(prior.length);
+  const {items}=await service.overview();
+  const assigned=item({items});
+  assert.equal(assigned.overdue,true);
+  row.status="ON HOLD";
+  sync();
+  assert.deepEqual((await service.overview()).items,[]);
+  assert.deepEqual(proactive.overview(items).items,[],"stale monitor results do not surface");
+  assert.equal(list.any(),false);
+  assert.equal(list.hasRow(row.id),false);
+  assert.deepEqual(list.assignmentsFor(row.id),{});
+  assert.throws(()=>list.get(first.id),{status:404});
+  await assert.rejects(service.assign(change(assigned,"other@example.test")));
+  sync();
+  row.status="Approved - Awaiting Further Action";
+  sync();
+  const resumed=item(await service.overview());
+  assert.equal(resumed.id,assigned.id);
+  assert.equal(resumed.owner,assigned.owner);
+  assert.equal(resumed.customDueDate,"2026-12-16");
+  assert.deepEqual(list.get(first.id).checklist.history,prior);
+  assert.equal(list.get(first.id).checklist.items.find(i=>i.action==="sap").state,"completed");
+  await assert.rejects(service.assign(change(assigned,"other@example.test")),{status:409});
+  row.status="ON HOLD";
+  sync();
+  row.ecnNumber="20261222-07";
+  row.status="Approved";
+  sync();
+  assert.notEqual(item(await service.overview()).id,assigned.id);
+  assert.equal(item(await service.overview()).customDueDate,null);
+  assert.equal(list.list()[0].id===first.id,false);
+});
+
 test("monitor separates sent work from possible work, respects business dates and disables drafts on stale snapshots",async t=>{
   const {service,store,status,sheet,sync}=fixture(t);
   const result=await service.overview();

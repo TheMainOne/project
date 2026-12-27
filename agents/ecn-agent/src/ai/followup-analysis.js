@@ -2,7 +2,7 @@ import { t } from "../i18n.js";
 import { createHash } from "node:crypto";
 import { AiError } from "./attachments.js";
 import { modelIdentity, requestStructured } from "./openai.js";
-import { isActiveRow } from "../store.js";
+import { isActionableRow } from "../store.js";
 
 const RULE_VERSION = 2;
 export const DAY = 86_400_000;
@@ -32,7 +32,7 @@ function updateEntries(field) {
 }
 
 export function buildHistory(row, config, now = Date.now(), followupIds = new Set()) {
-  if (!row?.ecnNumber || !config.followupEmail || !isActiveRow(row)) return null;
+  if (!row?.ecnNumber || !config.followupEmail || !isActionableRow(row)) return null;
   const comments = (row.discussions || []).flatMap(thread => thread.comments.map(c => ({
     id:"C" + c.id, thread:thread.id, author:c.author?.email?.trim().toLowerCase() || c.author?.name || "",
     name:c.author?.name || "", own:c.author?.email?.trim().toLowerCase() === config.followupEmail,

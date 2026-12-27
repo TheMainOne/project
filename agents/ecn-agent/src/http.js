@@ -19,6 +19,7 @@ import { createConversationIntelligence } from "./communication/intelligence.js"
 import { policyMode } from "./core/policy-engine.js";
 import { language, withLanguage } from "./i18n.js";
 import { guidanceFor } from "./guidance/service.js";
+import { createGuidanceQueue } from "./guidance/queue.js";
 import { compatibleStudy } from "./guidance/study.js";
 import { guidanceReport, reportCss } from "./guidance/report.js";
 import { actionMatrixReport, actionMatrixCss } from "./guidance/action-report.js";
@@ -34,6 +35,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,learning}) : null;
   const chatAvailable=()=>chat && control?.value("chat")!=="disabled";
   const learningAvailable=()=>learning && config.jarvisLearningEnabled!==false;
+  const guidanceQueue=config.jarvisEnabled && store?.readRows && store?.row
+    ? createGuidanceQueue({config,store,followupIds:comments?.followupIds}) : null;
   const rules=jarvis && learning && config.knowledgeSource?.ruleSnapshot ? createRuleCenter({config,store}) : null;
   const implementation=jarvis && learning && config.knowledgeSource?.implementationSnapshot
     ? createImplementationService({config,store,followupIds:comments?.followupIds}) : null;
@@ -242,6 +245,9 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         res.end(asset.type.startsWith("text/html") ? localizePage(asset.body.toString("utf8"),language()) : asset.body);
         return;
       }
+      if (req.method==="GET" && url.pathname==="/api/guidance-queue" && guidanceQueue) {
+        return sendJson(res,200,await guidanceQueue.overview());
+      }
       if (req.method === "GET" && url.pathname === "/api/state") {
         const status = monitor.status();
         return sendJson(res, 200, {
@@ -253,6 +259,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           numbering: status.numbering || { enabled: false },
           commentsWritable: Boolean(config.token && comments),
           reviewRequestsEnabled: Boolean(requests),
+          guidanceQueueEnabled: Boolean(guidanceQueue),
+          guidanceQueueStamp: guidanceQueue?.stamp(),
           displayName: config.displayName || "",
           approvalMonitorEnabled: Boolean(approvalMonitor && config.jarvisApprovalMonitorEnabled!==false),
           implementationMonitorEnabled: Boolean(activeMonitor()),

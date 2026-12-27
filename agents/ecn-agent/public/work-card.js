@@ -82,11 +82,25 @@ function summary(r,guide) {
  const items=(plan?.impactAnalysis||guide?.actions||[]).filter(i=>Object.hasOwn(priority,i.status))
    .sort((a,b)=>priority[a.status]-priority[b.status]);
  const desc=guide===undefined?t("Загружаем рекомендации…","Loading guidance…"):t("Проверь маршрут вручную.","Review routing manually.");
- const detail=items.slice(0,6).map(i=>{
-   const step=plan?.stages?.flatMap(s=>s.items).find(step=>step.id===i.id);
+ const steps=new Map(plan?.stages?.flatMap(s=>s.items.map(i=>[i.id,i])));
+ const focus=plan?.editable && plan.workflow?.stage!=="hold" ?
+   (plan.questions || []).filter(q=>q.rank && !q.value).sort((a,b)=>a.rank-b.rank) : [];
+ const prompt=focus.length ? `<div class="workQuestions">
+   <strong>${t("Уточни план","Refine the plan")}</strong>
+   ${focus.map(q=>btn("focusQuestion:"+q.id,esc(q.label)+icon("arrowRight",15),"between wide workLink")).join("")}
+ </div>` : "";
+ const visible=items.filter(i=>i.id===plan?.next?.id || ["conflict","required","likely","pending"].includes(i.status) ||
+   (i.status==="check" && ["planning","purchasing"].includes(i.id) && !focus.some(q=>q.targets?.includes(i.id))));
+ const remaining=items.filter(i=>!visible.includes(i));
+ const renderItem=i=>{
+   const step=steps.get(i.id);
    const wait=step?.waitingFor?.includes("preApproval") ? t(" · после Pre-Approval"," · after Pre-Approval") : "";
-   return btn("tab:plan",esc(i.label+wait)+badge(states[i.status],({completed:"green",required:"blue",pending:"gray",conflict:"red",likely:"purple"})[i.status]||"orange"),"between wide workLink");
- }).join("");
+   const sample=i.status==="likely" && i.total ? `<small class="sub">${t("В архиве","In archive")} · ${Number(i.count)}/${Number(i.total)}</small>` : "";
+   return btn("tab:plan","<span>"+esc(i.label+wait)+sample+"</span>"+badge(states[i.status],({completed:"green",required:"blue",pending:"gray",conflict:"red",likely:"purple"})[i.status]||"orange"),"between wide workLink");
+ };
+ const detail=visible.map(renderItem).join("") + prompt + (remaining.length ?
+   `<details class="review-notes"><summary>${t("Остальные шаги","Other steps")} · ${remaining.length}</summary>
+    <div class="stack mt">${remaining.map(renderItem).join("")}</div></details>` : "");
  return `<div class="panel pad stack"><h2>${t("Что меняется","What’s changing")}</h2><p class="preserve">${esc(r.description||r.itemDescription||"—")}</p>
  ${!assigned.length && (checked || !/^initial review$/i.test(r.status?.trim())) ? "" : `<div class="divider"></div><div class="between wrap"><h3>${assigned.length?t("Назначено в Smartsheet","Assigned in Smartsheet"):t("Рекомендованные отделы","Suggested departments")} · ${departments.length}</h3>${changeTab("approvals",t("Посмотреть","View"))}</div>
  <div class="row wrap">${departments.map(d=>{
@@ -149,7 +163,10 @@ function mountCard(main,ui,{refresh,notify}) {
  }
  function context() {
   const opened=Array.from(main.querySelectorAll("#overview details"),d=>[d.querySelector("summary")?.textContent,d.open]);
-  $("#overview").innerHTML=intakeSummary(row)+summary(row,guide);
+  const notice=guide?.analysisOutdated ? `<p class="workQuestions" role="status">${t(
+    "Ответы изменились. План уже обновлён, а разбор OpenAI ниже сделан до этих изменений.",
+    "Your answers changed. The plan is up to date. The OpenAI analysis below predates those changes.")}</p>` : "";
+  $("#overview").innerHTML=notice+intakeSummary(row)+summary(row,guide);
   requests.render($("#review-requests"),guide?.executionPlan,ui.state.reviewRequestsEnabled,row);
   for (const details of main.querySelectorAll("#overview details")) {
    const previous=opened.find(([title])=>title===details.querySelector("summary")?.textContent);

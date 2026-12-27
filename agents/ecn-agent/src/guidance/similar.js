@@ -77,6 +77,12 @@ export function rankedRoutes(rows) {
 // case. A request that only exists in the intake description is not a vote.
 export function observedEvent(c,id) {
   const action=c.actions[id];
+  // Conflict summaries often quote a positive checkbox. Cite the opposing
+  // evidence instead, while keeping the overall state as a conflict.
+  if (action?.state==="conflict") {
+    const waiver=c.history?.events?.find(e=>e.action===id && e.state==="notRequired");
+    return waiver ? {...action,source:waiver.source,quote:waiver.quote} : action;
+  }
   if (action?.source!=="description") return action;
   const events=c.history?.events?.filter(e=>e.action===id && e.source!=="description") || [];
   return events.find(e=>e.state===action.state) ||

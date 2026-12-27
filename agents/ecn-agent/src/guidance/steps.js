@@ -74,6 +74,17 @@ function stateOf(signal) {
   return ["notRequired","pending","completed"].includes(signal.state) ? signal.state : "check";
 }
 
+function historyBreakdown({tier,tiers}) {
+  if (!tiers) return "";
+  const labels={exact:t("точные совпадения","exact matches"),local:t("эта площадка","this site"),
+    otherSites:t("другие площадки","other sites"),unknownSite:t("без площадки","site unknown"),
+    company:t("вся компания","company-wide")};
+  const values=Object.entries(labels).filter(([key])=>tiers[key].total).map(([key,label])=>
+    label+" "+tiers[key].count+"/"+tiers[key].total);
+  return t("Действие отмечено в архиве · ","Archived evidence · ")+values.join(" · ")+". "+
+    t("Основа оценки · ","Estimate based on · ")+labels[tier]+".";
+}
+
 // Attach the same explanation to a handbook prompt, a current observation
 // or an archive-only suggestion, without altering the underlying decision.
 function withHistory(item,stats) {
@@ -81,12 +92,13 @@ function withHistory(item,stats) {
   const {learning,count,total,completed,waived,conflicts,support,exceptions}=stats;
   const examples=[...item.examples,...support.slice(0,2).map(c=>example(c,observedEvent(c,item.id)))];
   for (const c of exceptions) {
-    const action=c.actions[item.id],entry=example(c,action);
+    const action=c.actions[item.id],entry=example(c,observedEvent(c,item.id) || action);
     const label=action.state==="conflict" ? t("Противоречие","Conflict") : t("Исключение","Exception");
     examples.push({...entry,counterexample:true,source:label+" · "+entry.source});
   }
   const reason=[item.reason,
     t("Отбор аналогов · ","Comparable cases · ")+learning.basis+".",
+    historyBreakdown(learning),
     t("Выполнено или подписано ","Completed or signed ")+completed+
     t(", запрошено или ожидается ",", requested or pending ")+(count-completed)+
     t(", явно отменено или не требуется ",", explicitly waived or cancelled ")+waived+

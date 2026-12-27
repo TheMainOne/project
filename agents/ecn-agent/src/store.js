@@ -18,6 +18,11 @@ export function isActiveRow(row) {
   return !TERMINAL.has(row.status);
 }
 
+// Holds remain visible in the workspace, but must not trigger follow-ups.
+export function isActionableRow(row) {
+  return isActiveRow(row) && !/^on\s+hold$/i.test(String(row.status || "").trim());
+}
+
 function digest(row, fieldIds = null) {
   const { rowNumber, modifiedAt, discussions, attachments, fields, ecnType, priority, implementation, ...content } = row;
   if (Array.isArray(fields) && fieldIds !== false) {

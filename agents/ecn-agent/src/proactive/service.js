@@ -2,7 +2,7 @@ import { t } from "../i18n.js";
 import { digest } from "../ai/knowledge.js";
 import { localDay } from "../approval-monitor/clock.js";
 import { clean } from "../approval-monitor/tracking.js";
-import { isActiveRow } from "../store.js";
+import { isActionableRow } from "../store.js";
 import { collectSignals } from "./signals.js";
 
 export const PROACTIVE_KEY="jarvisProactive/v1";
@@ -58,7 +58,7 @@ export function createProactive({config,store,monitor,approvalMonitor,followups,
     if (!enabled()) fail(403,t("Проактивные подсказки отключены.","Proactive alerts are disabled."));
     const ctx=context(config,store,monitor,Number(now()));
     const state=store.shared.get(PROACTIVE_KEY) || empty();
-    const rows=store.readRows().filter(isActiveRow);
+    const rows=store.readRows().filter(isActionableRow);
     const approvals=group(config.jarvisApprovalMonitorEnabled===false ? [] : approvalMonitor?.overview().items || []);
     const follow=group(ctx.comments && ctx.owner ? followups?.list(rows) || [] : []);
     // Dashboard listTasks() may reconcile pending operations. Use only the

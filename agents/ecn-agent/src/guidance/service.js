@@ -3,10 +3,9 @@ import { APPROVALS } from "../smartsheet.js";
 import { loadOfficialKnowledge, emptyKnowledge } from "../ai/knowledge.js";
 import { clean, topicById } from "../rules/topics.js";
 import { publishedDecision } from "../rules/decisions.js";
-import { matrixGuidance } from "./matrix.js";
-import { profile, compatibleStudy } from "./study.js";
+import { compatibleStudy } from "./study.js";
 import { cohort } from "./similar.js";
-import { learnedSteps } from "./learning.js";
+import { stepComparison } from "./learning.js";
 import { preApproval } from "./route.js";
 import { nextSteps } from "./steps.js";
 import { recordedWork } from "./history.js";
@@ -29,8 +28,7 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
   const signals=live ? reviewProgress(row,current,conversations,conversationOptions) : current;
   const clarification=simulation ? {row,questions:[],impacts:[],effects:[]} : clarify(row,state.answers,signals);
   row=clarification.row;
-  const matrix=matrixGuidance(row,sections);
-  const info=profile(row,decision);
+  const {matrix,info,byStep}=stepComparison({row,decision,sections,study,clarification});
   const answered=clarification.questions.filter(q=>q.value);
   const routeChanged=answered.some(q=>["productType","packaging","supplier"].includes(q.id));
   if (state.outdated) warnings.push(t("Изменилось содержание ECN. Проверь уточнения заново.",
@@ -51,16 +49,15 @@ export function guidanceCard(row,{kb,study,decision,detail,groups=[],warnings:in
     route.manual=true;
     route.reason=t("Учтены твои ответы. ","Your answers were applied. ")+route.reason;
   }
-  const byStep=learnedSteps({row,info,matrix,cases:study?.cases || [],impacts:clarification.impacts});
   const actions=nextSteps({row,signals,matrix,sections,byStep});
   const size=similar.rows.length;
-  if (study && !size) warnings.push(t("Близких аналогов нет. Уточни объём работ и недостающие данные.",
-    "No close examples. Clarify the scope and missing details."));
-  if (size && !similar.strong) warnings.push(t("Мало сопоставимых заявок или условия различаются. Проверь примеры вручную.",
-    "Few comparable requests or differing conditions. Check examples manually."));
+  if (study && !size) warnings.push(t("Для Pre-Approval нет близких аналогов. Проверь маршрут вручную.",
+    "No close Pre-Approval examples. Check the route manually."));
+  if (size && !similar.strong) warnings.push(t("Для Pre-Approval мало сопоставимых заявок или различаются условия. Сверь маршрут.",
+    "Pre-Approval examples are limited or conditions differ. Review the route."));
   if (row.commentsLoaded===false) warnings.push(t("Обсуждения загружены не полностью.","Some discussions are missing."));
   const card={rowId:String(row.id),number:String(row.ecnNumber),report:!!study,topic:topicById(info.id)?.title[language()] || row.ecnType,
-    scope:study ? (size ? similar.basis+" · " : "")+size+t(" аналогов из "," similar cases out of ")+study.cases.length+
+    scope:study ? "Pre-Approval · "+(size ? similar.basis+" · " : "")+size+t(" аналогов из "," similar cases out of ")+study.cases.length+
       " · ECN Archive v"+study.version : "",route,actions,warnings:[...new Set(warnings)]};
   const ai=simulation ? null : store?.intakeState?.(row.id)?.result;
   if (ai) card.warnings.push(...ai.coverage,...ai.analysis.questions.map(q=>q.text));

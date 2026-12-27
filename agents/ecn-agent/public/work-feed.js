@@ -9,6 +9,7 @@ export async function loadFeed(state, {signal, fetchImpl = fetch} = {}) {
   if (state.jarvisEnabled) {
     if (state.approvalMonitorEnabled) sources.push(["approvals", "/api/jarvis/approval-monitor"]);
     if (state.implementationMonitorEnabled) sources.push(["execution", "/api/jarvis/implementation-monitor"]);
+    if (state.guidanceQueueEnabled) sources.push(["guidance", "/api/guidance-queue"]);
     if (state.proactive?.active > 0) sources.push(["proactive", "/api/jarvis/proactive"]);
   }
   const timeout = AbortSignal.timeout(12000);
@@ -29,6 +30,7 @@ const clean = value => String(value ?? "").trim().toLowerCase();
 const urgent = item => clean(item.row.priority) === "urgent";
 const downstream = /^(approved(\s*[-–—]\s*awaiting further action)?|customer notification(\s*[-–—].*)?)$/;
 const compare = (a, b) => b.rank - a.rank || Number(urgent(b)) - Number(urgent(a)) ||
+  (a.deadline?.dueDate || "9999-12-31").localeCompare(b.deadline?.dueDate || "9999-12-31") ||
   String(b.row.modifiedAt || b.row.createdAt || "").localeCompare(String(a.row.modifiedAt || a.row.createdAt || ""));
 
 // A refresh may cross a Smartsheet sync. Do not join an old row to a new
@@ -87,6 +89,26 @@ function taskAction(base, steps, report) {
     reason:late ? due + " · " + reason : reason, label:t("Открыть план", "Open plan"), tab:"plan"};
 }
 
+function planAction(base, plan, steps, report) {
+  const held = plan.stage === "hold";
+  const open = held || plan.action === "refresh" ? [] :
+    steps.filter(step => !plan.resolved?.includes(step.action));
+  const current = open.find(step => step.action === plan.action);
+  // Keep a second step's deadline visible without assigning its owner,
+  // due date or dispatch instruction to the plan's next step.
+  const nearest = open.filter(step=>step.dueDate).sort((a,b)=>a.dueDate.localeCompare(b.dueDate))[0];
+  const deadline = current?.overdue ? current : open.find(step => step.overdue) ||
+    (current?.dueDate ? current : nearest || current);
+  const late = !!deadline?.overdue;
+  const due = late && deadline.dueDate === report?.today ? t("Срок сегодня","Due today") : t("Срок наступил","Due now");
+  const rank = held ? 0 : late ? 75 : plan.stepStatus === "required" ? 60 :
+    plan.stepStatus === "check" || current?.phase === "review" ? 50 : 20;
+  return {...base, kind:held ? "hold" : "task", tab:"plan", label:t("Открыть план","Open plan"),
+    reason:late && deadline === current ? due+" · "+plan.label : plan.label,
+    rank, late, plan, deadline:deadline && {dueDate:deadline.dueDate, owner:deadline.owner,
+      other:deadline !== current ? deadline.label : ""}};
+}
+
 function signalAction(base, signal) {
   const reason = signal.title || signal.reason;
   if (signal.state !== "active" || !reason) return null;
@@ -111,10 +133,10 @@ function signalAction(base, signal) {
 }
 
 export function buildFeed(state, sources = {}) {
-  const feed = {new:[], waiting:[], tasks:[], late:[], replies:[], attention:[], byId:new Map(), unavailable:[]};
+  const feed = {new:[], waiting:[], tasks:[], hold:[], late:[], replies:[], attention:[], byId:new Map(), unavailable:[]};
   const rows = new Map(state.rows.map(row => [String(row.id), row]));
   const index = {};
-  for (const key of ["queue", "approvals", "execution", "proactive"]) {
+  for (const key of ["queue", "approvals", "execution", "guidance", "proactive"]) {
     const report = sources[key];
     const items = key === "queue" ? report : report?.items;
     const stale = report?.lastSyncAt && state.lastSyncAt && report.lastSyncAt !== state.lastSyncAt;
@@ -122,6 +144,7 @@ export function buildFeed(state, sources = {}) {
       if (report !== undefined || (key === "proactive" && state.proactive?.unavailable)) feed.unavailable.push(key);
       index[key] = new Map();
     } else {
+      if (report?.partial) feed.unavailable.push(key);
       index[key] = indexByRow(rows, items, key === "queue" ? "id" : "rowId");
     }
   }
@@ -135,6 +158,16 @@ export function buildFeed(state, sources = {}) {
       label:t("Открыть", "Open"), tab:"overview", href:null};
     feed.byId.set(id, base);
     if (row.active === false && !unconfirmed) continue;
+    const plan = index.guidance.get(id)?.find(p => p.action && p.label && clean(p.status) === clean(row.status));
+    if (!unconfirmed && /^on\s+hold$/.test(clean(row.status))) {
+      if (clean(row.ecnNumber)) {
+        const item = planAction(base,plan?.stage === "hold" ? plan : {stage:"hold",action:"hold",
+          label:t("Проверить причину паузы","Check the hold reason"),sources:["Smartsheet"]},[]);
+        feed.byId.set(id,item);
+        feed.hold.push(item);
+      }
+      continue;
+    }
     const signals = (index.proactive.get(id) || []).map(signal => signalAction(base, signal)).filter(Boolean).sort(compare);
     const reply = signals.find(signal => signal.kind === "reply");
     if (reply) feed.replies.push(reply);
@@ -150,7 +183,8 @@ export function buildFeed(state, sources = {}) {
       continue;
     }
     const approval = approvalAction(base, index.approvals.get(id) || [], sources.approvals);
-    const task = taskAction(base, index.execution.get(id) || [], execution);
+    const steps = index.execution.get(id) || [];
+    const task = plan ? planAction(base,plan,steps,execution) : taskAction(base,steps,execution);
     const first = [approval, task, signals[0]].filter(Boolean).sort(compare)[0];
     if (!first) continue;
     if (approval?.kind === "waiting") feed.waiting.push(approval);
@@ -160,6 +194,6 @@ export function buildFeed(state, sources = {}) {
     feed.byId.set(id, first);
     if (first.rank >= 45 || urgent(first)) feed.attention.push(first);
   }
-  for (const list of [feed.new, feed.waiting, feed.tasks, feed.late, feed.replies, feed.attention]) list.sort(compare);
+  for (const list of [feed.new, feed.waiting, feed.tasks, feed.hold, feed.late, feed.replies, feed.attention]) list.sort(compare);
   return feed;
 }

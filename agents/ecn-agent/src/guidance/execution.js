@@ -5,6 +5,7 @@ import { clean } from "../rules/topics.js";
 import { actionLabels } from "./actions.js";
 import { detectImpacts, impactRules, impactActionLabels, stageOf, suppressedActions } from "./impact.js";
 import { archiveEvidence } from "./steps.js";
+import { clarifySteps, focusQuestions } from "./questions.js";
 import { timelineSources } from "./timeline.js";
 import { workflowFor, addWorkflowSteps, nextWorkflowStep } from "./workflow.js";
 
@@ -30,7 +31,7 @@ const sourceName=key=>key==="answer" ? t("Твой ответ","Your answer") : 
 const stale=()=>{throw new AiError(409,t("План изменился. Обнови его и проверь отметку.","The plan changed. Reload and review the decision."));};
 const invalid=()=>{throw new AiError(400,t("Проверь шаг, отметку и причину.","Check the step, decision and reason."));};
 
-function collectWork({row,card,kb,signals,checklist,impacts,clarification,ai,byStep}) {
+function collectWork({row,card,kb,signals,checklist,impacts,clarification,ai,byStep,state,simulation}) {
   const items=new Map(), blocked=suppressedActions(row);
   const current=new Map(signals.map(s=>[s.action,s]));
   function add(id,reason,source,departments=[],status="check",stage=stageOf(id)) {
@@ -83,6 +84,21 @@ function collectWork({row,card,kb,signals,checklist,impacts,clarification,ai,byS
     }
   }
   archiveEvidence(items,byStep,blocked);
+  if (checklist) {
+    for (const id of unique(["sap",...(checklist.added || []),...Object.keys(checklist.manual || {}),...Object.keys(checklist.assignments || {})]))
+      if (labels[id] && !["verify","close"].includes(id) && !items.has(id))
+        add(id,t("Проверь необходимость шага и результат в сопровождении ECN.","Check applicability and outcome in the implementation checklist."),"JARVIS");
+  }
+  // Keep an answer editable when a later model suggests a different scope.
+  // First collect any direct answers for steps already in the plan.
+  if (!simulation) clarifySteps(clarification,state.answers,items,signals);
+  const confirmed=new Set(clarification.effects.filter(e=>e.status!=="check").map(e=>e.id));
+  const outdated=ai && (ai.intake.answerStamp ? ai.intake.answerStamp!==digest(state.answers) : Object.keys(state.answers).length>0);
+  if (outdated && !card.analysisOutdated) {
+    card.analysisOutdated=true;
+    card.warnings.push(t("Ответы изменились после разбора OpenAI. План пересчитан по текущим данным.",
+      "Answers changed since the OpenAI analysis. The plan uses the current evidence."));
+  }
   // Evidence from the current row, explicit answers and manual decisions
   // outrank a model. An inferred waiver never silently cancels required work.
   for (const a of ai?.intake.actions || []) {
@@ -90,22 +106,35 @@ function collectWork({row,card,kb,signals,checklist,impacts,clarification,ai,byS
     const old=items.get(a.id);
     // The sheet and the coordinator's review rules outrank an old model
     // recommendation. Do not attach contradictory AI prose to a known step.
-    if (old?.reviewRule || (["purchasing","planning"].includes(a.id) && current.has(a.id))) continue;
+    if (old?.reviewRule || current.has(a.id) || confirmed.has(a.id)) continue;
+    if (outdated) {
+      if (!old && !blocked.has(a.id)) add(a.id,t("Ответы изменились после анализа. Проверь, нужен ли шаг.",
+        "Answers changed since analysis. Check whether this step applies."),"OpenAI");
+      continue;
+    }
     const previous=old?.status;
-    const reason="OpenAI · "+a.text;
+    const reason=a.aiEvidence?.warning ? (old ? "" : t("Сверь применимость этого шага.","Check whether this step applies.")) : "OpenAI · "+a.text;
     const item=add(a.id,reason,"OpenAI");
     const refs=ai.sources.filter(s=>a.sources.includes(s.id));
     item.sources=unique([...item.sources,...refs.map(s=>s.label)]);
-    if (current.has(a.id)) continue;
+    if (a.aiEvidence) item.aiEvidence=a.aiEvidence;
     if ((previous==="required" && a.status==="notRequired") ||
         (a.status==="required" && (previous==="notRequired" || blocked.has(a.id)))) {
-      item.status="check";
+      item.status=previous==="required" ? "required" : "check";
       item.conflict=true;
+      item.aiEvidence={...item.aiEvidence,warning:t("Вывод ИИ расходится с условиями заявки. Сверь основания.",
+        "The AI assessment conflicts with the request. Review the evidence.")};
     } else if (a.status==="notRequired") {
       item.status=ai.intake.manual || old ? "check" : "notRequired";
-    } else if (previous!=="required" && !(previous==="likely" && a.status==="check" &&
-        ["planning","purchasing"].includes(a.id))) item.status=a.status;
+      if (previous==="likely") {
+        item.conflict=true;
+        item.aiEvidence={...item.aiEvidence,warning:t("В похожих ECN шаг обычно выполняли. Проверь исключение.",
+          "Similar ECNs usually included this step. Verify the exception.")};
+      }
+    } else if (previous!=="required" && !(previous==="likely" && a.status==="check")) item.status=a.status;
   }
+  // New model-only suggestions may also benefit from a direct question.
+  if (!simulation) clarifySteps(clarification,state.answers,items,signals);
   // Answers describe scope, never completion. Retain observations from the
   // sheet. Opposing instructions require a review rather than a silent waiver.
   for (const effect of clarification.effects) {
@@ -144,11 +173,6 @@ function collectWork({row,card,kb,signals,checklist,impacts,clarification,ai,byS
       t("В описании упомянуто вложение. Проверь, доступно ли оно.","The request mentions an attachment. Check that it is available."),
       "Smartsheet");
   }
-  if (checklist) {
-    for (const id of unique(["sap",...(checklist.added || []),...Object.keys(checklist.manual || {}),...Object.keys(checklist.assignments || {})]))
-      if (labels[id] && !["verify","close"].includes(id) && !items.has(id))
-        add(id,t("Проверь необходимость шага и результат в сопровождении ECN.","Check applicability and outcome in the implementation checklist."),"JARVIS");
-  }
   return items;
 }
 
@@ -181,8 +205,8 @@ function project(context,record) {
   const {clarification}=context;
   const detected=detectImpacts(row,context.info.id==="inspection-release");
   const impacts=[...new Map([...detected,...clarification.impacts].map(i=>[i.id,i])).values()];
-  const answers=clarification.questions.filter(q=>q.value).map(q=>[q.id,q.value]);
   const work=collectWork({...context,impacts});
+  const answers=clarification.questions.filter(q=>q.value).map(q=>[q.id,q.value]);
   // When a comment is removed the old manual decision still needs a visible
   // way to be reviewed or reset. Its previous basis must no longer match.
   for (const id of Object.keys(record.manual)) {
@@ -201,14 +225,18 @@ function project(context,record) {
     const {id}=item;
     bases.set(id,basis);
     item.editable=editable && item.status!=="blocked";
+    // A coordinator can still resolve an ordinary request with a recorded
+    // reason. A binding review policy cannot be waived from this checklist.
+    if (item.reviewRule) item.waiverBlocked=true;
     const manual=record.manual[id],previous=id!=="verify" && checklist?.manual?.[id];
-    if (previous && (!manual || previous.at>manual.at) && !context.conversations.some(c=>c.action===id && c.since>previous.at) &&
+    if (previous && !(item.waiverBlocked && previous.decision==="waive") &&
+        (!manual || previous.at>manual.at) && !context.conversations.some(c=>c.action===id && c.since>previous.at) &&
         !facts.get(id)?.some(e=>e.at>previous.at && ["requested","pending"].includes(e.state))) {
       item.sources.push(t("Отметка в сопровождении ECN","Implementation checklist decision"));
       item.status={complete:"completed",waive:"notRequired",reopen:"check"}[previous.decision] || "check";
     } else if (manual) {
       item.manual={decision:manual.decision,reason:manual.reason,at:manual.at};
-      item.recheck=manual.basis!==basis;
+      item.recheck=manual.basis!==basis || !!item.waiverBlocked && manual.decision==="waive";
       if (item.status!=="blocked") item.status=item.recheck ? "check" : manual.decision==="complete" ? "completed" : "notRequired";
     }
     return item;
@@ -254,7 +282,8 @@ function project(context,record) {
     ["required","pending"].includes(work.get("customerSignoff")?.status);
   const next=nextWorkflowStep(workflow,sections,prompt,priorConsent,resolved);
   const plan={version:digest([snapshot,record.revision]),workflow,editable,impacts:impacts.map(i=>({...i,source:sourceName(i.source)})),
-    questions:clarification.questions,impactAnalysis:context.simulation ? [] : impactAnalysis(work,signals),
+    questions:context.simulation ? [] : focusQuestions(clarification.questions,work),
+    impactAnalysis:context.simulation ? [] : impactAnalysis(work,signals),
     next:next ? {stage:next.stage,id:next.id,label:next.label,reason:next.reason.split(". ")[0]} : null,
     stages:sections,completed:items.filter(resolved).length,total:items.length,
     history:record.history.map(e=>({...e,label:t(...labels[e.id])}))};
@@ -297,7 +326,7 @@ export function saveAnswers(state,store,plan,input) {
 
 export function executionPlan({row,store,input,state,...rest}) {
   const {key,record}=state;
-  const context={...rest,row,enabled:!!(rest.enabled && store?.shared?.update)};
+  const context={...rest,row,state,enabled:!!(rest.enabled && store?.shared?.update)};
   const {plan,bases}=project(context,record);
   if (input===undefined) return plan;
   if (!plan.editable) throw new AiError(403,t("План доступен только для чтения.","This plan is read-only."));
@@ -307,7 +336,7 @@ export function executionPlan({row,store,input,state,...rest}) {
       Object.keys(input).some(k=>!["version","action","decision","reason"].includes(k))) invalid();
   if (version!==plan.version) stale();
   const item=plan.stages.flatMap(s=>s.items).find(i=>i.id===action);
-  if (!item?.editable || (decision==="reset" && !item.manual) || (action==="verify" && decision==="waive")) invalid();
+  if (!item?.editable || (decision==="reset" && !item.manual) || ((action==="verify" || item.waiverBlocked) && decision==="waive")) invalid();
   const saved=store.shared.update(key,latest=>{
     if ((latest?.revision || 0)!==record.revision) stale();
     const at=new Date().toISOString();

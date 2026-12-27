@@ -75,6 +75,12 @@ function observeRow(row,old,commentsAvailable,at) {
   const number=String(row.ecnNumber || "").trim(), status=String(row.status || "").trim();
   if (!number) return null;
   if (old?.number!==number) old=null;
+  // Retain the cycle while the sheet is on hold. Do not process evidence
+  // or wake reminders until we can compare the resumed scope and snapshot.
+  if (/^on\s+hold$/i.test(status)) {
+    if (!old || old.suspended) return old;
+    return {...old,suspended:true,updatedAt:at,revision:old.revision+1};
+  }
   if (!approval.test(status)) {
     // Keep the same owner, decisions and due date through specialist rounds.
     // A sheet can also be first observed after a review has already been sent.
@@ -83,6 +89,11 @@ function observeRow(row,old,commentsAvailable,at) {
         ["purchasing","planning"].includes(e.action) && ["requested","pending"].includes(e.state)))) return null;
   }
   const source=digest([rowContentHash(row),commentsAvailable]);
+  if (old?.suspended) {
+    delete old.suspended;
+    old.updatedAt=at;
+    old.revision++;
+  }
   if (old?.source===source) {
     // Older checklists recorded request IDs without observation times.
     // The previous save is a conservative lower bound for an undated note.
@@ -187,9 +198,11 @@ function project(record,row,guide={},details=true) {
 export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
   const keys=CHECKLIST_PREFIX+"*";
   const all=db.prepare("SELECT key,value FROM meta WHERE key GLOB ? ORDER BY key");
-  const byId=db.prepare("SELECT value FROM meta WHERE key GLOB ? AND json_extract(value,'$.id')=?");
-  const exists=db.prepare("SELECT 1 FROM meta WHERE key GLOB ? LIMIT 1");
-  const hasRow=db.prepare("SELECT 1 FROM meta WHERE key=?");
+  const active=" AND json_extract(value,'$.suspended') IS NOT 1";
+  const visible=db.prepare("SELECT key,value FROM meta WHERE key GLOB ?"+active+" ORDER BY key");
+  const byId=db.prepare("SELECT value FROM meta WHERE key GLOB ? AND json_extract(value,'$.id')=?"+active);
+  const exists=db.prepare("SELECT 1 FROM meta WHERE key GLOB ?"+active+" LIMIT 1");
+  const hasRow=db.prepare("SELECT 1 FROM meta WHERE key=?"+active);
   const remove=db.prepare("DELETE FROM meta WHERE key=?");
   const snapshot=db.prepare("SELECT snapshot FROM rows WHERE id=?");
   const find=id=>{
@@ -227,7 +240,7 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
   // Details and decisions always read the current row and its evidence.
   let cache;
   function list(guide) {
-    const rows=all.all(keys);
+    const rows=visible.all(keys);
     const key=digest([language(),rows,guide]);
     if (cache?.key!==key) {
       const tasks=rows.map(r=>view(JSON.parse(r.value),guide,false).task)
@@ -289,7 +302,7 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
     });
   }
   function monitoringRows(guide) {
-    return all.all(keys).map(({value})=>{
+    return visible.all(keys).map(({value})=>{
       const record=JSON.parse(value);
       const row=JSON.parse(snapshot.get(record.rowId).snapshot);
       const {task,conversations}=project(record,row,guide);
@@ -299,6 +312,9 @@ export function createChecklistStore({db,transaction,getMeta,putMeta,now}) {
   }
   return {observe,list,get:(id,guide)=>view(find(id),guide,true).task,act,
     assign,monitoringRows,stamp:()=>digest(all.all(keys)),
-    assignmentsFor:rowId=>getMeta(CHECKLIST_PREFIX+rowId)?.assignments || {},
+    assignmentsFor:rowId=>{
+      const record=getMeta(CHECKLIST_PREFIX+rowId);
+      return record && !record.suspended ? record.assignments || {} : {};
+    },
     has:id=>!!byId.get(keys,id),any:()=>!!exists.get(keys),hasRow:id=>!!hasRow.get(CHECKLIST_PREFIX+id)};
 }
