@@ -41,6 +41,9 @@ const jarvisOutlineIcons = Object.freeze({
   external: '<path d="M10 4.5H5.75a2.25 2.25 0 0 0-2.25 2.25v11A2.25 2.25 0 0 0 5.75 20h11A2.25 2.25 0 0 0 19 17.75V14m-5-11h7v7M10 14 21 3"/>',
   layers: '<path d="M12 2.75 21.5 8 12 13.25 2.5 8ZM2.5 12.5l9.5 5.25 9.5-5.25m-19 4.25L12 22l9.5-5.25"/>',
   lock: '<rect x="4.5" y="10" width="15" height="11.25" rx="2.25"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14v3"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
   menu: '<path d="M3.5 5.5h17m-17 6.5h17m-17 6.5h17"/>'
 });
 

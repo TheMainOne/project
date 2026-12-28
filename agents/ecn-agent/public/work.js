@@ -4,10 +4,12 @@ import {esc,btn,title,rail,renderList,events,settings,searchResults,statuses,dat
 import {loadFeed} from "./work-feed.js";
 import {mountCard} from "./work-card.js";
 import {mountChat} from "./work-chat.js";
+import {mountNotifications} from "./work-notifications.js";
 
 const $=id=>document.getElementById(id);
 const main=$("main"), modal=$("modal");
-const choices={home:["attention","new","late","replies"],workspace:["all","active","files","unread","unassigned"],approvals:["new","waiting"],tasks:["tasks","late","replies","hold"],analytics:["all"]};
+const choices={home:["attention","new","late","replies"],workspace:["all","active","files","unread","unassigned"],approvals:["new","waiting"],tasks:["tasks","late","replies","hold"],notifications:["sent","planned","review","paused"],analytics:["all"]};
+let notifications;
 const tabs=["overview","approvals","plan","comments","files"];
 const ui={recent:[],showAll:false};
 let card, chat, timer, inFlight, feedKey, feedTime=0, previousList, failed=false, busy=false;
@@ -94,7 +96,7 @@ function chrome() {
   $("health").classList.toggle("bad",!!bad);
   $("health").title=label;
   const hasEvents=s.events?.length && String(s.events[0].id)!==read("lastEvent");
-  $("bell").innerHTML=btn("events",icon("bell",20),"iconbtn"+(hasEvents?" bell":""),`aria-label="${t("Уведомления","Notifications")}"`);
+  $("bell").innerHTML=btn(s.followupsEnabled?"nav:notifications":"events",icon("bell",20),"iconbtn"+(hasEvents?" bell":""),`aria-label="${t("Уведомления","Notifications")}"`);
   const unavailable={queue:t("согласования","approvals"),approvals:t("контроль согласований","approval monitor"),
     execution:t("исполнение","implementation"),guidance:t("планы ECN","ECN plans"),proactive:t("помощник","assistant")};
   const messages=[s.monitor.error,s.numbering?.error];
@@ -108,6 +110,12 @@ function chrome() {
 }
 
 function list() {
+  if (ui.page==="notifications") {
+    previousList=null;
+    if (notifications) notifications.update();
+    else notifications=mountNotifications(main,ui,{notify,select:filter=>go({...ui,filter},true)});
+    return;
+  }
   const html=renderList(ui);
   if (previousList===html) return;
   const pane=main.querySelector(".scroll,.board");
@@ -129,6 +137,10 @@ function route() {
 }
 function renderRoute() {
   const next=route();
+  if (notifications && (next.page!=="notifications" || next.id)) {
+    notifications.destroy();
+    notifications=null;
+  }
   if (card && card.id!==next.id) {
     card.destroy();
     card=null;
@@ -210,7 +222,9 @@ function click(event) {
     case "assist":
       if (ui.state.chatEnabled) chat=mountChat(dialog("JARVIS Chat","",true),ui.id);
       break;
-    case "nav": go({page:arg});break;
+    case "nav":
+      if (arg==="notifications") write("lastEvent",String(ui.state.events?.[0]?.id||""));
+      go({page:arg});break;
     case "queue": go({page:["new","waiting"].includes(arg)?"approvals":"tasks",filter:arg});break;
     case "open": {
       const fromList=!ui.id;
@@ -273,7 +287,7 @@ async function load(force) {
     } else {
       chrome();
       if (card) await card.update(force);
-      else if (need) list();
+      else if (need || notifications) list();
     }
   } catch (e) {
     failed=true;

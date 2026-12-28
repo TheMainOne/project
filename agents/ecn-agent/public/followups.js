@@ -2,6 +2,7 @@ import { t as ui, locale, calendarDate } from "./i18n.js";
 import { renderCommunication } from "./communication.js";
 
 const el = id => document.getElementById(id);
+el("open-center").textContent=ui("Уведомления и история отправок →","Notifications and delivery history →");
 const node = (tag,text) => Object.assign(document.createElement(tag),{textContent:text});
 const date = value => new Date(value).toLocaleString(locale);
 let state, busy = false, loading = false, revision = 0;

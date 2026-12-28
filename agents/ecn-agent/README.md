@@ -37,7 +37,9 @@ The greeting uses `ECN_DISPLAY_NAME` or the first and last name in `ECN_FOLLOWUP
 
 ## Weekly follow-ups
 
-Open **My tasks → [Weekly follow-ups](http://127.0.0.1:4310/followups)** to see the original request, draft, next delivery and holds. Use **Turn off** for a specific request or **Weekly follow-ups** in the [Control Panel](http://127.0.0.1:4310/jarvis/control) for the whole schedule.
+Open [Notifications](http://127.0.0.1:4310/?view=notifications) from the sidebar or the bell. **Sent** lists confirmed weekly, one-time and approval reminders with recipients and New York timestamps. Select one to see the original request, the message when its text can be verified, and the date update in `Comment/Updates` for weekly reminders. A missing date does not mean the message failed. Search by ECN, recipient or message, filter by type or period, and download the filtered list as CSV.
+
+**Scheduled**, **Needs review** and **Paused** show open requests. Check the next send, pause a request, or match its original entry in `Comment/Updates`. [Review conversations](http://127.0.0.1:4310/followups) opens the detailed queue. Use **Weekly follow-ups** in the [Control Panel](http://127.0.0.1:4310/jarvis/control) for the whole schedule.
 
 To authorize automatic replies for **existing and new** open requests, set `ECN_WEEKLY_FOLLOWUPS=true` in `.env` and restart JARVIS. The default is off. Set `JARVIS_ENABLED=true`, your Smartsheet account address in `ECN_FOLLOWUP_EMAIL` and a `SMARTSHEET_API_TOKEN` with permission to reply and edit `Comment/Updates`. For unattended AI review, set `OPENAI_API_KEY` and `ECN_FOLLOWUP_AI_AUTO=true`. Background reviews use the shared AI allowance. Weekly delivery has its own permission. Approval Monitoring reminders still require individual confirmation.
 

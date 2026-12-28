@@ -93,9 +93,9 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
     ["/i18n.css", ["i18n.css", "text/css; charset=utf-8"]],
     ["/", ["work.html", "text/html; charset=utf-8"]],
     ["/sheet", ["index.html", "text/html; charset=utf-8"]],
-    ...["work","work-icons","work-feed","work-card","work-layout","work-approvals","work-discussion","work-chat","work-review"].map(name=>
+    ...["work","work-icons","work-feed","work-card","work-layout","work-approvals","work-discussion","work-chat","work-review","work-notifications"].map(name=>
       ["/"+name+".js",[name+".js","text/javascript; charset=utf-8"]]),
-    ...["work","work-approvals","work-discussion","work-chat"].map(name=>["/"+name+".css",[name+".css","text/css; charset=utf-8"]]),
+    ...["work","work-approvals","work-discussion","work-chat","work-notifications"].map(name=>["/"+name+".css",[name+".css","text/css; charset=utf-8"]]),
     ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
     ["/guidance.js", ["guidance.js", "text/javascript; charset=utf-8"]],
     ["/guidance.css", ["guidance.css", "text/css; charset=utf-8"]],
@@ -371,6 +371,18 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           } catch { /* The main ECN and its action plan remain available when tracking is offline. */ }
         }
         return sendJson(res, row ? 200 : 404, row ? withGuidance(row.id,row) : {error:"Строка отсутствует в последнем снимке ECF."});
+      }
+      if (followups && comments?.notificationHistory && req.method==="GET" && url.pathname==="/api/notifications") {
+        // Receipts survive a completed request and the rolling 100-event log.
+        // This view reads the existing snapshot only. It never starts an AI review or a delivery.
+        const {weekly,waiting,items,running,lastSyncAt,error}=followups.overview(store.readRows());
+        return sendJson(res,200,{
+          history:comments.notificationHistory(),weekly,waiting,running,lastSyncAt,error,
+          manual:items.map(({rowId,ecn,discussionId,operationId,sourceId,original,draft,due,topics,blocked,previousError})=>({
+            rowId,ecn,discussionId,operationId,sourceId,original,draft,due,blocked,previousError,
+            recipients:[...new Set(topics.flatMap(topic=>topic.recipients))],
+          })),
+        });
       }
       if (followups && req.method === "GET" && url.pathname === "/api/followups") {
         const rowId=url.searchParams.get("row");

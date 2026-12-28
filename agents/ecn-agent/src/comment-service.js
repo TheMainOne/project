@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { idString, SmartsheetError } from "./smartsheet.js";
 import { commentVerification, MAX_ATTACHMENT_BYTES } from "./smartsheet-write.js";
+import { notificationEntries, notificationMetadata } from "./communication/notification-history.js";
 
 export const OPERATION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 
@@ -52,6 +53,25 @@ export function createCommentService({ filename, operations, sheetId, store, wri
   function approvalReminders(rowId) {
     return approvalHistory.all(sheetId,rowId).map(operationFrom);
   }
+  const reminders=db.prepare("SELECT id,row_id AS rowId,result FROM comment_operations WHERE sheet_id=? AND (? IS NULL OR row_id=?) " +
+    "AND (json_type(result,'$.approvalReminder')='object' OR json_type(result,'$.followup')='object')");
+  function notificationHistory({rowId=null}={}) {
+    const operations=reminders.all(sheetId,rowId,rowId).flatMap(record=>{
+      const op=operationFrom(record);
+      return op.id===record.id && op.rowId===record.rowId ? [op] : [];
+    });
+    return notificationEntries(sheetId,operations,store);
+  }
+  async function recordWeeklyDate(rowId,id,saved) {
+    // Add the separate Comment/Updates result to a confirmed receipt only.
+    // This must never alter its status or re-open the POST.
+    // The projection may have advanced while Smartsheet was updating the cell.
+    if (operations) await operations.refresh();
+    db.prepare("UPDATE comment_operations SET result = json_set(result,'$.notification.dateLogged',json(?)) " +
+      "WHERE sheet_id=? AND row_id=? AND id=? AND json_extract(result,'$.status')='sent' " +
+      "AND json_extract(result,'$.notification.weekly')=1 AND json_type(result,'$.notification.dateLogged') IS NULL")
+      .run(JSON.stringify(saved===true),sheetId,rowId,id);
+  }
   const inFlight = new Map();
   const checks = new Map();
   let stopped = false;
@@ -69,7 +89,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     }
     return operation;
   }
-  function forPanel({ expected, followup, approvalReminder, ...operation }) { return operation; }
+  function forPanel({ expected, followup, approvalReminder, notification, ...operation }) { return operation; }
   function followupIds(row,ownerEmail) {
     const ids = new Set();
     // Approval reminders are never new requests for the automatic follow-up agent.
@@ -164,7 +184,9 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     verify,
     followupIds,
     approvalReminders,
-    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay} = {}) {
+    notificationHistory,
+    recordWeeklyDate,
+    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay,sourceId,linked} = {}) {
       const input = validateComment(value);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         rowId: input.rowId, discussionId: input.discussionId, text: input.text,
@@ -186,6 +208,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
       const pending = { id: input.operationId, rowId: input.rowId, status: "pending", createdAt: new Date().toISOString(),
         expected: commentVerification(input) };
       if (approvalReminder) pending.approvalReminder=approvalReminder;
+      if (approvalReminder || followup) pending.notification=notificationMetadata(row,input,{sourceId,linked,weeklyDay});
       if (followup) {
         const thread = row.discussions.find(t=>t.id===input.discussionId);
         pending.followup = {threadId:thread.id, automatic, previousMatches:thread.comments.filter(c=>c.text===input.text).map(c=>c.id)};

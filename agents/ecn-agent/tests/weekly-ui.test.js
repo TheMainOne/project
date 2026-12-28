@@ -133,6 +133,6 @@ test("My Tasks links to weekly follow-ups exactly once when enabled",async()=>{
   const {renderList}=await import("../public/work-layout.js");
   const page=followupsEnabled=>renderList({page:"tasks",filter:"tasks",state:{followupsEnabled},
     feed:{tasks:[],late:[],replies:[],hold:[]}});
-  assert.equal(page(true).match(/href="\/followups"/g)?.length,1);
-  assert.doesNotMatch(page(false),/href="\/followups"/);
+  assert.equal(page(true).match(/href="\/\?view=notifications"/g)?.length,1);
+  assert.doesNotMatch(page(false),/href="\/\?view=notifications"/);
 });

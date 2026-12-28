@@ -4,6 +4,7 @@ import { localDay } from "../approval-monitor/clock.js";
 import { workflowFor } from "../guidance/workflow.js";
 import { followupChoices, planFollowupDate } from "./followup-dates.js";
 import { nextMondayDue } from "./weekly-clock.js";
+import { weeklyMessage } from "./notification-history.js";
 
 const key = rowId => "jarvisWeekly/v1/" + rowId;
 const inactive = new Set(["unknown","closed","cancelled","declined","hold"]);
@@ -67,7 +68,7 @@ export function createWeeklyFollowups({config,store,comments,cell,now,operationK
       const suggested=draftFor(open);
       // Model output helps identify the outstanding request. Only verified
       // addresses and this fixed text are ever posted without human review.
-      const draft=recipients.map(email=>"@"+email).join(" ")+" Just following up on my request above. Could you please share an update?";
+      const draft=weeklyMessage(recipients);
       const version=hash([ctx.basis,sourceId,delivery.operationId,draft,preference?.revision || 0,open.map(x=>x.decisionVersion)]);
       const entry={rowId:row.id,ecn:row.ecnNumber,discussionId,sourceId,sourceAt:source.createdAt,linked:preference?.linked || null,
         original:source.text,recipients,enabled,version,draft,count:delivery.count,lastSent:delivery.lastSent,

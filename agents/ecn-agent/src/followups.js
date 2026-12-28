@@ -8,12 +8,7 @@ import { conversationActions } from "./communication/conversations.js";
 import { conversationsFor } from "./communication/outcomes.js";
 import { policyMode } from "./core/policy-engine.js";
 import { createWeeklyFollowups } from "./communication/weekly.js";
-
-function operationKey(...parts) {
-  // Keep the pre-upgrade operation ID so a previously sent reminder is never replayed.
-  const h = hash(parts);
-  return [h.slice(0,8), h.slice(8,12), "4"+h.slice(13,16), "8"+h.slice(17,20), h.slice(20,32)].join("-");
-}
+import { operationKey } from "./communication/notification-history.js";
 const changed = () => new CommentRequestError(409,tr("Переписка или строка изменилась. Обнови данные и сверь очередь перед подтверждением.","The discussion or row changed. Refresh the data and check the queue before confirming."));
 
 // Format at display/confirmation time so existing, reviewed topics do not need another AI call.
@@ -270,6 +265,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
         const result=await post({row,item,text:item.draft,automatic:true,weeklyDay:snapshot.day,currentItem,checkPolicy});
         if (result.status==="sent" && result.discussionId===item.discussionId && result.commentId) {
           const saved=await weekly.record(item,snapshot);
+          await comments.recordWeeklyDate?.(row.id,result.id,saved);
           if (!saved) store.addEvent("weekly_date_error",tr("Напоминание отправлено. Проверь дату в Comment/Updates.",
             "Reminder delivered. Check the date in Comment/Updates."),row.id);
           if (refresh && (await refresh())?.summary) retainReview(row,item,result,snapshot);
@@ -361,7 +357,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
         if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
         if (!currentItem(store.row(row.id))) throw changed();
-      },{followup:true,automatic,weeklyDay});
+      },{followup:true,automatic,weeklyDay,sourceId:item.sourceId,linked:item.linked});
   }
   return {overview,list:rows=>overview(rows,false).items,act,start, idle:()=>running || Promise.resolve(),
     async close() { stopped=true;shutdown.abort();await running; }};

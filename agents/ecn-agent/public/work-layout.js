@@ -27,7 +27,7 @@ function dateText(value,withTime=false) {
  return new Date(value).toLocaleString(locale,{dateStyle:"short",timeStyle:withTime?"short":undefined});
 }
 const img=(i,c='blue',size=19)=>`<span class="type ${c}">${icon(i,size)}</span>`
-const title=()=>({home:t('Главная','Home'),workspace:t('Все ECN','All ECNs'),approvals:t('Согласования','Approvals'),tasks:t('Мои задачи','My tasks'),analytics:t('Аналитика','Analytics')})
+const title=()=>({home:t('Главная','Home'),workspace:t('Все ECN','All ECNs'),approvals:t('Согласования','Approvals'),tasks:t('Мои задачи','My tasks'),notifications:t("Уведомления","Notifications"),analytics:t('Аналитика','Analytics')})
 function hint(heading,text,action,label){
  const wave=Array.from({length:21},(_,i)=>`<path d="M0 ${103+i} Q62 ${114-i*.9} 108 ${55+i*2} T200 ${32-i*1.85}" fill="none" stroke="#7877f6" stroke-width="1" opacity="${.14+i*.009}"/>`).join('')
  return `<div class="insight"><svg class="ribbon" viewBox="0 0 195 86" aria-hidden="true">${wave}</svg><div class="heroTitle">${icon('sparkle',21)}${heading}</div><p>${text}</p>${btn(action,label+icon('arrowRight',16),'link')}</div>`
@@ -38,8 +38,9 @@ const switcher=(items,current,cls='switch')=>`<div class="${cls}">${items.map(([
 
 function rail({page,state,feed,recent}) {
  const navs=Object.entries(title()).map(([s,label],i)=>{
+  if (s==="notifications" && !state.followupsEnabled) return "";
   const n=({approvals:feed.new.length,tasks:feed.tasks.length})[s];
-  return btn("nav:"+s,`${icon(["home","table","approvals","tasks","chart"][i],19)}<span>${label}</span>${n?`<span class="navcount ${i===2?"hot":""}">${n}</span>`:""}`,`navitem ${s===page?"active":""}`,s===page?'aria-current="page"':"");
+  return btn("nav:"+s,`${icon(["home","table","approvals","tasks","bell","chart"][i],19)}<span>${label}</span>${n?`<span class="navcount ${i===2?"hot":""}">${n}</span>`:""}`,`navitem ${s===page?"active":""}`,s===page?'aria-current="page"':"");
  }).join("");
  const pins=new Set([...recent.map(id=>feed.byId.get(id)?.row),...feed.attention.map(i=>i.row),...state.rows].filter(r=>r?.ecnNumber));
  return `<div class="brand">${logo}<div class="logo">JARVIS</div><span class="version">7.0</span></div>${navs}
@@ -180,7 +181,7 @@ function queues({page,state,feed,filter}) {
  const controls=choices.map(([key,label])=>[key,`${label} · ${feed[key].length}`,"queue:"+key]);
  const hint=filter==="hold" ? t("Сопровождение приостановлено. Открой план, чтобы проверить условия возобновления.","Tracking is paused. Open a plan to check how to resume.") :
    t("Для каждой ECN показан следующий шаг. Открой план, чтобы проверить детали.","Each ECN shows its next step. Open the plan to review details.");
- const weekly=!approval && state.followupsEnabled?`<a class="button" href="/followups">${icon("bell",16)}${t("Еженедельные напоминания","Weekly follow-ups")}</a>`:"";
+ const weekly=!approval && state.followupsEnabled?`<a class="button" href="/?view=notifications">${icon("bell",16)}${t("Еженедельные напоминания","Weekly follow-ups")}</a>`:"";
  const tools=monitors(state).filter(([,href])=>href!=="/followups");
  return header(title()[page],approval?t("Проверь получателей или посмотри, кто ещё не ответил.","Review the recipients or see who has yet to respond."):hint,weekly)+
  `<div class="panel"><div class="panelHead wrap">${switcher(controls,filter)}</div>${feed[filter].map(line).join("")||empty()}</div>
