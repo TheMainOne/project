@@ -7,6 +7,7 @@ import { applyAnswers, channels, defaultStyle, emailDraft, styledQuestion, track
 import { conversationActions } from "./communication/conversations.js";
 import { conversationsFor } from "./communication/outcomes.js";
 import { policyMode } from "./core/policy-engine.js";
+import { createWeeklyFollowups } from "./communication/weekly.js";
 
 function operationKey(...parts) {
   // Keep the pre-upgrade operation ID so a previously sent reminder is never replayed.
@@ -75,7 +76,7 @@ function reviewReplies(row,topics,comments,options,assignments) {
   });
 }
 
-export function createFollowups({store,comments,config,reader,refresh,canAutoSend=()=>false,onDecision,classify = classifyHistory,now = Date.now}) {
+export function createFollowups({store,comments,config,reader,cell,refresh,canAutoSend=()=>false,onDecision,classify = classifyHistory,now = Date.now}) {
   let running = null, stopped = false, lastError = null, cooldown = 0;
   const failures = new Map();
   const shutdown = new AbortController();
@@ -84,6 +85,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
   const style=()=>config.jarvisCommunicationEnabled && config.followupEmail ? store.communication.style(config.followupEmail) : defaultStyle;
   const sendMode=()=>policyMode("followup.send",config);
   const intelligence=()=>policyMode("conversation.analyze",config)==="AUTO";
+  const weekly=createWeeklyFollowups({config,store,comments,cell,now,operationKey,changed,canAutoSend,stopped:()=>stopped});
 
   function visible(item) {
     if (store.followupHidden(item.sourceId,config.followupEmail)) return null;
@@ -119,7 +121,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     return items;
   }
 
-  function overview(rows,includeAudit = true,olderThanDays) {
+  function overview(rows,includeAudit = true,olderThanDays,weeklyEntries=[],ownPending) {
     const items = [], audit = [], waiting = [], awaitingRowIds=[],requests=[],answers=[],preferences=style();
     if (store.getMeta("commentsInitialized")) for (const row of rows) {
       const decisions=config.followupEmail && store.communication ? store.communication.decisions(row.id,config.followupEmail) : [];
@@ -134,10 +136,13 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
         waiting.push({ecn:row.ecnNumber,rowId:row.id,reason:ctx.problem || (failure?.basis===ctx.basis ? failure.message() : "")});
         continue;
       }
-      const tracked=config.jarvisCommunicationEnabled || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
+      const tracked=config.jarvisCommunicationEnabled || config.weeklyFollowups || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
       const topics=intelligence() && tracked.some(t=>t.status==="open") ? reviewReplies(row,tracked,ctx.data.comments,
         {conversationEnabled:true,now:now(),ownEmail:config.followupEmail},store.checklists?.assignmentsFor?.(row.id)) : tracked;
-      items.push(...openItems(row,ctx.basis,topics,preferences));
+      const scheduled=weekly.candidates(row,ctx,topics,group=>draftForThread(group,row.ecnNumber,preferences),ownPending);
+      weeklyEntries.push(...scheduled);
+      items.push(...openItems(row,ctx.basis,topics,preferences).filter(item=>
+        !scheduled.some(s=>s.enabled && s.sourceId===item.sourceId)));
       if (includeAudit && config.jarvisCommunicationEnabled) for (const topic of topics.filter(t=>t.status!=="resolved")) {
         requests.push({...topic,rowId:row.id,ecn:row.ecnNumber,due:new Date(topic.since+config.followupDays*DAY).toISOString()});
       }
@@ -147,6 +152,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       }
     }
     return {items:items.sort((a,b)=>a.due.localeCompare(b.due)),audit,waiting,running:Boolean(running),
+      ...(includeAudit && config.jarvisEnabled && config.weeklyFollowups!==undefined ? {weekly:weekly.report(weeklyEntries)} : {}),
       ...(olderThanDays===undefined ? {} : {awaitingRowIds}),
       ...(config.jarvisCommunicationEnabled ? {communication:true,requests:requests.sort((a,b)=>a.since-b.since),
         answers:answers.sort((a,b)=>b.version-a.version),style:preferences,sendMode:sendMode()} : {}),
@@ -176,7 +182,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       try {
         const signal = AbortSignal.any([shutdown.signal,AbortSignal.timeout(120_000)]);
         const raw = await classify({data:ctx.data,config:settings(),signal});
-        const topics = verifyTopics(raw,ctx.data,Boolean(config.jarvisCommunicationEnabled));
+        const topics = verifyTopics(raw,ctx.data,Boolean(config.jarvisCommunicationEnabled),Boolean(config.weeklyFollowups));
         if (!stopped && history(store.row(row.id))?.basis === ctx.basis) {
           store.saveFollowupAnalysis(row.id,config.followupEmail,ctx.basis,topics);
           failures.delete(row.id);
@@ -203,10 +209,12 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     const shouldAnalyze=config.openaiKey && (manual || (config.followupAiAuto && now()>=cooldown &&
       (!config.jarvisCommunicationEnabled || policyMode("communication.review",config)==="AUTO")));
     const shouldSend=!manual && sendMode()==="AUTO" && config.token && reader;
-    if (!shouldAnalyze && !shouldSend) return;
+    const shouldSchedule=!manual && reader && weekly.active();
+    if (!shouldAnalyze && !shouldSend && !shouldSchedule) return;
     if (manual) cooldown = 0;
     running = Promise.resolve().then(async()=>{
       if (shouldAnalyze) await analyze(manual);
+      if (shouldSchedule && weekly.active()) await sendWeekly();
       if (shouldSend) await sendDue();
     }).catch(error=>{
       lastError = ()=>error instanceof CommentRequestError ? error.message : tr("Сверка прервана. Проверь доступ к сервисам и локальной базе.","The review was interrupted. Check access to the services and local database.");
@@ -215,6 +223,8 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
   }
   const needsReview=(report,item)=>report.audit.some(t=>t.rowId===item.rowId && t.sourceId===item.sourceId && t.status==="uncertain");
   async function sendDue() {
+    // A per-request opt-out must not fall through to the old one-shot auto sender.
+    if (config.weeklyFollowups) return;
     const report=overview(store.readRows());
     for (const item of report.items) {
       if (stopped || store.getMeta("paused") || sendMode()!=="AUTO") break;
@@ -222,6 +232,51 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
           needsReview(report,item) || !canAutoSend(item)) continue;
       try {await act("automatic",{...item,text:item.draft});}
       catch (error) {if (error.status!==409) throw error;}
+    }
+  }
+  function scheduledFor(row,ownPending) {
+    const entries=[];
+    if (row && config.weeklyFollowups) overview([row],false,undefined,entries,ownPending);
+    return entries;
+  }
+  // A verified reply and its date alone do not justify another model call.
+  // Undo only those two known changes on a copy and compare the entire history.
+  function retainReview(row,item,result,snapshot) {
+    const current=store.row(row.id);
+    const after=history(current);
+    if (!after || after.problem || !after.data.comments.some(c=>c.id==="C"+result.commentId &&
+        c.own && c.reminder && c.thread===item.discussionId && c.text===item.draft)) return;
+    const copy={...current,
+      discussions:current.discussions.map(thread=>({...thread,comments:thread.comments.filter(c=>c.id!==result.commentId)})),
+      fields:current.fields.map(f=>f.columnId===snapshot.columnId && f.value===snapshot.nextValue ? {...f,value:snapshot.value} : f)};
+    const before=history(row);
+    if (!before || history(copy)?.basis!==before.basis) return;
+    const saved=store.followupAnalysis(row.id,config.followupEmail,before.basis);
+    if (saved) store.saveFollowupAnalysis(row.id,config.followupEmail,after.basis,saved);
+  }
+  async function sendWeekly() {
+    for (const row of store.readRows()) {
+      if (!weekly.active()) break;
+      for (const item of scheduledFor(row)) {
+        if (!weekly.due(item)) continue;
+        const currentItem=current=>scheduledFor(current,item.operationId).find(entry=>
+          entry.sourceId===item.sourceId && entry.version===item.version && weekly.due(entry));
+        const snapshot=await weekly.prepare(item,row);
+        if (!snapshot || !currentItem(store.row(row.id))) continue;
+        const checkPolicy=async()=>{
+          await config.operations?.assertOwner();
+          if (!weekly.due(item)) throw changed();
+        };
+        const result=await post({row,item,text:item.draft,automatic:true,weeklyDay:snapshot.day,currentItem,checkPolicy});
+        if (result.status==="sent" && result.discussionId===item.discussionId && result.commentId) {
+          const saved=await weekly.record(item,snapshot);
+          if (!saved) store.addEvent("weekly_date_error",tr("Напоминание отправлено. Проверь дату в Comment/Updates.",
+            "Reminder delivered. Check the date in Comment/Updates."),row.id);
+          if (refresh && (await refresh())?.summary) retainReview(row,item,result,snapshot);
+        }
+        // Any write invalidates this row's review. Recheck other requests after a new snapshot.
+        break;
+      }
     }
   }
   function communicationAction(action,input) {
@@ -255,6 +310,8 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
   function act(action,input,beforeWrite) {
     if (["answer","reopen","email-draft","preferences"].includes(action)) return communicationAction(action,input);
     const row = store.row(input?.rowId);
+    if (action==="weekly" || action==="weekly-link")
+      return weekly.configure(action,input,scheduledFor(row).find(entry=>entry.sourceId===input.sourceId));
     function currentItem(current) {
       const report=overview([current],action==="automatic");
       return report.items.find(i=>i.discussionId===input.discussionId && i.basis===input.basis && i.operationId===input.operationId &&
@@ -269,13 +326,16 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
     if (!["confirm","automatic"].includes(action)) throw changed();
     if (item.blocked) return comments.verify(row.id,item.operationId);
     function checkPolicy() {
-      if (action==="automatic" && (sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
+      if (action==="automatic" && (config.weeklyFollowups || sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
       if (config.jarvisCommunicationEnabled && (sendMode()==="DISABLED" || stopped || store.getMeta("paused")))
         throw new CommentRequestError(403,tr("Отправка напоминаний отключена или приостановлена.","Reminders are disabled or paused."));
     }
     checkPolicy();
     if (!config.token || !reader) throw new CommentRequestError(409,tr("Для отправки нужен доступ к обсуждениям Smartsheet.","Access to Smartsheet discussions is required to send a reminder."));
     if (!beforeWrite && input.text !== item.draft) throw changed();
+    return post({row,item,text:input.text,automatic:action==="automatic",currentItem,checkPolicy,beforeWrite});
+  }
+  function post({row,item,text,automatic,weeklyDay,currentItem,checkPolicy,beforeWrite}) {
     const expected = history(row).basis;
     function invalidate() {
       store.forgetFollowupAnalysis(row.id,config.followupEmail,expected);
@@ -283,7 +343,7 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
       if (refresh) Promise.resolve().then(refresh).catch(()=>{});
       throw changed();
     }
-    return comments.submit({operationId:item.operationId,rowId:row.id,discussionId:item.discussionId,text:input.text},
+    return comments.submit({operationId:item.operationId,rowId:row.id,discussionId:item.discussionId,text},
       async (liveRow,liveThread) => {
         if (String(liveRow.id)!==row.id || !row.modifiedAt || liveRow.modifiedAt!==row.modifiedAt) invalidate();
         const threads = await reader.readRowDiscussions(row.id);
@@ -294,14 +354,14 @@ export function createFollowups({store,comments,config,reader,refresh,canAutoSen
         const live = normalizeSheet({id:config.sheetId,columns,rows:[liveRow]}).rows[0];
         live.discussions = threads;
         if (history(live)?.basis!==expected) invalidate();
-        if (intelligence() && !currentItem(live)) throw changed();
+        if ((weeklyDay || intelligence()) && !currentItem(live)) throw changed();
         if(beforeWrite)await beforeWrite();
         else if (config.operations) await config.operations.refresh();
-        checkPolicy();
+        await checkPolicy();
         if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
         if (!currentItem(store.row(row.id))) throw changed();
-      },{followup:true,automatic:action==="automatic"});
+      },{followup:true,automatic,weeklyDay});
   }
   return {overview,list:rows=>overview(rows,false).items,act,start, idle:()=>running || Promise.resolve(),
     async close() { stopped=true;shutdown.abort();await running; }};

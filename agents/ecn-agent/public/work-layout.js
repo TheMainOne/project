@@ -180,9 +180,11 @@ function queues({page,state,feed,filter}) {
  const controls=choices.map(([key,label])=>[key,`${label} · ${feed[key].length}`,"queue:"+key]);
  const hint=filter==="hold" ? t("Сопровождение приостановлено. Открой план, чтобы проверить условия возобновления.","Tracking is paused. Open a plan to check how to resume.") :
    t("Для каждой ECN показан следующий шаг. Открой план, чтобы проверить детали.","Each ECN shows its next step. Open the plan to review details.");
- return header(title()[page],approval?t("Проверь получателей или посмотри, кто ещё не ответил.","Review the recipients or see who has yet to respond."):hint)+
+ const weekly=!approval && state.followupsEnabled?`<a class="button" href="/followups">${icon("bell",16)}${t("Еженедельные напоминания","Weekly follow-ups")}</a>`:"";
+ const tools=monitors(state).filter(([,href])=>href!=="/followups");
+ return header(title()[page],approval?t("Проверь получателей или посмотри, кто ещё не ответил.","Review the recipients or see who has yet to respond."):hint,weekly)+
  `<div class="panel"><div class="panelHead wrap">${switcher(controls,filter)}</div>${feed[filter].map(line).join("")||empty()}</div>
- <div class="row mt wrap">${links(approval?monitors(state).slice(0,1):monitors(state).slice(1))}</div>`;
+ <div class="row mt wrap">${links(approval?tools.slice(0,1):tools.slice(1))}</div>`;
 }
 function analytics({state}) {
  const rows=state.rows, stats=links(reports(state));

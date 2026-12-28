@@ -14,10 +14,22 @@
 <div id="language-switch" role="group" aria-label="Language"><button type="button" lang="en" title="English">EN</button><button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button></div>
   <a href="/">JARVIS</a> · <a href="/sheet">← К таблице ECN</a>
   <h1>Follow-up</h1>
-  <p id="settings"></p>
-  <button type="button" id="analyze" class="button" disabled>Сверить очередь с ИИ</button>
   <p id="sync" role="status"></p>
   <p id="message" role="status"></p>
+  <section id="weekly" aria-labelledby="weekly-title" hidden>
+    <div class="weekly-heading">
+      <h2 id="weekly-title"></h2>
+      <span id="weekly-mode"></span>
+      <a href="/jarvis/control" id="weekly-control"></a>
+      <a href="/followups" id="weekly-all" hidden></a>
+    </div>
+    <p id="weekly-summary"></p>
+    <input type="search" id="weekly-search" hidden>
+    <div id="weekly-items"></div>
+  </section>
+  <h2 id="review-title" hidden></h2>
+  <p id="settings"></p>
+  <button type="button" id="analyze" class="button" disabled>Сверить очередь с ИИ</button>
   <section id="communication" aria-label="Переписка" hidden></section>
   <h2 id="reminder-heading" hidden>Напоминания</h2>
   <section id="queue" aria-label="Напоминания к подтверждению"></section>

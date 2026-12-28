@@ -137,6 +137,7 @@ export function loadConfig() {
     telegram,
     openaiResponsesUrl: responsesEndpoint(env.OPENAI_RESPONSES_URL),
     followupAiAuto: followupAuto === "true",
+    weeklyFollowups: flag(env.ECN_WEEKLY_FOLLOWUPS,"ECN_WEEKLY_FOLLOWUPS"),
     sheetId: ECF_SHEET_ID,
     followupEmail: (env.ECN_FOLLOWUP_EMAIL || "").trim().toLowerCase(),
     followupDays: integerSetting(env.ECN_FOLLOWUP_DAYS, 7, 1, 365, "ECN_FOLLOWUP_DAYS"),

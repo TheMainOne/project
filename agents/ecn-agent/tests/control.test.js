@@ -94,6 +94,45 @@ test("control panel exposes bilingual preferences, usage, learning and recent er
   }
 });
 
+test("weekly follow-ups have an independent live switch and explain automatic replies in both languages",async t=>{
+  const {config,read,post,store}=await panel(t,{weeklyFollowups:true,jarvisActionsEnabled:false});
+  assert.equal(config.weeklyFollowups,true);
+  for (const language of ["ru","en"]) {
+    store.setLanguage(language);
+    const data=await read();
+    const field=setting(data,"weeklyFollowups");
+    assert.equal(field.group,"actions");
+    assert.equal(field.risk,true);
+    assert.deepEqual(field.options,["disabled","auto"]);
+    assert.equal(field.defaultValue,"auto");
+    assert.equal(field.value,"auto");
+    assert.equal(field.locked,"");
+    assert.match(field.label,language==="ru" ? /Еженедельные/ : /Weekly/);
+    assert.match(field.description,language==="ru" ? /понедельникам.*09:00.*Нью-Йорку.*существующие.*7 дней/ : /Mondays.*09:00.*New York.*existing.*7 days/);
+    assert.match(field.description,/Comment\/Updates/);
+    assert.equal(setting(data,"followup").value,"disabled");
+  }
+  assert.equal((await post(save({weeklyFollowups:"confirm"}))).status,422);
+  assert.equal((await post(save({weeklyFollowups:"disabled"}))).status,200);
+  assert.equal(config.weeklyFollowups,false);
+  assert.equal((await post(save({weeklyFollowups:"auto"},1))).status,200);
+  assert.equal(config.weeklyFollowups,true);
+  assert.equal(config.jarvisFollowupSendMode,"disabled");
+});
+
+test("weekly follow-ups stay locked without all three local permissions",async t=>{
+  for (const overrides of [{weeklyFollowups:false},{weeklyFollowups:"true"},
+    {weeklyFollowups:true,token:""},{weeklyFollowups:true,followupEmail:""}]) {
+    const {config,read,post}=await panel(t,overrides);
+    const field=setting(await read(),"weeklyFollowups");
+    assert.deepEqual(field.options,["disabled"]);
+    assert.ok(field.locked);
+    assert.equal(field.value,"disabled");
+    assert.equal(config.weeklyFollowups,false);
+    assert.equal((await post(save({weeklyFollowups:"auto"}))).status,403);
+  }
+});
+
 test("only a confirmed, strictly typed local request can change settings; concurrent saves conflict atomically",async t=>{
   const {post,get,read}=await panel(t);
   const valid=save({dailyLimit:9});
@@ -185,13 +224,13 @@ test("operations projections share settings and presence but cannot elevate loca
       async deviceStatus(info){if (info) devices.set(info.id,info);return [...devices.values()];},
     };
   }
-  const a=await panel(t,{operations:operations(),jarvisFollowupSendMode:"auto"},"Office",()=>time);
+  const a=await panel(t,{operations:operations(),jarvisFollowupSendMode:"auto",weeklyFollowups:true},"Office",()=>time);
   const b=await panel(t,{operations:operations(),autoNumber:false,openaiKey:"",jarvisActionsEnabled:false,
     jarvisApprovalRemindersEnabled:false,jarvisArchiveEnabled:false,jarvisLearningEnabled:false},"Home",()=>time);
   a.control.start();
   b.control.start();
   const changes={numbering:"auto",routing:"numbered",chat:"ai",actions:"confirm",reminders:"confirm",followup:"auto",
-    learning:"advisory",archive:"manual",dailyLimit:12};
+    weeklyFollowups:"auto",learning:"advisory",archive:"manual",dailyLimit:12};
   assert.equal((await a.post(save(changes))).status,200);
   assert.equal((await b.post(save({dailyLimit:20}))).status,409);
   const data=await b.read();
@@ -201,7 +240,7 @@ test("operations projections share settings and presence but cannot elevate loca
   assert.equal(b.config.jarvisPreparationMode,"manual");
   assert.equal(b.config.jarvisChatAiEnabled,false);
   assert.equal(setting(data,"chat").value,"local");
-  for (const key of ["numbering","actions","reminders","followup","learning","archive"]) {
+  for (const key of ["numbering","actions","reminders","followup","weeklyFollowups","learning","archive"]) {
     const field=setting(data,key);
     assert.ok(field.locked);
     assert.equal(field.override,changes[key]);

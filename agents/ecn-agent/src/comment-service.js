@@ -164,7 +164,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     verify,
     followupIds,
     approvalReminders,
-    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder} = {}) {
+    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay} = {}) {
       const input = validateComment(value);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         rowId: input.rowId, discussionId: input.discussionId, text: input.text,
@@ -201,6 +201,9 @@ export function createCommentService({ filename, operations, sheetId, store, wri
           const beforePost = followup ? async (liveRow,liveThread) => {
             await beforeReply(liveRow,liveThread);
             pending.followup.startedAt = Date.now();
+            // Distinguish a rejected preflight (no POST) from an attempted
+            // delivery. Persist the date before the first possible write.
+            if (weeklyDay && automatic) pending.weeklyDay=weeklyDay;
             save(pending);
           } : beforeReply;
           const result = await writer.postComment(input, async receipt => {
@@ -214,7 +217,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
             save(pending);
             try {
               const receipt=await writer.verifyComment(pending);
-              operation=save({...pending,...receipt,status:"sent"});
+              operation=save({...pending,...receipt,status:"sent",...(weeklyDay ? {deliveredAt:new Date().toISOString()} : {})});
             } catch {
               operation=save({...pending,status:"uncertain",error:"Smartsheet принял запрос. Для подтверждения автоотправки нужна повторная сверка."});
             }

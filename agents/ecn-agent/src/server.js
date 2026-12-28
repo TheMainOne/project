@@ -1,4 +1,5 @@
 import { createFollowups } from "./followups.js";
+import { createFollowupCell } from "./communication/followup-cell.js";
 import { createApprovals } from "./approvals.js";
 import { createApprovalMonitor } from "./approval-monitor/service.js";
 import { createArchiveService } from "./archive/service.js";
@@ -128,6 +129,7 @@ try {
   reviews = createReviewService({ config, store, reader });
   if (config.jarvisSapPlanEnabled) sap=createSapService({config,store,reader});
   followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite(),
+    cell:createFollowupCell({config,reader,runExclusive}),
     canAutoSend:item=>Boolean(jarvis?.actions?.canAutoFollowup(item)),
     onDecision:rowId=>{jarvis?.actions?.refreshFollowups(rowId);telegram?.snapshotSaved?.();} });
   let learning;

@@ -29,6 +29,7 @@ function catalog(base) {
   const chat=base.jarvisChatEnabled!==false;
   const chatAi=hasAi && base.jarvisChatAiEnabled!==false;
   const followup=Boolean(base.jarvisCommunicationEnabled && base.jarvisActionsEnabled && base.followupEmail);
+  const weeklyFollowups=Boolean(base.weeklyFollowups===true && base.token && base.followupEmail);
   const dispatch=base.jarvisFollowupSendMode || "confirm";
   const reminder=Boolean(base.jarvisApprovalMonitorEnabled && base.jarvisApprovalRemindersEnabled);
   return {
@@ -152,6 +153,13 @@ function catalog(base) {
       initial:followup ? dispatch : "disabled",
       locked:(!followup || dispatch==="disabled") && installed("JARVIS_COMMUNICATION_ENABLED + JARVIS_ACTIONS_ENABLED + ECN_FOLLOWUP_EMAIL + JARVIS_FOLLOWUP_SEND_MODE"),
     },
+    weeklyFollowups:{
+      group:"actions",risk:true,label:text("Еженедельные напоминания исполнителям","Weekly follow-ups"),
+      description:text("По понедельникам с 09:00 по Нью-Йорку автоматически напоминать об открытых запросах координатора, включая уже существующие. Если с запроса или последнего напоминания прошло минимум 7 дней и в Comment/Updates найдена точная или подтверждённая вручную запись, отправить ответ в обсуждение и добавить дату к записи.",
+        "On Mondays from 09:00 New York time, automatically follow up on open coordinator requests, including existing ones. Post a reply and add the date only if at least 7 days have passed since the request or last reminder and the entry in Comment/Updates is an exact or manually confirmed match."),
+      options:weeklyFollowups ? ["disabled","auto"] : disabled,initial:weeklyFollowups ? "auto" : "disabled",
+      locked:!weeklyFollowups && installed("ECN_WEEKLY_FOLLOWUPS=true + SMARTSHEET_API_TOKEN + ECN_FOLLOWUP_EMAIL"),
+    },
     dailyLimit:{
       group:"limits",label:text("Лимит на день","Daily limit"),description:text("Фоновые запросы JARVIS и разбор из карточки ECN с 00:00 UTC.","JARVIS background requests and ECN card analyses since 00:00 UTC."),
       min:0,max:1000,initial:base.jarvisDailyLimit ?? 5,
@@ -192,6 +200,7 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
     jarvisImplementationMonitorEnabled:["implementationMonitoring","auto"],
     jarvisConversationIntelligenceEnabled:["conversationIntelligence","auto"],
     jarvisArchiveEnabled:["archive","manual"],jarvisActionsEnabled:["actions","confirm"],jarvisFollowupSendMode:["followup"],
+    weeklyFollowups:["weeklyFollowups","auto"],
     jarvisLearningEnabled:["learning","advisory"],jarvisProactiveEnabled:["proactive","advisory"],jarvisChatAiEnabled:["chat","ai"],
     jarvisDailyLimit:["dailyLimit"],jarvisMonthlyLimit:["monthlyLimit"],
   };

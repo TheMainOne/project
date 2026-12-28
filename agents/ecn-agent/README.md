@@ -35,6 +35,17 @@ After updating, restart the agent once and open [Home](http://127.0.0.1:4310/). 
 
 The greeting uses `ECN_DISPLAY_NAME` or the first and last name in `ECN_FOLLOWUP_EMAIL`. The browser remembers the last three ECNs opened for quick access.
 
+## Weekly follow-ups
+
+Open **My tasks → [Weekly follow-ups](http://127.0.0.1:4310/followups)** to see the original request, draft, next delivery and holds. Use **Turn off** for a specific request or **Weekly follow-ups** in the [Control Panel](http://127.0.0.1:4310/jarvis/control) for the whole schedule.
+
+To authorize automatic replies for **existing and new** open requests, set `ECN_WEEKLY_FOLLOWUPS=true` in `.env` and restart JARVIS. The default is off. Set `JARVIS_ENABLED=true`, your Smartsheet account address in `ECN_FOLLOWUP_EMAIL` and a `SMARTSHEET_API_TOKEN` with permission to reply and edit `Comment/Updates`. For unattended AI review, set `OPENAI_API_KEY` and `ECN_FOLLOWUP_AI_AUTO=true`. Background reviews use the shared AI allowance. Weekly delivery has its own permission. Approval Monitoring reminders still require individual confirmation.
+
+- Keep the agent running and monitoring active. On Mondays from 09:00 New York time, each sync checks your unanswered questions and assignments with explicit `@email` recipients. At least seven days must have passed since the latest request, edit or reminder. Dates entered by hand count. A missed Monday waits until the next Monday.
+- JARVIS rechecks the row and conversations. Delivery pauses if someone replied, the recipient is unclear or the agent cannot match exactly one log entry. Check **Needs attention** and reconcile the date, recipient and original text in Smartsheet.
+- If your latest follow-up used different wording, choose **Match a Comment/Updates entry** and verify the dated entry before linking it. Only entries with the same recipients are offered. A link does not post immediately. It applies on the next eligible check, survives added dates and stops working if the linked text changes.
+- After verifying a new reply in the original thread, JARVIS adds only the date to the existing entry, for example `12/07/26 & 12/14/26 - @name@example.com Has the customer signed?`. If delivery or the date update is uncertain, check the discussion first. For a confirmed reply with a missing date, add that date to the existing entry. The agent keeps the receipt across restarts to prevent a duplicate.
+
 ## Update an existing installation
 
 1. Stop the running agent with Ctrl+C in its terminal.
@@ -185,7 +196,7 @@ These rules suggest departments only. Existing case corrections take priority. Y
 Open [Assistant](http://127.0.0.1:4310/jarvis/proactive) from the sheet or Command Center. The banner links to the highest-priority active alert. The inbox uses the latest synchronized ECNs, discussions, file metadata and tasks. It highlights delayed or declined approvals, status mismatches, questions addressed to you, follow-ups, missing attachments, intake, overdue tasks and possible closure checks. Personal conversation alerts use `ECN_FOLLOWUP_EMAIL`.
 
 - Review the evidence and open the relevant row, task or approval. Snooze an alert for 4, 24 or 72 hours, dismiss it until the evidence changes, or restore it.
-- If someone requested a document and a file appeared later, check the file yourself. Its timing does not prove it resolves the request. A contextual reminder can be reviewed when Approval Monitoring permits it. The agent checks the recipient, discussion and relevant attachment metadata again before posting. Reminders always require individual confirmation.
+- If someone requested a document and a file appeared later, check the file yourself. Its timing does not prove it resolves the request. A contextual reminder can be reviewed when Approval Monitoring permits it. The agent checks the recipient, discussion and relevant attachment metadata again before posting. Each Approval Monitoring reminder requires individual confirmation.
 - The inbox uses no additional AI calls and sends nothing on its own. A stale or incomplete snapshot blocks contextual drafts. Manage alerts in Control Panel or set `JARVIS_PROACTIVE_ENABLED=false`. With shared operations in MongoDB, decisions about alerts and learning use the existing operations store.
 
 ## JARVIS Control Panel
@@ -206,7 +217,7 @@ Switching languages preserves ECN data, original comments, citations, manual cor
 
 ## JARVIS Chat
 
-Open [JARVIS Chat](http://127.0.0.1:4310/jarvis/chat) from the grid or Command Center. Open it from a row or task to ask about that ECN. Try “Which approvals are overdue in Engineering?”, “What about Quality?” and “Prepare reminders.” Review each eligible draft in Approval Monitoring. Only the existing explicit confirmation flow can send a reminder. Chat cannot update Smartsheet.
+Open [JARVIS Chat](http://127.0.0.1:4310/jarvis/chat) from the grid or Command Center. Open it from a row or task to ask about that ECN. Try “Which approvals are overdue in Engineering?”, “What about Quality?” and “Prepare reminders.” Review and confirm each eligible draft in Approval Monitoring before sending. Chat cannot update Smartsheet.
 
 The agent uses the latest saved sheet snapshot and previously analyzed archive cases. Check the snapshot time and source links. Item history uses the creation date on the current sheet and completion date in the archive. Attachment search lists files without reading their contents. Closure suggestions still require checking implementation, SAP work and customer notification.
 
