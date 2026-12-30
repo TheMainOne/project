@@ -16,6 +16,7 @@ import {
 } from "./model.js";
 
 const leaseDuration = 45_000;
+const transactionWindowMs = 20_000;
 const roles = new Set(["monitor", "analysis", "preparation", "telegram", "workflow"]);
 const corrupt = () => new OperationalError(503, "Нарушена целостность рабочего хранилища MongoDB.");
 
@@ -130,6 +131,12 @@ export function operationRepository(client, db, sheet) {
     return filter;
   }
   async function commit({ dataset, family, revision, changes, leases = [] }) {
+    // Driver 7.8+ ignores timeoutMS. Share a deadline across callback retries
+    // and batches, then bound the server's commit phase separately.
+    const deadline = performance.now() + transactionWindowMs;
+    function checkDeadline() {
+      if (performance.now() >= deadline) throw unavailable();
+    }
     const rev = revision + 1;
     const docs = [];
     for (const change of changes) docs.push(await encode(dataset, family, change, rev));
@@ -138,10 +145,12 @@ export function operationRepository(client, db, sheet) {
     try {
       await session.withTransaction(
         async () => {
+          checkDeadline();
           const filter = guard({ _id: sheet, dataset, [field]: revision }, leases);
           const ok = await control.updateOne(filter, { $inc: { [field]: 1 } }, { session });
           if (!ok.matchedCount) throw changed();
           for (let at = 0; at < docs.length; at += 300) {
+            checkDeadline();
             await collection(family).bulkWrite(
               docs.slice(at, at + 300).map(doc => ({
                 replaceOne: { filter: { _id: doc._id }, replacement: doc, upsert: true },
@@ -149,8 +158,9 @@ export function operationRepository(client, db, sheet) {
               { session },
             );
           }
+          checkDeadline();
         },
-        { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, timeoutMS: 20000 },
+        { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, maxCommitTimeMS: transactionWindowMs },
       );
     } catch (error) {
       if (error.code === 11000) throw changed();

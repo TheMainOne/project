@@ -7,6 +7,7 @@ import { openNumberingStore } from "../src/numbering-store.js";
 import { openStore } from "../src/store.js";
 import { emptyTables, families, recordKey, changed } from "../src/operations/model.js";
 import { createProjection } from "../src/operations/projection.js";
+import { operationRepository } from "../src/operations/repository.js";
 import {
   mergeOperational,
   validate,
@@ -28,6 +29,44 @@ function journal(t) {
     sheetId: SHEET_ID,
   };
 }
+
+test("MongoDB retries share one deadline and an expired batch cannot enter commit", async t => {
+  let time = 0;
+  t.mock.method(performance, "now", () => time);
+  const changes = Array.from({ length: 301 }, (_, i) => ({ table: "meta", key: String(i), row: null }));
+  for (const delay of ["none", "retry", "first batch", "last batch"]) {
+    let revisions = 0, batches = 0, committed = false, ended = false;
+    const session = {
+      async withTransaction(work, options) {
+        assert.equal(options.maxCommitTimeMS, 20_000);
+        assert.equal(options.writeConcern.w, "majority");
+        assert.equal(options.readConcern.level, "snapshot");
+        await work();
+        if (delay === "retry") {
+          time += 20_000;
+          await work();
+        }
+        committed = true;
+      },
+      async endSession() { ended = true; },
+    };
+    const collection = {
+      async updateOne() { revisions++; return { matchedCount: 1 }; },
+      async bulkWrite() {
+        batches++;
+        if (delay === (batches === 1 ? "first batch" : "last batch")) time += 20_000;
+      },
+    };
+    const repo = operationRepository({ startSession: () => session }, { collection: () => collection }, SHEET_ID);
+    const result = repo.commit({ dataset: "sample", family: "main", revision: 3, changes });
+    if (delay === "none") assert.equal(await result, 4);
+    else await assert.rejects(result, { status: 503 });
+    assert.equal(revisions, 1);
+    assert.equal(batches, delay === "first batch" ? 1 : 2);
+    assert.equal(committed, delay === "none");
+    assert.equal(ended, true);
+  }
+});
 
 test("an unacknowledged numbering transaction rolls back both the counter and assignment", t => {
   let fail = false;

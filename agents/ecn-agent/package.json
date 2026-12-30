@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@kenjiuno/msgreader": "1.29.0",
-    "mongodb": "^6.20.0",
+    "mongodb": "7.10.1",
     "postal-mime": "4.3.0"
   }
 }
