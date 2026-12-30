@@ -21,6 +21,7 @@ import complianceSuppliersRouter from "./extensions/sf-compliance/api/compliance
 import complianceRouter from "./extensions/sf-compliance/api/compliance.js";
 import complianceExtRouter from "./extensions/api/complianceExt.js";
 import ecnExtRouter from "./extensions/api/ecnExt.js";
+import { createJarvisRouter } from "./api/jarvis.js";
 import complianceDocumentsRouter from "./extensions/api/complianceDocuments.js";
 import complianceAssertionsRouter from "./extensions/api/complianceAssertions.js";
 import complianceCoverageRouter from "./extensions/api/complianceCoverage.js";
@@ -85,6 +86,8 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.set('trust proxy', true);
+// Private site, with its own session, request parser and origin checks.
+app.use("/api/jarvis", createJarvisRouter({ getClient: () => mongoose.connection.getClient() }));
 app.use(morgan("tiny", {
   skip: (req) => req.originalUrl.startsWith("/api/telemetry"),
 }));

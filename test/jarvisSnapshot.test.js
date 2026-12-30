@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ECF_SHEET_ID } from "../agents/ecn-agent/src/config.js";
+import { commentVerification } from "../agents/ecn-agent/src/smartsheet-write.js";
+import { createDashboardReader, dashboardData, serverHealth } from "../services/jarvisSnapshot.js";
+
+const at = "2026-07-06T14:00:00.000Z";
+const now = Date.parse(at);
+const meta = (key, value) => ({ key, value: JSON.stringify(value) });
+const row = (id, extra = {}) => ({ id, snapshot: JSON.stringify({ id, status: "Initial Review", ...extra }) });
+const tables = overrides => ({ meta: [], rows: [], runs: [], events: [], comment_operations: [], ...overrides });
+
+test("schedule follows New York weekdays and DST with an exclusive 18:00 cutoff", () => {
+  for (const [date, opening] of [["2026-03-06", 13], ["2026-03-09", 12], ["2026-11-02", 13]]) {
+    const start = Date.parse(date + "T" + opening + ":00:00Z");
+    const end = start + 10 * 3600000;
+    assert.equal(serverHealth(start - 1, null, {}).state, "off_hours");
+    assert.equal(serverHealth(start, null, {}).state, "offline");
+    assert.equal(serverHealth(end - 1, null, {}).scheduled, true);
+    assert.equal(serverHealth(end, null, {}).state, "off_hours");
+  }
+  for (const date of ["2026-03-07", "2026-03-08"])
+    assert.equal(serverHealth(Date.parse(date + "T16:00:00Z"), null, {}).state, "off_hours");
+});
+
+test("health distinguishes an expired heartbeat from a stale sync or a paused worker", () => {
+  const device = { monitorState: "watching", lastSeenAt: at };
+  const fresh = { lastSyncAt: at };
+  assert.equal(serverHealth(now + 180000, device, fresh).state, "offline");
+  assert.equal(serverHealth(now, device, { lastSyncAt: new Date(now - 420000).toISOString() }).state, "stale");
+  assert.equal(serverHealth(now, device, { paused: true }).state, "paused");
+  assert.equal(serverHealth(now, { ...device, monitorState: "error" }, fresh).state, "error");
+});
+
+test("dashboard counts checks by local date and discloses only selected ECN fields", () => {
+  const { snapshot, details } = dashboardData(tables({
+    meta: [meta("sheet", { permalink: "https://app.smartsheet.com/sheets/demo?token=PRIVATE" }), meta("other", "PRIVATE")],
+    rows: [row("1", { description: "detail only", fields: [{ title: "Customer", value: "Sample" },
+      { title: "Other", value: "PRIVATE" }], attachments: [{ name: "doc.pdf", url: "PRIVATE" }] }),
+      row("2", { ecnNumber: "20260706-01" })],
+    runs: [
+      { finished_at: "2026-07-06T03:59:59Z", status: "success", detail: '{"added":50}' },
+      { finished_at: "2026-07-06T04:00:00Z", status: "success", detail: '{"added":1,"changed":3}' },
+      { finished_at: at, status: "error", detail: "PRIVATE" },
+    ],
+    events: Array(2).fill({ at, row_id: "2", kind: "numbering_assigned", message: "PRIVATE" }),
+  }), now);
+  assert.deepEqual(snapshot.daily, { checks: 2, failed: 1, added: 1, changed: 3, numbered: 1, sent: 0 });
+  assert.equal(snapshot.sheetUrl, "https://app.smartsheet.com/sheets/demo");
+  assert.equal(snapshot.rows.find(r => r.id === "1").customer, "Sample");
+  assert.deepEqual(snapshot.rows.filter(r => r.pendingNumber).map(r => r.id), ["1"]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE|detail only|doc\.pdf/);
+  assert.equal(details.get("1").description, "detail only");
+  assert.doesNotMatch(JSON.stringify([...details]), /PRIVATE/);
+});
+
+test("only confirmed reminder receipts count, and only matching verified text is shown", () => {
+  const text = "@demo@example.test please review";
+  const operation = (id, more = {}, sheet = ECF_SHEET_ID) => ({
+    id, sheet_id: sheet, row_id: "1", result: JSON.stringify({
+      id, rowId: "1", status: "sent", createdAt: at, discussionId: "2", commentId: "3",
+      followup: { threadId: "2" }, expected: commentVerification({ text }), ...more,
+    }),
+  });
+  const { snapshot } = dashboardData(tables({
+    rows: [row("1", { discussions: [{ id: "2", comments: [{ id: "3", createdAt: at, text }] }] })],
+    comment_operations: [
+      operation("weekly", { weeklyDay: "2026-07-06" }), operation("missing", { commentId: null }),
+      operation("wrong-thread", { discussionId: "4" }), operation("other-sheet", {}, "99"),
+      operation("bad-id", { rowId: "99" }), operation("changed", { expected: { textHash: "unverified" } }),
+    ],
+  }), now);
+  assert.equal(snapshot.reminders.length, 4);
+  assert.equal(snapshot.daily.sent, 2);
+  assert.equal(snapshot.reminders.filter(r => r.status === "uncertain").length, 2);
+  assert.deepEqual(snapshot.reminders.filter(r => r.text).map(r => [r.kind, r.text]), [["weekly", text]]);
+});
+
+test("reader scopes queries to the active dataset, refreshing heartbeat independently of cached rows", async () => {
+  const worker = { name: "host", lastSeenAt: at, monitorState: "watching" };
+  const head = { format: 1, dataset: "a", revisions: { main: 1 },
+    devices: { laptop: { ...worker, name: "laptop" }, server: worker } };
+  let time = now, reads = 0, sessions = 0;
+  const db = { collection(name) {
+    if (name === "ecn_control") return { findOne(query, options) {
+      assert.deepEqual(query, { _id: ECF_SHEET_ID });
+      assert.ok(options.session.snapshot);
+      return head;
+    } };
+    assert.equal(name, "ecn_operations");
+    return { find(query, options) {
+      assert.ok(options.session.snapshot);
+      assert.equal(query.dataset, head.dataset);
+      assert.equal(query.deleted, false);
+      assert.ok(query.$or.some(q => q.table === "comment_operations" && q["row.sheet_id"] === ECF_SHEET_ID));
+      return [{ table: "meta", row: meta("lastSyncAt", at) }, { table: "rows", row: row(String(++reads)) }];
+    } };
+  } };
+  const client = { db: () => db, startSession: options => ({ ...options, endSession() { sessions++; } }) };
+  const read = createDashboardReader({ getClient: () => client, deviceName: "host", now: () => time });
+  const [first, concurrent] = await Promise.all([read(), read()]);
+  assert.equal(first.snapshot.state, "watching");
+  assert.equal(concurrent.snapshot.rows[0].id, "1");
+  time += 181000;
+  assert.equal((await read()).snapshot.state, "offline");
+  worker.lastSeenAt = new Date(time).toISOString();
+  assert.equal((await read()).snapshot.state, "watching");
+  assert.equal(reads, 1);
+  head.revisions.main++;
+  assert.equal((await read()).snapshot.rows[0].id, "2");
+  head.dataset = "b";
+  assert.equal((await read()).snapshot.rows[0].id, "3");
+  time = Date.parse("2026-07-07T04:00:00Z");
+  assert.equal((await read()).snapshot.rows[0].id, "4");
+  head.dataset = null;
+  await assert.rejects(read(), /dataset/);
+  assert.equal(sessions, 7);
+});
