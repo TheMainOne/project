@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
-import { ECF_SHEET_ID } from "../agents/ecn-agent/src/config.js";
+import { ECF_SHEET_ID } from "../agents/ecn-agent/src/sheet-ids.js";
 import { isNumberingCandidate } from "../agents/ecn-agent/src/numbering-rules.js";
 import { commentVerification } from "../agents/ecn-agent/src/smartsheet-write.js";
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ECF_SHEET_ID } from "../agents/ecn-agent/src/config.js";
+import { ECF_SHEET_ID } from "../agents/ecn-agent/src/sheet-ids.js";
 import { commentVerification } from "../agents/ecn-agent/src/smartsheet-write.js";
 import { createDashboardReader, dashboardData, serverHealth } from "../services/jarvisSnapshot.js";
 

@@ -2,11 +2,10 @@ import { readFileSync } from "node:fs";
 import { monitorSettings } from "./approval-monitor/clock.js";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { ECF_SHEET_ID, ECN_ARCHIVE_SHEET_ID, ECN_ARCHIVE_NUMBER_COLUMN_ID } from "./sheet-ids.js";
 
 export const projectDirectory = fileURLToPath(new URL("../", import.meta.url));
-export const ECF_SHEET_ID = "5485143814104964";
-export const ECN_ARCHIVE_SHEET_ID = "6439007336484740";
-export const ECN_ARCHIVE_NUMBER_COLUMN_ID = "8114644527042436";
+export { ECF_SHEET_ID, ECN_ARCHIVE_SHEET_ID, ECN_ARCHIVE_NUMBER_COLUMN_ID };
 
 function integerSetting(value, fallback, minimum, maximum, name) {
   const number = value === undefined || value === "" ? fallback : Number(value);
