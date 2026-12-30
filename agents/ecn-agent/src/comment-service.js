@@ -186,7 +186,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     approvalReminders,
     notificationHistory,
     recordWeeklyDate,
-    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay,sourceId,linked} = {}) {
+    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay,sourceId,linked,templates,confirmedRecipients} = {}) {
       const input = validateComment(value);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         rowId: input.rowId, discussionId: input.discussionId, text: input.text,
@@ -208,7 +208,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
       const pending = { id: input.operationId, rowId: input.rowId, status: "pending", createdAt: new Date().toISOString(),
         expected: commentVerification(input) };
       if (approvalReminder) pending.approvalReminder=approvalReminder;
-      if (approvalReminder || followup) pending.notification=notificationMetadata(row,input,{sourceId,linked,weeklyDay});
+      if (approvalReminder || followup) pending.notification=notificationMetadata(row,input,{sourceId,linked,weeklyDay,templates,confirmedRecipients});
       if (followup) {
         const thread = row.discussions.find(t=>t.id===input.discussionId);
         pending.followup = {threadId:thread.id, automatic, previousMatches:thread.comments.filter(c=>c.text===input.text).map(c=>c.id)};

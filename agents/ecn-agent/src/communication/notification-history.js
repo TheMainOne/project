@@ -8,7 +8,25 @@ export function operationKey(...parts) {
   return [h.slice(0,8), h.slice(8,12), "4"+h.slice(13,16), "8"+h.slice(17,20), h.slice(20,32)].join("-");
 }
 
-export function weeklyMessage(recipients) {
+const questions={
+  drawings:"Could you please share an update on the drawings?",
+  drawingSignoff:"Has the customer signed off on the drawings?",
+  packagingSpec:"Could you please share an update on the packaging specification?",
+  purchasing:"Could you please share the status of the Purchasing review?",
+  planning:"Could you please share the status of the Planning review?",
+  pricing:"Could you please share an update on pricing?",
+  customerNotification:"Could you please share an update on the customer notification?",
+  sap:"Could you please share an update on the SAP work?",
+  costRoll:"Could you please share an update on the cost roll?",
+  purchasingPlanning:"Could you please share the status of the Planning and Purchasing reviews?",
+};
+
+export function weeklyMessage(recipients,templates=[]) {
+  if (!recipients.length) return "";
+  if (templates.length===recipients.length && templates.some(key=>Object.hasOwn(questions,key))) {
+    return recipients.map((email,i)=>"@"+email+" "+(Object.hasOwn(questions,templates[i])
+      ? questions[templates[i]] : "Could you please share an update on my request above?")).join("\n");
+  }
   return recipients.map(email=>"@"+email).join(" ")+" Just following up on my request above. Could you please share an update?";
 }
 
@@ -18,9 +36,11 @@ function recipientsOf(text) {
 
 // The journal already stores a digest of the posted body. Keep references for
 // the history view without duplicating discussion contents or attached files.
-export function notificationMetadata(row,input,{sourceId,linked,weeklyDay}) {
+export function notificationMetadata(row,input,{sourceId,linked,weeklyDay,templates,confirmedRecipients}) {
   const meta={ecn:row.ecnNumber || "",recipients:recipientsOf(input.text)};
   if (weeklyDay) meta.weekly=true;
+  if (weeklyDay && templates?.length) meta.templates=templates;
+  if (weeklyDay && confirmedRecipients?.length) meta.confirmedRecipients=confirmedRecipients;
   const thread=row.discussions?.find(t=>t.id===input.discussionId);
   const source=sourceId && thread?.comments?.find(c=>c.id===sourceId);
   if (source) {
@@ -51,14 +71,15 @@ function sourceIndex(sheetId,row,thread,operations) {
   return index;
 }
 
-function logged(op,row,source,recipients) {
+function logged(op,row,source) {
   if (!op.weeklyDay || op.status!=="sent") return null;
   const proof=op.notification?.dateLogged;
   if (proof===true) return true;
   const logs=row?.fields?.filter(f=>/^comment\s*\/\s*updates$/i.test(f.title.trim()));
   if (source && logs?.length===1) {
     const plan=planFollowupDate({value:logs[0].value,original:source.text,sourceAt:source.createdAt,
-      recipients,date:op.weeklyDay,linked:op.notification?.linked});
+      recipients:recipientsOf(source.text),confirmedRecipients:op.notification?.confirmedRecipients,
+      date:op.weeklyDay,linked:op.notification?.linked});
     if (plan.status==="already") return true;
     if (plan.status==="append") return false;
   }
@@ -103,7 +124,7 @@ export function notificationEntries(sheetId,operations,store) {
       // Older receipts lack recipient metadata. The original request is a
       // candidate only: require a digest match on the entire sent message.
       const addresses=meta?.recipients || (source ? recipientsOf(source.text).sort() : []);
-      const template=weeklyMessage(addresses);
+      const template=weeklyMessage(addresses,meta?.templates);
       if (addresses.length && matches(template)) text=template;
     }
     const recipients=text ? recipientsOf(text) : meta?.recipients || [];
@@ -111,7 +132,7 @@ export function notificationEntries(sheetId,operations,store) {
       commentId:op.commentId || null,kind,status,at:timestamp(comment?.createdAt,op.deliveredAt,op.createdAt),
       recipients,text,sourceId:meta?.sourceId || source?.id || null,original:source?.text || "",
       department:op.approvalReminder?.department || "",error:op.error || "",
-      dateLogged:confirmed ? logged(op,row,source,recipients) : null,automatic:op.followup?.automatic===true});
+      dateLogged:confirmed ? logged(op,row,source) : null,automatic:op.followup?.automatic===true});
   }
   return entries.sort((a,b)=>b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }

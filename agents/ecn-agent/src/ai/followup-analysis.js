@@ -75,10 +75,13 @@ const instructions = (communication,weekly) => [
   "Group by underlying deliverable, item, addressee and approval stage, not wording, thread or question marks. Put all owner comment IDs that ask or repeat the same outstanding request in one topic even if the wording changes or the conversation moves. A bare 'any news?' inherits its context when clear. A later repeated request supersedes older ones. Reopened or contradicted answers need fresh evidence.",
   "Match substantive replies from ANY discussion to the issue they answer, even if the reply was independently posted. An answer to the last of ten repeated questions resolves all ten. For approvals verify the requested reviewer or department and the applicable stage: a different person saying Approved in another thread can relate to a different approval. A reply can resolve several independent requests ONLY when it actually answers each. Use current Comment/Updates and relevant approval fields. Do not use an approval for one department, stage or material as evidence for another. Current overall ECN status alone normally cannot close a specific request. An owner's cancellation, superseding instruction or acknowledgement can resolve a topic. Distinguish an attachment reference from verified contents. Never assume an unseen attachment answers a question.",
   "Split compound requests or multiple reviewers when only some are answered. Retain only the specific outstanding part and its recipients. Multiple distinct topics may cite the same request. An unrelated reply is not an answer. A vague acknowledgement, a disputed answer, an unclear recipient or an ambiguous separate reply is uncertain if it is unclear whether a reminder is needed.",
-  communication ? "For every topic include requestQuote: the shortest distinct verbatim clause from the newest original request that identifies this deliverable or addressee. It must occur exactly once in that comment. Split independent questions and addressees, even when both are still open. A delivered reminder never proves a response. The delivery ledger prevents duplicate sends." :
-    weekly ? "An existing agent reminder is not an answer. Keep unanswered requests open for periodic follow-up. Never use a generated reminder as evidence of resolution." :
+  communication || weekly ? "For every topic include requestQuote: the shortest distinct verbatim clause from the newest original request that identifies this deliverable or addressee. It must occur exactly once in that comment. Split independent questions and addressees, even when both are still open. A delivered reminder never proves a response. The delivery ledger prevents duplicate sends." :
     "An existing agent reminder for the latest request should retire that follow-up; a later genuinely new owner request can reopen it. No periodic reminder chains.",
-  ...(weekly ? ["Dates joined by & in Comment/Updates are attempts to contact the addressee, not proof that they replied. Do not resolve a request on those dates alone."] : []),
+  ...(weekly ? [
+    "For each separately addressed task include its explicit @email and instruction together in requestQuote. Account for each assignee separately, even if a colleague in the same thread has completed their work. A trailing mention alone is not a task. Never assume a copied person is responsible.",
+    "A commitment to do work by a specific date is still open until completed or cancelled. Cite the promise and the request as evidence. Do not invent dates. An unclear commitment or conflicting response needs review.",
+    "Dates joined by & in Comment/Updates are attempts to contact the addressee, not proof that they replied. If a dated update clearly records this request, cite its U entry as additional evidence. Do not resolve a request on those dates alone."
+  ] : []),
   "Every nonempty own comment with reminder=false must be in requests or nonRequests. Only original own requests go in requests; own statements, FYIs, answers and cancellations go in nonRequests, and can still be evidence. Ignore a generated reminder as an origin. If you cannot determine whether an apparent request needs action, record an uncertain topic.",
   "Explicitly account for every colleague comment and every generated reminder across all threads, even after the last owner request. Cite it as evidence in the topics it affects; put its ID in unrelated only if it truly has no bearing on any topic. This includes separate replies. The same answer can be cited in several topics. Do not treat an acknowledgement as a reason to re-contact someone if their response already covers the issue.",
   "subject and reason are concise "+t("Russian","English")+" text, say what is pending or who answered what. Every topic must cite real evidence IDs with short, EXACT verbatim quotes from their text. For resolved, cite the actual later answer or relevant field, not merely the original request. For open, cite at least the newest request; if part was answered also cite that answer. For uncertain, cite the ambiguity. A date inside a mixed updates field matters; stale entries are not evidence for a reopened question.",
@@ -90,7 +93,7 @@ const instructions = (communication,weekly) => [
 export async function classifyHistory({data,config,signal,fetchImpl}) {
   return requestStructured({key:config.openaiKey,model:config.openaiModel,endpoint:config.openaiResponsesUrl,fetchImpl,signal,
     instructions:instructions(config.jarvisCommunicationEnabled,config.weeklyFollowups),
-    schema:config.jarvisCommunicationEnabled ? communicationSchema : schema,
+    schema:config.jarvisCommunicationEnabled || config.weeklyFollowups ? communicationSchema : schema,
     content:[{type:"input_text",text:JSON.stringify(data)}],name:"ecn_followup_topics",maxTokens:10000});
 }
 
@@ -138,8 +141,9 @@ export function verifyTopics(result,data,communication=false,weekly=false) {
     ids.forEach(id=>covered.add(id));
     const requests = ids.map(id=>records.get(id)).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt) || requestTime(b)-requestTime(a) || b.id.localeCompare(a.id));
     const latest = requests[0];
-    const requestQuote=communication && bounded(topic.requestQuote,700) ? normalize(topic.requestQuote) : "";
-    if (communication && (!requestQuote || normalize(latest.text).split(requestQuote).length!==2)) invalid();
+    const quoted=communication || (weekly && topic.requestQuote!==undefined);
+    const requestQuote=quoted && bounded(topic.requestQuote,700) ? normalize(topic.requestQuote) : "";
+    if (quoted && (!requestQuote || normalize(latest.text).split(requestQuote).length!==2)) invalid();
     if (!Array.isArray(topic.evidence) || !topic.evidence.length || topic.evidence.length > 20) invalid();
     const evidence = topic.evidence.map(ref=>{
       const source = records.get(ref?.id);
@@ -167,7 +171,7 @@ export function verifyTopics(result,data,communication=false,weekly=false) {
       status = "uncertain";
       reason = t("Приведённое основание не подтверждает ответ после последней просьбы.","The cited evidence does not establish that anyone answered the latest request.");
     }
-    return {subject:topic.subject.trim(),status,reason,evidence,sourceId:latest.id.slice(1),discussionId:latest.thread,...(communication ? {requestQuote} : {}),
+    return {subject:topic.subject.trim(),status,reason,evidence,sourceId:latest.id.slice(1),discussionId:latest.thread,...(quoted ? {requestQuote} : {}),
       requestIds:ids,created:Date.parse(latest.createdAt),requestCount:ids.length,original:latest.text, since:requestTime(latest),recipients,question:topic.question.trim()};
   });
   if (covered.size !== own.size || [...contextOnly].some(id=>!cited.has(id) && !unrelated.has(id)) ||

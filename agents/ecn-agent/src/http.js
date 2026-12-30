@@ -390,7 +390,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         const row=rowId && store.row(rowId);
         return sendJson(res,200,followups.overview(rowId ? (row ? [row] : []) : store.readRows()));
       }
-      const followupRoute=/^\/api\/followups\/(confirm|dismiss|analyze|answer|reopen|email-draft|preferences|weekly|weekly-link)$/.exec(url.pathname);
+      const followupRoute=/^\/api\/followups\/(confirm|dismiss|analyze|answer|reopen|email-draft|preferences|weekly|weekly-link|weekly-recipients)$/.exec(url.pathname);
       if (followups && req.method === "POST" && followupRoute) {
         if (req.headers.origin !== origin || req.headers["x-ecn-ui"] !== "1") return sendJson(res,403,{error:"Используй локальную панель."});
         if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});

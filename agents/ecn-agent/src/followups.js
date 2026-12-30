@@ -67,7 +67,8 @@ function reviewReplies(row,topics,comments,options,assignments) {
       at:reply.createdAt,day:null,quote:signal.reply});
     const reason=resolved || signal.state!=="completed" ? signal.reason :
       tr("Проверь, на какую часть просьбы получен ответ.","Check which part of this request the reply answers.");
-    return {...topic,status:resolved ? "resolved" : "uncertain",reason,evidence,question:""};
+    return {...topic,status:resolved ? "resolved" : "uncertain",reason,evidence,question:"",
+      reviewSource:reply?"reply":"assignment"};
   });
 }
 
@@ -132,12 +133,16 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
         continue;
       }
       const tracked=config.jarvisCommunicationEnabled || config.weeklyFollowups || decisions.length ? applyAnswers(trackTopics(saved,ctx.data.comments),decisions,ctx.basis) : saved;
-      const topics=intelligence() && tracked.some(t=>t.status==="open") ? reviewReplies(row,tracked,ctx.data.comments,
-        {conversationEnabled:true,now:now(),ownEmail:config.followupEmail},store.checklists?.assignmentsFor?.(row.id)) : tracked;
-      const scheduled=weekly.candidates(row,ctx,topics,group=>draftForThread(group,row.ecnNumber,preferences),ownPending);
+      const checkReplies=intelligence() && tracked.some(t=>t.status==="open");
+      const assignedOwners=checkReplies ? store.checklists?.assignmentsFor?.(row.id) : undefined;
+      const topics=checkReplies ? reviewReplies(row,tracked,ctx.data.comments,
+        {conversationEnabled:true,now:now(),ownEmail:config.followupEmail},assignedOwners) : tracked;
+      const completed=new Set();
+      const scheduled=weekly.candidates(row,ctx,tracked,group=>draftForThread(group,row.ecnNumber,preferences),ownPending,
+        {reviewed:topics,completed,assignedOwners});
       weeklyEntries.push(...scheduled);
       items.push(...openItems(row,ctx.basis,topics,preferences).filter(item=>
-        !scheduled.some(s=>s.enabled && s.sourceId===item.sourceId)));
+        !completed.has(item.sourceId) && !scheduled.some(s=>s.enabled && s.sourceId===item.sourceId)));
       if (includeAudit && config.jarvisCommunicationEnabled) for (const topic of topics.filter(t=>t.status!=="resolved")) {
         requests.push({...topic,rowId:row.id,ecn:row.ecnNumber,due:new Date(topic.since+config.followupDays*DAY).toISOString()});
       }
@@ -306,7 +311,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
   function act(action,input,beforeWrite) {
     if (["answer","reopen","email-draft","preferences"].includes(action)) return communicationAction(action,input);
     const row = store.row(input?.rowId);
-    if (action==="weekly" || action==="weekly-link")
+    if (action==="weekly" || action==="weekly-link" || action==="weekly-recipients")
       return weekly.configure(action,input,scheduledFor(row).find(entry=>entry.sourceId===input.sourceId));
     function currentItem(current) {
       const report=overview([current],action==="automatic");
@@ -357,7 +362,8 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
         if(history(store.row(row.id))?.basis!==expected)invalidate();
         if (store.followupHidden(item.sourceId,config.followupEmail)) throw changed();
         if (!currentItem(store.row(row.id))) throw changed();
-      },{followup:true,automatic,weeklyDay,sourceId:item.sourceId,linked:item.linked});
+      },{followup:true,automatic,weeklyDay,sourceId:item.sourceId,linked:item.linked,
+        templates:item.templates,confirmedRecipients:item.confirmedRecipients});
   }
   return {overview,list:rows=>overview(rows,false).items,act,start, idle:()=>running || Promise.resolve(),
     async close() { stopped=true;shutdown.abort();await running; }};

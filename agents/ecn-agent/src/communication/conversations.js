@@ -80,9 +80,12 @@ const delivery={
   packagingSpec:/^(?:packaging spec(?:ification)?s? (?:was |were )?(?:approved|updated)|спецификация (?:на )?упаковки (?:утверждена|обновлена))$/u,
 };
 
-// An update, delivery and approval of the same document are distinct tasks.
+// Delivery patterns only prove one step. "Drawing updated" cannot also
+// establish release, customer sign-off or delivery of the same drawing.
+const workSteps=new RegExp(task.source+
+  String.raw`|\b(?:change|issue|deliver|execute|process|post|publish|sign[ -]?off|sign|attach)\b|измени|расшир|созда|загруз|выпуст|подпи|выполн|утверд`,"gu");
 function confirmsWork(action,request,words) {
-  if (!delivery[action]?.test(words)) return false;
+  if (!delivery[action]?.test(words) || (request.match(workSteps)?.length || 0)>1) return false;
   if (action==="customerNotification") return /\b(?:notify|send|issue|deliver)\b|уведомите|отправ/u.test(request);
   if (action==="costRoll") return /\b(?:run|perform|execute|process)\b|выполн/u.test(request);
   if (/\bextend\b|расшир/u.test(request)) return /\bextended\b|расширен/u.test(words);
@@ -106,6 +109,14 @@ function outcome({action,request},line) {
   const clearOrders=phrase=>action!=="pricing" && noOrders.test(phrase);
   return parts.some(p=>reviewed.test(p) || clearOrders(p)) &&
     parts.every(p=>reviewed.test(p) || clearOrders(p) || impact.test(p)) ? "completed" : "unclear";
+}
+
+// Share the strict verb + deliverable checks with weekly multi-assignee requests.
+export function completedTaskReply(request,text) {
+  const actions=conversationActions(request),replyActions=conversationActions(text);
+  if (actions.length!==1 || replyActions.some(action=>action!==actions[0]) || quoted.test(text)) return false;
+  const line=normalize(text).replace(/^(?:i|we) (?:have )?(updated|revised|sent|uploaded|provided|archived|released|created|reviewed) (?:the )?(drawings?|prints?|packaging spec(?:ification)?s?|sap)[.!]*$/u,"$2 $1");
+  return outcome({action:actions[0],request},line)==="completed";
 }
 
 function explanation(state) {
