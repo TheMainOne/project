@@ -49,6 +49,12 @@ nav button[aria-current]:after {
 #heading p {margin-top:6px}
 #heading p::first-letter {text-transform:uppercase}
 .actions {gap:18px}
+#mode {color:var(--muted);font-size:13px;margin:-9px 0 18px}
+@media(max-width:740px){
+  #heading {flex-wrap:wrap}
+  .actions {gap:10px}
+  .actions .primary {font-size:13px}
+}
 .actions>span {color:var(--muted);font-size:13px}
 #view {display:grid;gap:20px;padding-bottom:44px;grid-template-columns:minmax(0,1fr)}
 .card {background:white;border:1px solid var(--line);border-radius:15px;box-shadow:var(--shadow);min-width:0}

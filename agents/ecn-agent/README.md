@@ -4,6 +4,8 @@
 
 [Amazon Linux 2023 deployment guide (RU)](deploy/EC2_RU.md) · The optional systemd timer runs the whole agent on weekdays from 08:00 to 18:00 New York time. Use `npm run ec2:check` for an offline check or `npm run ec2:check -- --mongo` to read shared database metadata before deployment.
 
+[Cloud Compliance sign-in](https://cloudcompliance.duckdns.org/api/jarvis/) opens the local workspace through the website while the agent is running. The JARVIS password grants all enabled actions, with the same confirmation steps. [Read-only monitoring](https://cloudcompliance.duckdns.org/api/jarvis/?monitor=1) shows the latest saved snapshot even outside working hours.
+
 ## AI review after numbering
 
 **Request actions** tracks Purchasing Review and Planning Review separately from Pre-Approval. Removing Incoming Inspection requires Purchasing Review, even if lot documentation still needs verification. This requirement follows the ECN through approval. For a new CleanPack WV item, handbook section 16 calls for both reviews. Other requests use the ECN instructions, discussions, sheet fields, attachment analysis and comparable cases.

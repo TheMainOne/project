@@ -1,11 +1,12 @@
 import express from "express";
 import { fileURLToPath } from "node:url";
 import { createJarvisAccess } from "../services/jarvisAccess.js";
+import { createJarvisWorkspace } from "../services/jarvisWorkspace.js";
 
 const pathFor = name => fileURLToPath(new URL("../agents/ecn-agent/" + name, import.meta.url));
 
 export function createJarvisRouter({
-  getClient, access = createJarvisAccess(), origin = "https://cloudcompliance.duckdns.org", reader,
+  getClient, access = createJarvisAccess(), origin = "https://cloudcompliance.duckdns.org", reader, agentPort = 4310,
 }) {
   const router = express.Router();
   router.use((req, res, next) => {
@@ -17,21 +18,27 @@ export function createJarvisRouter({
     });
     // The main API permits cross-origin clients. This private browser UI never does.
     if (req.method === "OPTIONS" || (req.get("Origin") && req.get("Origin") !== origin) ||
-        (req.method === "POST" && (req.get("Origin") !== origin || !req.is("application/json")))) {
+        (req.method === "POST" && req.get("Origin") !== origin)) {
       return res.status(403).json({ error: "forbidden" });
     }
+    next();
+  });
+  router.use("/app", createJarvisWorkspace({ access, agentPort }));
+  router.use((req, res, next) => {
+    if (req.method === "POST" && !req.is("application/json")) return res.status(403).json({ error: "forbidden" });
     next();
   });
   router.get("/", (req, res) => {
     if (req.originalUrl.split("?")[0] === "/api/jarvis") return res.redirect(302, "/api/jarvis/");
     res.sendFile(pathFor("dashboard/index.html"));
   });
-  for (const file of ["dashboard.css", "dashboard.js"]) {
+  for (const file of ["dashboard.css", "dashboard.js", "workspace.css", "workspace.js"]) {
     router.get("/" + file, (req, res) => res.sendFile(pathFor("dashboard/" + file)));
   }
   router.get("/icons.js", (req, res) => res.sendFile(pathFor("public/work-icons.js")));
   router.post("/login", express.json({ limit: "1kb" }), access.login);
   router.post("/logout", access.logout);
+  router.get("/session", access.required, (req, res) => res.json({ ok: true }));
 
   async function getSnapshot(req, res) {
     try {

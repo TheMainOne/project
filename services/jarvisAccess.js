@@ -90,10 +90,13 @@ export function createJarvisAccess({ file = jarvisAccessFile, now = Date.now } =
   }
 
   async function required(req, res, next) {
-    if (!(await configuredHash())) return res.status(503).json({ error: "not_configured" });
+    const configured = await configuredHash();
     const id = sessionId(req);
-    if (!(sessions.get(id) > now())) {
+    if (!configured || !(sessions.get(id) > now())) {
       sessions.delete(id);
+      res.setHeader("X-Jarvis-State", "login");
+      if (res.locals?.jarvisLogin) return res.redirect(302, res.locals.jarvisLogin);
+      if (!configured) return res.status(503).json({ error: "not_configured" });
       return res.status(401).json({ error: "unauthorized" });
     }
     return next();

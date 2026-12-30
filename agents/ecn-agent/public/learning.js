@@ -194,7 +194,7 @@ function setEditor(handoff) {
   const context=el("context"),guide=el("guide");
   context.replaceChildren();guide.replaceChildren();guide.hidden=true;
   form.hidden=!r;
-  history.replaceState(null,"","/jarvis/learning"+(r ? "?"+new URLSearchParams({rowId:r.id,category:kind.value}) : ""));
+  history.replaceState(null,"",location.pathname+(r ? "?"+new URLSearchParams({rowId:r.id,category:kind.value}) : ""));
   if (!r) {
     context.textContent=t("Выбери ECN, чтобы записать решение и посмотреть применимые рекомендации.",
       "Choose an ECN to record a decision and see matching guidance.");

@@ -4,6 +4,15 @@ const $ = selector => document.querySelector(selector);
 const escape = value => String(value ?? "").replace(/[&<>"']/g, ch => "&#" + ch.charCodeAt(0) + ";");
 const t = (ru, en) => language === "ru" ? ru : en;
 const zone = "America/New_York";
+const params = new URLSearchParams(location.search);
+const monitor = params.get("monitor") === "1";
+function workspaceUrl() {
+  const next = params.get("next");
+  if (next && /^\/api\/jarvis\/app\/(?:sheet|approvals|followups|jarvis(?:\/[a-z0-9-]+)?)?(?:\?|$)/.test(next)) return next;
+  return "./app/";
+}
+const signouts = typeof BroadcastChannel === "function" ? new BroadcastChannel("jarvis-web-signout") : null;
+signouts?.addEventListener("message", () => showLogin());
 let language = localStorage.getItem("jarvis-web-lang") === "en" ? "en" : "ru";
 let data, timer, loading = false, epoch = 0, activeRow;
 let page = "overview", feed = "all", limit = 8, status = "", query = "";
@@ -66,8 +75,8 @@ function showLogin(error = "") {
   $("#warning").hidden = true;
   $("#entry").hidden = false;
   $("#entry").innerHTML = `<div class="login">
-    <div class="cover">${brand}<div><h2>${t("Мониторинг ECN", "ECN monitoring")}</h2>
-    <p>${t("Работа агента, изменения заявок и отправленные напоминания.", "Agent status, ECN changes and reminder history.")}</p></div>${wave}</div>
+    <div class="cover">${brand}<div><h2>${t("Рабочий стол ECN", "ECN workspace")}</h2>
+    <p>${t("Заявки, согласования, задачи и мониторинг агента.", "ECNs, approvals, tasks and agent activity.")}</p></div>${wave}</div>
     <div class="signin">${toggle()}<form>
     <div class="tile blue">${icon("lock", 22)}</div>
     <h1>${t("Вход в JARVIS", "Sign in to JARVIS")}</h1>
@@ -99,6 +108,11 @@ async function refresh() {
   loading = true;
   $("#refresh")?.setAttribute("disabled", "");
   try {
+    if (!monitor) {
+      await request("session");
+      if (ticket === epoch) location.replace(workspaceUrl());
+      return;
+    }
     const next = await request("snapshot");
     if (ticket !== epoch) return;
     data = next;
@@ -143,7 +157,13 @@ function render() {
   $("#heading").innerHTML = `<div><h1>${page === "overview" ? t("Работа агента", "Agent activity") : title()[page]}</h1>
     <p>${dateTime(data.now, { weekday: "long", month: "long", day: "numeric" })} · ${t("Нью-Йорк", "New York")}</p></div>
     <div class="actions"><span>${t("Обновлено в", "Updated at")} ${time(data.now)}</span>
+    <a class="primary" href="./app/">${t("Рабочий стол","Workspace")} ${icon("arrowRight",16)}</a>
     <button class="secondary" data-action="refresh" id="refresh" aria-label="${t("Обновить", "Refresh")}" title="${t("Получить последние данные с сервера", "Get the latest saved data")}">${icon("rotate", 16)} <span>${t("Обновить", "Refresh")}</span></button></div>`;
+  $("#mode").textContent = params.get("offline") === "1"
+    ? t("При открытии рабочий стол был недоступен. Показан последний снимок. Агент работает по будням с 08:00 до 18:00 по Нью-Йорку.",
+        "The workspace was unavailable when opened. Showing the latest snapshot. Agent hours are weekdays 08:00–18:00 New York time.")
+    : t("Мониторинг доступен только для просмотра. Для работы с заявками открой рабочий стол.",
+        "Monitoring is read-only. Open the workspace to work on ECNs.");
   $("#view").innerHTML = page === "overview" ? overview() : page === "list" ? list() : reminders();
   if (page === "list") {
     showRows();
@@ -352,7 +372,9 @@ async function openRow(id, silent = false) {
       ${row.attachments.map(a => `<p class="filename">${icon("paperclip", 15)} ${escape(a.name)}</p>`).join("")}
       <h3>${t("Последние комментарии", "Latest comments")} · ${row.recent.length} ${t("из", "of")} ${row.comments}</h3>
       ${row.recent.map(c => `<div class="comment"><div class="between"><strong>${escape(c.by)}</strong><time>${stamp(c.at)}</time></div>
-        <p class="bodytext">${escape(c.text)}</p></div>`).join("")}${sheetLink()}</section>`);
+        <p class="bodytext">${escape(c.text)}</p></div>`).join("")}
+      <a class="primary" href="./app/?view=workspace&amp;row=${encodeURIComponent(id)}&amp;tab=overview">${t("Открыть в JARVIS","Open in JARVIS")} ${icon("arrowRight",16)}</a>
+      ${sheetLink()}</section>`);
   } catch (e) {
     if (ticket !== epoch || activeRow !== id) return;
     if (e.message === "unauthorized" || e.message === "not_configured") return showLogin("expired");
@@ -388,7 +410,12 @@ document.addEventListener("click", async event => {
       clearTimeout(timer);
       $("#panel").hidden = true;
       closeDetail();
-      try { await request("logout", {}); showLogin(); }
+      try {
+        await request("logout", {});
+        try { sessionStorage.removeItem("ecn-comment-drafts"); } catch { /* Storage disabled */ }
+        signouts?.postMessage("logout");
+        showLogin();
+      }
       catch {
         showLogin();
         $("#loginError").textContent = t("Сервер не подтвердил выход. Закрой браузер и очисти данные сайта.",

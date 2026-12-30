@@ -7,6 +7,7 @@ import {mountChat} from "./work-chat.js";
 import {mountNotifications} from "./work-notifications.js";
 
 const $=id=>document.getElementById(id);
+const basePath=new URL(".",import.meta.url).pathname;
 const main=$("main"), modal=$("modal");
 const choices={home:["attention","new","late","replies"],workspace:["all","active","files","unread","unassigned"],approvals:["new","waiting"],tasks:["tasks","late","replies","hold"],notifications:["sent","planned","review","paused"],analytics:["all"]};
 let notifications;
@@ -126,7 +127,7 @@ function list() {
 function route() {
   const q=new URLSearchParams(location.search);
   const view=q.get("view");
-  const page=location.pathname==="/approvals" ? "approvals" : Object.hasOwn(choices,view)?view:"home";
+  const page=location.pathname===basePath+"approvals" ? "approvals" : Object.hasOwn(choices,view)?view:"home";
   const filter=q.get("filter")||"";
   const valid=choices[page].includes(filter) || page==="workspace" && filter.startsWith("status:") && statuses(ui.state.rows).includes(filter.slice(7));
   const tab=q.get("tab"),id=q.get("row");
@@ -167,7 +168,7 @@ function urlFor({page,filter,board,sort,id,tab}) {
   if (page==="workspace" && board) q.set("mode","board");
   if (page==="workspace" && sort && sort!=="recent") q.set("sort",sort);
   if (id) {q.set("row",id);q.set("tab",tab);}
-  return (page==="approvals"?"/approvals":"/")+(q.size?"?"+q:"");
+  return basePath+(page==="approvals"?"approvals":"")+(q.size?"?"+q:"");
 }
 function go(next,replace=false) {
   if (card && next.id!==card.id && !card.canLeave()) return;
