@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --use-system-ca src/server.js",
+    "ec2:check": "node --use-system-ca scripts/check-ec2.js",
     "kb:publish": "node --use-system-ca scripts/knowledge.js",
     "kb:migrate": "node --use-system-ca scripts/migrate-knowledge.js",
     "kb:verify": "node --use-system-ca scripts/migrate-knowledge.js --verify",

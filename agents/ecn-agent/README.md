@@ -2,6 +2,8 @@
 
 [Руководство на русском](README_RU.md) · [Local dashboard](http://127.0.0.1:4310)
 
+[Amazon Linux 2023 deployment guide (RU)](deploy/EC2_RU.md) · The optional systemd timer runs the whole agent on weekdays from 08:00 to 18:00 New York time. Use `npm run ec2:check` for an offline check or `npm run ec2:check -- --mongo` to read shared database metadata before deployment.
+
 ## AI review after numbering
 
 **Request actions** tracks Purchasing Review and Planning Review separately from Pre-Approval. Removing Incoming Inspection requires Purchasing Review, even if lot documentation still needs verification. This requirement follows the ECN through approval. For a new CleanPack WV item, handbook section 16 calls for both reviews. Other requests use the ECN instructions, discussions, sheet fields, attachment analysis and comparable cases.
