@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { PassThrough } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJarvisAccess } from "../services/jarvisAccess.js";
-import { generateJarvisPassword } from "../script/jarvisPassword.js";
+import { generateJarvisPassword, promptJarvisPassword, setJarvisPassword } from "../script/jarvisPassword.js";
 
 async function workspace(t) {
   const root = await mkdtemp(path.join(tmpdir(), "jarvis-access-"));
@@ -33,7 +34,7 @@ async function request(handler, { password, cookie, ip } = {}) {
 test("dashboard CLI refuses redirected output and unexpected arguments before creating a file", async t => {
   const { root } = await workspace(t);
   const cli = fileURLToPath(new URL("../script/jarvisPassword.js", import.meta.url));
-  for (const args of [[], ["--rotate"], ["unexpected"]]) {
+  for (const args of [[], ["--rotate"], ["--custom"], ["--custom", "--rotate"], ["unexpected"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], {
       env: { ...process.env, USERPROFILE: root, HOME: root },
       encoding: "utf8",
@@ -43,6 +44,55 @@ test("dashboard CLI refuses redirected output and unexpected arguments before cr
     assert.match(result.stderr, args[0] === "unexpected" ? /Usage/ : /interactive terminal/);
   }
   assert.deepEqual(await readdir(root), []);
+});
+
+test("custom password prompt hides input and restores terminal on mismatch or cancellation", async () => {
+  const password = "Тестовая фраза! #25";
+  async function enter(keys) {
+    const input = new PassThrough();
+    input.isTTY = true;
+    input.setRawMode = value => { input.isRaw = value; };
+    let printed = "";
+    const output = { isTTY: true, write: text => { printed += text; } };
+    const result = promptJarvisPassword(input, output);
+    assert.equal(input.isRaw, true);
+    input.write(keys);
+    try { return await result; }
+    finally {
+      assert.equal(input.isRaw, false);
+      assert.ok(!printed.includes(password));
+      input.destroy();
+    }
+  }
+  assert.equal(await enter(password + "\r" + password + "\r"), password);
+  await assert.rejects(enter(password + "\rwrong\r"), /do not match/);
+  await assert.rejects(enter(password + "\r\x03"), /Cancelled/);
+  await assert.rejects(enter("1234567\r"), /8 characters/);
+});
+
+test("dashboard accepts eight characters and rejects seven regardless of UTF-8 byte length", async t => {
+  const { file } = await workspace(t);
+  const access = createJarvisAccess({ file });
+  const password = "Тест123!";
+  await assert.rejects(setJarvisPassword(password.slice(0, 7), { file }), /8 characters/);
+  await setJarvisPassword(password, { file });
+  assert.ok((await request(access.login, { password })).cookiePair);
+});
+
+test("custom rotation supports Unicode and rejects bcrypt truncation without replacing the password", async t => {
+  const { file } = await workspace(t);
+  const access = createJarvisAccess({ file });
+  const old = await generateJarvisPassword({ file });
+  const cookie = (await request(access.login, { password: old })).cookiePair;
+  const password = "Я".repeat(36); // 72 UTF-8 bytes
+  await setJarvisPassword(password, { file, rotate: true });
+  assert.equal((await request(access.required, { cookie })).code, 401);
+  const original = await readFile(file, "utf8");
+  assert.ok(!original.includes(password));
+  await assert.rejects(setJarvisPassword(password + "x", { file, rotate: true }), /72 UTF-8 bytes/);
+  assert.equal(await readFile(file, "utf8"), original);
+  assert.equal((await request(access.login, { password: password + "x" })).code, 401);
+  assert.ok((await request(access.login, { password })).cookiePair);
 });
 
 test("dashboard config is private, atomic, digest-only and rotation revokes old sessions", async t => {

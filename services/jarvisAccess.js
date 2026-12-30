@@ -5,12 +5,22 @@ import path from "node:path";
 import bcrypt from "bcryptjs";
 
 export const jarvisAccessFile = path.join(homedir(), ".config", "jarvis", "dashboard.json");
+export const JARVIS_MIN_PASSWORD_LENGTH = 8;
 const COOKIE = "__Secure-jarvis-session";
 const COOKIE_OPTIONS = { path: "/api/jarvis/", secure: true, httpOnly: true, sameSite: "strict" };
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const MAX_SESSIONS = 32;
 const WINDOW_MS = 60_000;
 const MAX_ATTEMPTS = 8;
+
+// The CLI and the login endpoint must agree on the entire password, including UTF-8.
+export function jarvisPasswordProblem(password) {
+  if (typeof password !== "string" || !password.trim() || [...password].length < JARVIS_MIN_PASSWORD_LENGTH)
+    return `Use a password of at least ${JARVIS_MIN_PASSWORD_LENGTH} characters.`;
+  if (/[\p{Cc}\p{Cs}]/u.test(password)) return "Use printable characters only.";
+  if (bcrypt.truncates(password)) return "Password exceeds 72 UTF-8 bytes. Choose a shorter passphrase.";
+  return null;
+}
 
 async function readHash(file) {
   try {
@@ -61,7 +71,7 @@ export function createJarvisAccess({ file = jarvisAccessFile, now = Date.now } =
       }
       attempts.push(time);
       const password = req.body?.password;
-      if (typeof password !== "string" || !/^[\w-]{32}$/.test(password) ||
+      if (jarvisPasswordProblem(password) ||
           !(await bcrypt.compare(password, hash)) || hash !== await configuredHash()) {
         return res.status(401).json({ error: "unauthorized" });
       }
