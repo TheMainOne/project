@@ -140,6 +140,69 @@ test("unknown agents, forged results, a mismatched route and missing files canno
   }
 });
 
+test("a shadow workflow stays idle after hours except for an explicit run of the selected revision",async t=>{
+  const f=fixture(t);
+  let open=false;
+  f.config.automationAllowed=()=>open;
+  const refreshes=[];
+  f.config.knowledgeSource.refresh=async()=>{refreshes.push("refresh");};
+  await f.jarvis.wake();
+  assert.deepEqual(refreshes,[]);
+  assert.equal(f.workflow.overview().manualOnly,true);
+  assert.deepEqual(f.calls,[]);
+  f.workflow.run({rowId,version:f.get().version});
+  await f.jarvis.wake();
+  assert.equal(f.get().state,"READY");
+  assert.equal(f.calls.length,7);
+  f.row.description="Updated ECN";f.save();await f.wake();
+  assert.equal(f.get().state,"QUEUED");
+  assert.equal(f.calls.length,7);
+  assert.equal(refreshes.length,1);
+  open=true;await f.jarvis.wake();
+  assert.equal(f.get().state,"READY");
+  assert.equal(f.calls.length,14);
+});
+
+test("a restart ignores terminal, invalidated and not-yet-due manual checkpoints overnight",async t=>{
+  const f=fixture(t);
+  await f.wake();
+  f.config.automationAllowed=()=>false;
+  const leases=[];
+  const config={...f.config,operations:{withLease:async(role,work)=>{leases.push(role);return work();},refresh:async()=>{}}};
+  const reset=(state,retryAt)=>f.store.workflows.save({...f.store.workflows.get(rowId),manual:true,state,retryAt});
+  for (const [state,retryAt] of [["READY"],["VERIFIED"],["STALE"],["BLOCKED"],["HUMAN_REVIEW"],
+    ["WAITING"],["WAITING",Date.now()+60000]]) {
+    reset(state,retryAt);
+    const workflow=createWorkflow({...f,config});
+    await workflow.wake(true);await workflow.close();
+  }
+  assert.deepEqual(leases,[]);
+  reset("RUNNING");
+  const workflow=createWorkflow({...f,config});
+  f.row.status="Approved";f.save();
+  await workflow.wake(true);await workflow.close();
+  assert.deepEqual(leases,[]);
+});
+
+test("a background workflow stops at closing time and resumes on the next shift",async t=>{
+  const f=fixture(t);
+  let open=true;
+  f.config.automationAllowed=()=>open;
+  const analyze=f.workers.analysis;
+  f.workers.analysis=async ctx=>{
+    open=false;
+    return analyze(ctx);
+  };
+  await f.wake();
+  assert.equal(f.get().state,"WAITING");
+  await f.wake();
+  assert.deepEqual(f.calls,["intake","analysis"]);
+  f.workers.analysis=analyze;open=true;
+  await f.wake();
+  assert.equal(f.get().state,"READY");
+  assert.equal(f.calls.filter(c=>c==="intake").length,1);
+});
+
 test("switching to manual during a worker run leaves a resumable checkpoint",async t=>{
   const f=fixture(t);
   const work=f.workers.analysis;

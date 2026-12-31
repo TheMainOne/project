@@ -21,7 +21,16 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
   const plans=store.workflows, ops=config.operations;
   const stop=new AbortController();
   const at=()=>new Date(now()).toISOString();
-  const mode=()=>policyMode("workflow.preview",config);
+  const automated=()=>config.automationAllowed?.()!==false;
+  function mode() {
+    const policy=policyMode("workflow.preview",config);
+    return policy==="AUTO" && !automated() ? "MANUAL" : policy;
+  }
+  // Do not acquire a MongoDB lease on an idle night. Manual workflows keep
+  // their normal bounded retries, including after a process restart.
+  const pendingManual=plan=>plan?.manual && (plan.state==="QUEUED" || plan.state==="RUNNING" ||
+    (plan.state==="WAITING" && Number.isFinite(plan.retryAt)));
+  const manualRows=new Set(config.automationAllowed ? plans.list().filter(pendingManual).map(p=>p.rowId) : []);
   const canUseAi=()=>!!(config.jarvisWorkflowAiAllowed!==false && config.jarvisWorkflowAiEnabled && config.openaiKey);
   const paused=()=>!!store.getMeta("paused") || monitor.status().state==="paused";
   let running=null, error="",nextWake=0,previousStamp,requested=false;
@@ -60,10 +69,23 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
   }
   function checkpoint(plan) {
     plan.updatedAt=at();
-    return plans.save(plan);
+    const saved=plans.save(plan);
+    if (pendingManual(saved)) manualRows.add(saved.rowId);
+    else manualRows.delete(saved.rowId);
+    return saved;
   }
   function eligible(row) {
     return isApprovalEligible(row) && /^\d+$/.test(row.id);
+  }
+  function manualReady() {
+    // The projection may have been refreshed by another request since the
+    // last checkpoint. Discard obsolete permissions before taking a lease.
+    for (const id of manualRows) {
+      const plan=plans.get(id);
+      if (!pendingManual(plan) || !eligible(store.row(id))) manualRows.delete(id);
+      else if (plan.state!=="WAITING" || plan.retryAt<=now()) return true;
+    }
+    return false;
   }
   function reconcile(plan,row) {
     if (["VERIFIED","STALE"].includes(plan.state)) return;
@@ -97,7 +119,7 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
   }
   function overview() {
     const enabled=mode()!=="DISABLED";
-    const base={enabled,mode:enabled ? config.jarvisWorkflowMode : "disabled",running:!!running,paused:paused(),
+    const base={enabled,mode:enabled ? config.jarvisWorkflowMode : "disabled",manualOnly:!automated(),running:!!running,paused:paused(),
       lastSyncAt:store.getMeta("lastSyncAt"),storage:ops ? "mongo":"local",warning:snapshotWarning() || error,items:[],
       aiEnabled:canUseAi(),filesEnabled:canUseAi() && !!config.jarvisWorkflowFilesEnabled};
     if (!enabled) return base;
@@ -148,7 +170,9 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
   }
   function suspend(plan) {
     plan.state="WAITING";
-    plan.reason=pausedMessage();
+    plan.reason=!automated() && !plan.manual
+      ? t("Автоматический разбор продолжится в рабочее время.","Automatic analysis will resume during working hours.")
+      : pausedMessage();
     plan.retryAt=now();
     for (const step of plan.steps.filter(s=>s.state==="RUNNING")) step.state="WAITING";
     log(plan,"workflow","WAITING",plan.reason,at());
@@ -246,12 +270,14 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
     }
   }
   async function drain() {
-    if (snapshotWarning() || mode()==="DISABLED" || stop.signal.aborted) return;
+    if ((!automated() && !manualRows.size) || snapshotWarning() || mode()==="DISABLED" || stop.signal.aborted) return;
     await config.knowledgeSource?.refresh?.();
+    if (!automated() && !manualRows.size) return;
     store.refreshJarvisSources();
     const active=new Map(store.readRows().map(r=>[r.id,r]));
     const ctx=context();
     for (const saved of plans.list()) {
+      if (!automated() && !pendingManual(saved)) continue;
       const row=active.get(saved.rowId);
       if (!eligible(row)) reconcile(saved,row);
     }
@@ -263,11 +289,13 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
       const row=store.row(entry.row.id);
       if (!eligible(row)) continue;
       const old=plans.get(row.id);
+      if (!automated() && !pendingManual(old)) continue;
       if (mode()==="MANUAL" && !old?.manual) {
         if (old?.state==="RUNNING") suspend(old);
         continue;
       }
       const plan=make(row,ctx,old);
+      if (old?.manual && !plan.manual) manualRows.delete(row.id);
       if (mode()==="MANUAL" && !plan.manual) continue;
       if (plan.state==="WAITING" && (!plan.retryAt || plan.retryAt>now())) continue;
       if (["RUNNING","WAITING","QUEUED"].includes(plan.state)) await process(plan,row,ctx);
@@ -275,7 +303,7 @@ export function createWorkflow({store,config,monitor,reviews,workers,now=Date.no
   }
   function wake(force=false) {
     if (running) return running;
-    if (stop.signal.aborted || mode()==="DISABLED") return Promise.resolve();
+    if (stop.signal.aborted || mode()==="DISABLED" || (!automated() && (!manualReady() || snapshotWarning()))) return Promise.resolve();
     const stamp=[store.getMeta("lastSyncAt"),mode(),canUseAi(),paused(),store.shared.revision("jarvisLearning/v1")].join();
     if (!force && stamp===previousStamp && now()<nextWake) return Promise.resolve();
     previousStamp=stamp;nextWake=now()+30000;requested=false;

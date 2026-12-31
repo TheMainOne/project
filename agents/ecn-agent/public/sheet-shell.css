@@ -122,6 +122,7 @@
 .sheet-app .statusbar { gap:6px 14px; justify-content:flex-start; font-size:10px; min-height:23px; padding:3px 10px; color:#535c69; background:#f6f6f7; }
 .sheet-app .statusbar .mode { padding:0; border:0; background:none; font-size:inherit; font-weight:600; }
 .sheet-app #numbering-status { white-space:normal; }
+.sheet-app .connection[data-state="manual"] i { background:#626dcc; }
 .sheet-app #poll-interval { margin-left:auto; }
 @media (max-width:1120px) {
   .sheet-app .rail { width:72px; }

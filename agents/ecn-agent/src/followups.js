@@ -73,6 +73,7 @@ function reviewReplies(row,topics,comments,options,assignments) {
 }
 
 export function createFollowups({store,comments,config,reader,cell,refresh,canAutoSend=()=>false,onDecision,classify = classifyHistory,now = Date.now}) {
+  const automationAllowed = () => config.automationAllowed?.() !== false;
   let running = null, stopped = false, lastError = null, cooldown = 0;
   const failures = new Map();
   const shutdown = new AbortController();
@@ -168,7 +169,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     }
     if (!store.getMeta("commentsInitialized")) throw new CommentRequestError(409,tr("Сначала дождись полной загрузки обсуждений ECF.","Wait for all ECF discussions to load first."));
     for (const row of store.readRows()) {
-      if (stopped || (!manual && (!config.followupAiAuto || store.getMeta("paused")))) break;
+      if (stopped || (!manual && (!automationAllowed() || !config.followupAiAuto || store.getMeta("paused")))) break;
       const ctx = history(store.row(row.id));
       if (!ctx || ctx.problem || store.followupAnalysis(row.id,config.followupEmail,ctx.basis)) continue;
       const prev = failures.get(row.id);
@@ -205,7 +206,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
       if (manual) throw new CommentRequestError(409,tr("Для сверки укажи ECN_FOLLOWUP_EMAIL и OPENAI_API_KEY в .env.","Set ECN_FOLLOWUP_EMAIL and OPENAI_API_KEY in .env to run the review."));
       return;
     }
-    if (!manual && store.getMeta("paused")) return;
+    if (!manual && (!automationAllowed() || store.getMeta("paused"))) return;
     const shouldAnalyze=config.openaiKey && (manual || (config.followupAiAuto && now()>=cooldown &&
       (!config.jarvisCommunicationEnabled || policyMode("communication.review",config)==="AUTO")));
     const shouldSend=!manual && sendMode()==="AUTO" && config.token && reader;
@@ -214,8 +215,8 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     if (manual) cooldown = 0;
     running = Promise.resolve().then(async()=>{
       if (shouldAnalyze) await analyze(manual);
-      if (shouldSchedule && weekly.active()) await sendWeekly();
-      if (shouldSend) await sendDue();
+      if (shouldSchedule && automationAllowed() && weekly.active()) await sendWeekly();
+      if (shouldSend && automationAllowed()) await sendDue();
     }).catch(error=>{
       lastError = ()=>error instanceof CommentRequestError ? error.message : tr("Сверка прервана. Проверь доступ к сервисам и локальной базе.","The review was interrupted. Check access to the services and local database.");
     }).finally(()=>{running=null;});
@@ -227,7 +228,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     if (config.weeklyFollowups) return;
     const report=overview(store.readRows());
     for (const item of report.items) {
-      if (stopped || store.getMeta("paused") || sendMode()!=="AUTO") break;
+      if (stopped || !automationAllowed() || store.getMeta("paused") || sendMode()!=="AUTO") break;
       if (item.blocked || item.previousError || item.topics.some(t=>!t.autoAddressed) ||
           needsReview(report,item) || !canAutoSend(item)) continue;
       try {await act("automatic",{...item,text:item.draft});}
@@ -256,7 +257,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
   }
   async function sendWeekly() {
     for (const row of store.readRows()) {
-      if (!weekly.active()) break;
+      if (!automationAllowed() || !weekly.active()) break;
       for (const item of scheduledFor(row)) {
         if (!weekly.due(item)) continue;
         const currentItem=current=>scheduledFor(current,item.operationId).find(entry=>
@@ -273,7 +274,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
           await comments.recordWeeklyDate?.(row.id,result.id,saved);
           if (!saved) store.addEvent("weekly_date_error",tr("Напоминание отправлено. Проверь дату в Comment/Updates.",
             "Reminder delivered. Check the date in Comment/Updates."),row.id);
-          if (refresh && (await refresh())?.summary) retainReview(row,item,result,snapshot);
+          if (automationAllowed() && refresh && (await refresh())?.summary) retainReview(row,item,result,snapshot);
         }
         // Any write invalidates this row's review. Recheck other requests after a new snapshot.
         break;
@@ -327,7 +328,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     if (!["confirm","automatic"].includes(action)) throw changed();
     if (item.blocked) return comments.verify(row.id,item.operationId);
     function checkPolicy() {
-      if (action==="automatic" && (config.weeklyFollowups || sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
+      if (action==="automatic" && (!automationAllowed() || config.weeklyFollowups || sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
       if (config.jarvisCommunicationEnabled && (sendMode()==="DISABLED" || stopped || store.getMeta("paused")))
         throw new CommentRequestError(403,tr("Отправка напоминаний отключена или приостановлена.","Reminders are disabled or paused."));
     }
@@ -341,12 +342,13 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     function invalidate() {
       store.forgetFollowupAnalysis(row.id,config.followupEmail,expected);
       // A proven change should remove the old card immediately, including on a paused panel.
-      if (refresh) Promise.resolve().then(refresh).catch(()=>{});
+      if (refresh && (!automatic || automationAllowed())) Promise.resolve().then(refresh).catch(()=>{});
       throw changed();
     }
     return comments.submit({operationId:item.operationId,rowId:row.id,discussionId:item.discussionId,text},
       async (liveRow,liveThread) => {
         if (String(liveRow.id)!==row.id || !row.modifiedAt || liveRow.modifiedAt!==row.modifiedAt) invalidate();
+        if (automatic && !automationAllowed()) throw changed();
         const threads = await reader.readRowDiscussions(row.id);
         const target = threads.find(t=>t.id===item.discussionId);
         // The per-discussion and row-wide reads must agree even if clocks or row timestamps did not advance.

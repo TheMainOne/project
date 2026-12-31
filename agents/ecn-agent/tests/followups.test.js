@@ -516,6 +516,17 @@ test("automatic follow-up and AI review have separate policies; successful sends
   await background(f);assert.equal(f.sentTexts.length,1);assert.equal(f.provider.length,1);
   assert.equal((await f.post("automatic",item)).status,404);
 });
+test("overnight mode allows manual follow-up review and confirmation while suppressing automatic reminders",async t=>{
+  const f=await communicationSetup(t,{config:{jarvisFollowupSendMode:"auto",followupAiAuto:true,automationAllowed:()=>false}});
+  await background(f);
+  assert.deepEqual(f.provider,[]);
+  const [item]=(await f.run()).items;
+  assert.equal(f.provider.length,1);
+  await background(f);
+  assert.deepEqual(f.sentTexts,[]);
+  assert.equal((await (await f.act(item)).json()).status,"sent");
+  assert.deepEqual(f.sentTexts,[item.draft]);
+});
 test("an ambiguous automatic receipt is verified by GET on retry, with no second POST",async t=>{
   let available=false;
   const f=await communicationSetup(t,{config:{jarvisFollowupSendMode:"auto"},

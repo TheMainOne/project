@@ -87,10 +87,28 @@ function fixture(t,{followups,approvals}={}) {
       message_id:opts.messageId??message.message_id,chat:{id:opts.chat??userId},
       from:{id:opts.bot??botId,is_bot:true}},data:key.callback_data}});
   }
-  return {rows,messages,updates,answers,offsets,attempts,jarvis,store,send,click,tick,
+  return {config,rows,messages,updates,answers,offsets,attempts,jarvis,store,send,click,tick,
     scan:()=>service.scan(),poll:()=>service.pollOnce(),status:()=>service.status(),
     setClock:iso=>{now=Date.parse(iso);},failure:fn=>{failNext=fn;},restart:async()=>{await service.close();open();}};
 }
+
+test("Telegram suspends polling and delivery outside working hours and resumes pending work",async t=>{
+  const f=fixture(t);
+  let allowed=false;
+  f.config.automationAllowed=()=>allowed;
+  f.send("/help");
+  await f.poll();await f.tick();
+  assert.deepEqual(f.offsets,[]);
+  allowed=true;
+  await f.poll();
+  assert.equal(f.offsets.length,1);
+  allowed=false;
+  await f.tick();
+  assert.deepEqual(f.attempts,[]);
+  allowed=true;
+  await f.tick();
+  assert.equal(f.messages.length,1);
+});
 
 test("Telegram stays off by default and validates recipient pairs without exposing credentials",async()=>{
   assert.deepEqual(telegramSettings({}),{enabled:false});

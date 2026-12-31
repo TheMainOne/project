@@ -11,6 +11,7 @@ const manual = "Автоанализ выключен. Можно выполни
 const noKey = "Для анализа требуется настроить доступ к AI.";
 const budget = "Исчерпан лимит автоматических AI-запросов.";
 const paused = "Мониторинг на паузе.";
+const outsideHours = "Автоматический разбор продолжится в рабочее время.";
 const incomplete = "Ожидается полная загрузка комментариев и вложений ECN.";
 const missingRules = "Ожидается опубликованная база знаний с матрицей согласования.";
 
@@ -27,6 +28,16 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
   let running = null;
   let activeTaskId = null;
   let lastError = null;
+  const automated = () => config.automationAllowed?.() !== false;
+  // IDs are revision-specific. A manual request must never grant permission
+  // for the next version of that ECN or for the entire background queue.
+  const requested = new Set();
+  if (config.automationAllowed) {
+    for (const {rowId} of tasks.manualIntakeRows()) {
+      const pending = tasks.intakeState(rowId,false);
+      if (pending.id && tasks.pending(pending.id)) requested.add(pending.id);
+    }
+  }
 
   function intake(task) {
     if (!config.jarvisNumberedAnalysis && !tasks.manualIntake?.(task.rowId)) return false;
@@ -56,13 +67,15 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
       throw new AiError(429,(monthly ? t("Исчерпан месячный лимит","Monthly limit reached") : t("Исчерпан дневной лимит","Daily limit reached"))+
         " · "+(monthly ? usage.monthly+"/"+limits.monthlyLimit : usage.daily+"/"+limits.dailyLimit)+" UTC");
     }
-    tasks.materialize();
+    tasks.materialize(automated() ? null : rowId);
     const state=tasks.requestIntake(rowId,version);
+    requested.add(state.id);
     void wake();
     return state;
   }
   function authorizeAnalysis(task,numbered) {
     if (stopped || store.getMeta("paused")) throw new Waiting(paused);
+    if (!automated() && !requested.has(task.id)) throw new Waiting(outsideHours);
     if (numbered ? !intake(task) : policyMode("ecn.analyze", config) !== "AUTO") throw new Waiting(manual);
     if (!config.openaiKey) throw new Waiting(noKey);
     if (numbered && !store.getMeta("workflowSnapshotComplete")) throw new Waiting(incomplete);
@@ -99,12 +112,9 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
     }
   }
 
-  async function drain() {
-    if (config.knowledgeSource) await config.knowledgeSource.refresh();
-    store.refreshJarvisSources();
-    tasks.materialize();
-    if (store.getMeta("paused")) return;
+  function resumeScheduled() {
     tasks.resumeWaiting(paused);
+    tasks.resumeWaiting(outsideHours);
     const all=policyMode("ecn.analyze", config) === "AUTO";
     if ((all || config.jarvisNumberedAnalysis || tasks.manualIntakeRows?.().length) && config.openaiKey) {
       const eligible=task=>all || intake(task);
@@ -117,25 +127,45 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
       const usage = tasks.budgetUsage();
       if (usage.daily < limits.dailyLimit && usage.monthly < limits.monthlyLimit) tasks.resumeWaiting(budget,eligible);
     }
+  }
+  function pickTask() {
+    if (automated()) return tasks.claim();
+    for (const id of requested) {
+      const task = tasks.claim(id);
+      if (task) return task;
+      if (!tasks.pending(id)) requested.delete(id);
+    }
+    return null;
+  }
+  async function drain() {
+    // Acquiring the MongoDB lease can finish after closing time.
+    if (!automated() && !requested.size) return;
+    if (config.knowledgeSource) await config.knowledgeSource.refresh();
+    if (!automated() && !requested.size) return;
+    store.refreshJarvisSources();
+    if (automated()) tasks.materialize();
+    if (store.getMeta("paused")) return;
+    if (automated()) resumeScheduled();
     for (let count = 0; count < 20 && !stopped && !store.getMeta("paused"); count++) {
-      const task = tasks.claim();
+      const task = pickTask();
       if (!task) break;
       activeTaskId = task.id;
       const outcome = await execute(task);
       if (config.operations) await config.operations.refresh();
       tasks.finish(task.id, task.claimToken, outcome);
+      if (requested.has(task.id) && !tasks.pending(task.id)) requested.delete(task.id);
     }
   }
   function wake() {
     if (stopped) return Promise.resolve();
     // A separate lease keeps long model calls out of the approval dry run.
     const preview=workflow?.wake();
-    if (!running) {
+    if (!running && (automated() || requested.size)) {
       running = Promise.resolve().then(() => config.operations ? config.operations.withLease("analysis",drain) : drain()).then(() => { lastError = null; })
         .catch(error => { lastError = error instanceof AiError || error.name==="OperationalError" ? error.message : "Очередь задач недоступна."; })
         .finally(() => { running = null; activeTaskId = null; });
     }
-    return preview ? Promise.all([running,preview]) : running;
+    return preview ? Promise.all([running,preview]) : running || Promise.resolve();
   }
   return {
     actions, workflow, wake, intakeVersion, requestIntake,
@@ -167,10 +197,12 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
     retry(id, version) {
       store.refreshJarvisSources();
       const task = tasks.retry(id, version);
+      requested.add(task.id);
       void wake();
       return task;
     },
     getStatus() {
+      const status = monitor.status();
       return {
         enabled: true, autoAnalyze: config.jarvisAutoAnalyze, autoApprovals: config.jarvisAutoApprovals, aiConfigured: Boolean(config.openaiKey),
         numberedAnalysis:Boolean(config.jarvisNumberedAnalysis),
@@ -191,7 +223,7 @@ export function createOrchestrator({ config, store, reviews, monitor, actions, w
           ...(config.jarvisSapPlanEnabled ? [sapAgent] : []),...(config.jarvisCommunicationEnabled ? [communicationAgent] : []),
           ...(config.jarvisArchiveEnabled ? [{id:"ecn-archive",taskType:"archive.analyze"}] : [])],
         ...limits, usage: tasks.budgetUsage(),
-        lastSyncAt: store.getMeta("lastSyncAt"), monitorState: monitor.status().state,
+        lastSyncAt: store.getMeta("lastSyncAt"), monitorState: status.state, manualOnly: Boolean(status.manualOnly),
       };
     },
     async close() {

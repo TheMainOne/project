@@ -14,13 +14,18 @@ test("schedule follows New York weekdays and DST with an exclusive 18:00 cutoff"
   for (const [date, opening] of [["2026-03-06", 13], ["2026-03-09", 12], ["2026-11-02", 13]]) {
     const start = Date.parse(date + "T" + opening + ":00:00Z");
     const end = start + 10 * 3600000;
-    assert.equal(serverHealth(start - 1, null, {}).state, "off_hours");
+    const live = at => ({ monitorState: "watching", lastSeenAt: new Date(at).toISOString() });
+    assert.equal(serverHealth(start - 1, live(start - 1), {}).state, "off_hours");
     assert.equal(serverHealth(start, null, {}).state, "offline");
     assert.equal(serverHealth(end - 1, null, {}).scheduled, true);
-    assert.equal(serverHealth(end, null, {}).state, "off_hours");
+    assert.equal(serverHealth(end, live(end), {lastSyncAt: new Date(start).toISOString()}).state, "off_hours");
+    assert.equal(serverHealth(end, null, {}).state, "offline");
   }
-  for (const date of ["2026-03-07", "2026-03-08"])
-    assert.equal(serverHealth(Date.parse(date + "T16:00:00Z"), null, {}).state, "off_hours");
+  for (const date of ["2026-03-07", "2026-03-08"]) {
+    const time = date + "T16:00:00Z";
+    assert.equal(serverHealth(Date.parse(time), { monitorState: "watching", lastSeenAt:time }, {}).state, "off_hours");
+    assert.equal(serverHealth(Date.parse(time), { monitorState: "stopped", lastSeenAt:time }, {}).state, "offline");
+  }
 });
 
 test("health distinguishes an expired heartbeat from a stale sync or a paused worker", () => {

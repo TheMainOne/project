@@ -1,4 +1,4 @@
-import { t, locale } from "./i18n.js";
+import { t, locale, manualMode } from "./i18n.js";
 import { createReviewPanel } from "./review.js";
 import { sapPanel } from "./sap-plan.js";
 import { learningPanel } from "./learning-links.js";
@@ -327,20 +327,25 @@ function render() {
   $("tab-sap").hidden=!current?.sapPlanEnabled;
   if (selectedTab==="sap" && !current?.sapPlanEnabled) setTab("comments");
   const numberingEnabled = current.numbering?.enabled ?? current.mode === "auto_number";
+  const manual = current.monitor.manualOnly;
   const labels = { needs_token: t("Нужен токен", "Token required"), error: t("Ошибка проверки", "Sync failed"), syncing: t("Загрузка ECF", "Loading ECF"), paused: t("На паузе", "Paused"), watching: numberingEnabled ? t("Агент активен", "Agent active") : t("Наблюдение активно", "Monitoring active") };
-  $("connection").lastElementChild.textContent = labels[current.monitor.state] || t("Подключение", "Connecting");
-  $("connection").dataset.state = current.monitor.state;
+  const connection = manual && current.monitor.state === "watching" ? "manual" : current.monitor.state;
+  $("connection").lastElementChild.textContent = connection === "manual" ? manualMode.label : labels[connection] || t("Подключение", "Connecting");
+  $("connection").dataset.state = connection;
+  $("connection").title = manual ? manualMode.hours : "";
   const permalink = current.sheet?.permalink;
   $("sheet-original").hidden = !/^https:\/\/app\.smartsheet\.com\//i.test(permalink || "");
   if (!$("sheet-original").hidden) $("sheet-original").href = permalink;
-  $("agent-mode").textContent = numberingEnabled ? t("Автонумерация", "Auto-numbering") : t("Наблюдение", "Monitoring");
-  $("numbering-status").hidden = !numberingEnabled;
+  $("agent-mode").textContent = manual ? manualMode.label : numberingEnabled ? t("Автонумерация", "Auto-numbering") : t("Наблюдение", "Monitoring");
+  $("numbering-status").hidden = manual || !numberingEnabled;
   $("numbering-status").textContent = numberingEnabled ? t("Номера: Initial Review + пустой ECN Number · дата создания", "Auto-numbering · Initial Review with an empty ECN Number · creation date") : "";
   $("last-sync").textContent = current.lastSyncAt ? t("Проверено ", "Last checked ") + date(current.lastSyncAt) + t(" · Строк: ", " · Rows · ") + current.counts.all : t("Первый снимок ещё не получен", "Waiting for the first snapshot");
   $("pause").textContent = current.paused ? t("Продолжить", "Resume") : t("Пауза", "Pause");
-  $("pause").disabled = !current.tokenConfigured || controlBusy;
+  $("pause").hidden = !!manual && !current.paused;
+  $("pause").disabled = $("pause").hidden || !current.tokenConfigured || controlBusy;
+  $("sync").title = manual ? manualMode.hint : "";
   $("sync").disabled = !current.tokenConfigured || current.monitor.running || controlBusy;
-  $("sync").textContent = current.monitor.running ? t("Загрузка…", "Loading…") : t("Проверить сейчас", "Check now");
+  $("sync").textContent = current.monitor.running ? t("Загрузка…", "Loading…") : manual ? manualMode.sync : t("Проверить сейчас", "Check now");
   const numberingError = current.numbering?.error;
   const errors = [];
   if (current.monitor.error && current.monitor.error !== numberingError) errors.push(current.monitor.error);
@@ -348,7 +353,7 @@ function render() {
   report(errors.join(" "));
   const notices = [];
   if (!current.tokenConfigured) notices.push(t("Добавь SMARTSHEET_API_TOKEN в agents/ecn-agent/.env и перезапусти npm start.", "Add SMARTSHEET_API_TOKEN to agents/ecn-agent/.env and restart the agent with npm start."));
-  if (current.paused) notices.push(numberingEnabled ? t("Автопроверка на паузе. «Проверить сейчас» обновит данные и заполнит пустой ECN Number у строк Initial Review.", "Automatic checks are paused. “Check now” will refresh the data and assign missing ECN numbers to rows in Initial Review.") : t("Автопроверка на паузе. Кнопка «Проверить сейчас» загрузит строки, комментарии и вложения один раз.", "Automatic checks are paused. “Check now” will fetch rows, comments and attachments once."));
+  if (current.paused && !manual) notices.push(numberingEnabled ? t("Автопроверка на паузе. «Проверить сейчас» обновит данные и заполнит пустой ECN Number у строк Initial Review.", "Automatic checks are paused. “Check now” will refresh the data and assign missing ECN numbers to rows in Initial Review.") : t("Автопроверка на паузе. Кнопка «Проверить сейчас» загрузит строки, комментарии и вложения один раз.", "Automatic checks are paused. “Check now” will fetch rows, comments and attachments once."));
   if (current.sheet?.unavailableApprovals?.length) notices.push(t("Поля согласования требуют сверки: ", "Check approval fields for ") + current.sheet.unavailableApprovals.join(", ") + ".");
   if (current.monitor.error && current.lastSyncAt) notices.push(t("Показан сохранённый снимок от ", "Showing the saved snapshot from ") + date(current.lastSyncAt) + ".");
   if (current.lastSyncAt && !current.commentsLoaded) notices.push(t("Комментарии ещё не загружены. Дождись успешной проверки или нажми «Проверить сейчас».", "Comments have not loaded yet. Wait for the next successful sync or select “Check now”."));
@@ -361,7 +366,7 @@ function render() {
   $("rail-unread").hidden = !current.counts.unreadComments;
   $("comment-total").textContent = current.commentsLoaded ? t("Комментариев: ", "Comments · ") + current.counts.comments + t(" · Проверены ", " · Checked ") + date(current.commentsSyncAt) : t("Комментарии ещё не загружены", "Comments have not loaded yet");
   $("attachment-total").textContent = current.attachmentsLoaded ? t("Вложений: ", "Attachments · ") + (current.counts.attachments || 0) + t(" · Проверены ", " · Checked ") + date(current.attachmentsSyncAt) : t("Вложения ещё не загружены", "Attachments have not loaded yet");
-  $("poll-interval").textContent = t("Интервал · ", "Interval · ") + current.pollSeconds + t(" с", " s");
+  $("poll-interval").textContent = manual ? manualMode.hours : t("Интервал · ", "Interval · ") + current.pollSeconds + t(" с", " s");
   renderRows(); renderEvents(); refreshComposerState();
 }
 function dialogAvatar(name) {
@@ -869,11 +874,15 @@ async function update() {
 }
 async function control(path) {
   if (controlBusy) return;
+  if (current?.monitor.manualOnly && !(current.paused && path === "/api/resume")) {
+    if (path !== "/api/sync") return;
+    path += "?readOnly=1";
+  }
   controlBusy = true;
   $("sync").disabled = true; $("pause").disabled = true;
   try { await request(path, "POST"); await update(); }
   catch (error) { report(error.message); }
-  finally { controlBusy = false; if (current) { $("pause").disabled = !current.tokenConfigured; $("sync").disabled = !current.tokenConfigured || current.monitor.running; } }
+  finally { controlBusy = false; if (current) { $("pause").disabled = $("pause").hidden || !current.tokenConfigured; $("sync").disabled = !current.tokenConfigured || current.monitor.running; } }
 }
 $("sync").addEventListener("click", () => control("/api/sync"));
 $("view-table").addEventListener("click", () => changeSheetView("table"));

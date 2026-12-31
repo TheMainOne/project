@@ -5,6 +5,18 @@
   const mount = root + "app";
   const monitor = root + "?monitor=1";
   const send = window.fetch.bind(window);
+  // A workspace visit can request a fresh sheet outside work hours.
+  // Status polling, the read-only dashboard and a server restart do not.
+  if (document.documentElement.hasAttribute("data-ecn-manual")) {
+    const refresh = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", refresh);
+      void send(mount + "/api/sync?onOpen=1", {method:"POST", headers:{"X-ECN-UI":"1"}})
+        .catch(() => {}); // The UI still shows the last successful check.
+    };
+    if (document.hidden) document.addEventListener("visibilitychange", refresh);
+    else refresh();
+  }
   const t = (ru, en) => document.documentElement.lang === "en" ? en : ru;
   try { localStorage.setItem("jarvis-web-lang", t("ru", "en")); } catch { /* Storage disabled */ }
   const signouts = typeof BroadcastChannel === "function" ? new BroadcastChannel("jarvis-web-signout") : null;

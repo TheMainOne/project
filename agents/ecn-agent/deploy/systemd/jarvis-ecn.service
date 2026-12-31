@@ -11,6 +11,7 @@ User=ec2-user
 WorkingDirectory=/home/ec2-user/project/agents/ecn-agent
 Environment=HOME=/home/ec2-user
 Environment=NODE_ENV=production
+Environment=JARVIS_WORK_HOURS_ONLY=true
 UMask=0077
 NoNewPrivileges=true
 # Use the agent's own .env parser and the existing project/.env database fallback.
@@ -21,3 +22,6 @@ RestartSec=30s
 TimeoutStopSec=300s
 StandardOutput=journal
 StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

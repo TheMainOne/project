@@ -46,6 +46,27 @@ function setup(t) {
     async restart(){await service.close();service=makeService();}};
 }
 
+test("outside working hours only manual approval preparation runs and queued automatic reviews leave the form available",async t=>{
+  const f=setup(t);
+  let allowed=false;
+  f.config.automationAllowed=()=>allowed;
+  f.config.jarvisAutoApprovals=true;
+  await f.service.start();
+  assert.deepEqual(f.calls,[]);
+  await f.service.generate("1000",true);
+  assert.deepEqual(f.calls,["1000"]);
+  f.config.jarvisNumberedAnalysis=true;
+  f.store.intakeState=()=>({status:"QUEUED",requested:false,sourceVersion:"queued"});
+  assert.equal(f.service.detail("1001").busy,false);
+  assert.match(f.service.detail("1001").notice,/вручную|manual/);
+  f.store.intakeState=()=>({status:"QUEUED",requested:true,sourceVersion:"queued"});
+  assert.equal(f.service.detail("1001").busy,true);
+  allowed=true;
+  f.store.intakeState=()=>null;
+  await f.service.start();
+  assert.deepEqual(f.calls,["1000","1001"]);
+});
+
 test("expanded selection prepares manually numbered Initial Review rows without a numbering ledger, bounded by shared quotas", async t => {
   assert.equal(isApprovalEligible({ecnNumber:1,status:" Initial Review "}),true);
   assert.equal(isApprovalEligible({ecnNumber:" ",status:"Initial Review"}),false);

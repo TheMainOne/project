@@ -160,8 +160,8 @@ function render() {
     <a class="primary" href="./app/">${t("Рабочий стол","Workspace")} ${icon("arrowRight",16)}</a>
     <button class="secondary" data-action="refresh" id="refresh" aria-label="${t("Обновить", "Refresh")}" title="${t("Получить последние данные с сервера", "Get the latest saved data")}">${icon("rotate", 16)} <span>${t("Обновить", "Refresh")}</span></button></div>`;
   $("#mode").textContent = params.get("offline") === "1"
-    ? t("При открытии рабочий стол был недоступен. Показан последний снимок. Агент работает по будням с 08:00 до 18:00 по Нью-Йорку.",
-        "The workspace was unavailable when opened. Showing the latest snapshot. Agent hours are weekdays 08:00–18:00 New York time.")
+    ? t("При открытии рабочий стол был недоступен. Показан последний снимок. Для повторной попытки нажми «Рабочий стол».",
+        "The workspace was unavailable when opened. Showing the latest snapshot. Select Workspace to try again.")
     : t("Мониторинг доступен только для просмотра. Для работы с заявками открой рабочий стол.",
         "Monitoring is read-only. Open the workspace to work on ECNs.");
   $("#view").innerHTML = page === "overview" ? overview() : page === "list" ? list() : reminders();
@@ -181,7 +181,7 @@ function health() {
     error: [t("Ошибка проверки", "Check failed"), "red"],
     stale: [t("Данные устарели", "Stale snapshot"), "amber"],
     offline: [t("Нет связи с агентом", "Agent offline"), "red"],
-    off_hours: [t("Вне рабочих часов", "Outside work hours"), "gray"],
+    off_hours: [t("Ручной режим", "Manual mode"), "blue"],
     unknown: [t("Статус неизвестен", "Status unknown"), "gray"],
   };
   const [label, tone] = states[$("#warning").hidden ? data.state : "unknown"];
@@ -190,7 +190,7 @@ function health() {
     <div class="health"><div class="orbit ${tone}">${icon("activity", 29)}</div>
       <div><h2>${label}</h2>
       <p>${t("Последняя синхронизация", "Last sync")} · ${stamp(data.lastSyncAt)}</p>
-      <small>${icon("clock", 14)} ${t("Пн–Пт · 08:00–18:00 по Нью-Йорку", "Mon–Fri · 08:00–18:00 New York")}</small></div>
+      <small>${icon("clock", 14)} ${t("Автопроверки · Пн–Пт, 08:00–18:00 по Нью-Йорку", "Automatic checks · Mon–Fri, 08:00–18:00 New York time")}</small></div>
     </div>
     <div class="progress"><div class="between"><strong>${t("Проверки Smartsheet", "Smartsheet checks")}</strong>
       <span>${t("Сегодня", "Today")} · ${data.daily.checks - data.daily.failed} ${t("из", "of")} ${data.daily.checks} ${t("успешно", "passed")}</span></div>

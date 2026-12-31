@@ -80,7 +80,9 @@ try {
     };
     try { await refreshKnowledge(); }
     catch (error) { console.error(messageText(error.status === 503 ? error.message : "Не удалось прочитать базу знаний MongoDB.",language())); }
-    knowledgeTimer = setInterval(() => { void refreshKnowledge().catch(()=>{}); }, 15000);
+    knowledgeTimer = setInterval(() => {
+      if (config.automationAllowed()) void refreshKnowledge().catch(()=>{});
+    }, 15000);
     knowledgeTimer.unref();
   }
   store = openStore(config.databasePath, config.sheetId, {
@@ -99,15 +101,18 @@ try {
     numberingStore = openNumberingStore(config.numberingDatabasePath,{operations});
     numberer = createNumberer({
       api: createNumberingApi({ sheetId: config.sheetId, token: config.token }), ledger: numberingStore,
-      addEvent: store.addEvent, enabled: ()=>config.autoNumber, timeZone: config.numberingTimeZone,
+      addEvent: store.addEvent, enabled: ()=>config.autoNumber && config.automationAllowed(), timeZone: config.numberingTimeZone,
       assertOwner: operations?.assertOwner, refreshSettings: config.jarvisEnabled ? operations?.refresh : undefined,
       archiveSheetId: config.archiveSheetId, archiveColumnId: config.archiveNumberColumnId,
     });
   }
   function afterSnapshot() {
+    if (!config.automationAllowed()) return;
     telegram?.snapshotSaved?.();
     void jarvis?.wake();
     async function prepare() {
+      // The preparation lease may have become available after closing time.
+      if (!config.automationAllowed()) return;
       followups?.start(false);
       await Promise.allSettled([approvals?.start(),sap?.start(),followups?.idle()]);
     }
@@ -120,6 +125,7 @@ try {
     store,
     pollSeconds: config.pollSeconds,
     tokenConfigured: Boolean(config.token),
+    automationAllowed: config.automationAllowed,
     onSnapshotSaved: afterSnapshot,
     numberer: numberer ? { run: () => runExclusive(() => numberer.run()), stop: () => numberer.stop(), status: () => numberer.status() } : undefined,
   });
@@ -166,6 +172,8 @@ try {
   control?.start();
   jarvis?.start();
   console.log("ECN Agent — http://127.0.0.1:" + config.port);
+  if (config.workHoursOnly) console.log("JARVIS · workspace 24/7 · automation Mon–Fri 08:00–18:00 America/New_York · " +
+    (config.automationAllowed() ? "working hours" : "manual only"));
   console.log("ECF " + config.sheetId + " · " + (numberer && config.autoNumber ? t("автонумерация Initial Review по дате создания","Initial Review numbering by creation date") : t("наблюдение","monitoring")) + t(" · интервал "," · interval ") + config.pollSeconds + t(" с"," s"));
   console.log(t("Состояние и журнал · ","State and activity log · ") + (operations ? "MongoDB / "+config.operationsMongo.database : config.databasePath));
   console.log(t("Хранилище знаний · ","Knowledge storage · ") + (knowledge ? "MongoDB / " + config.knowledgeMongo.database : t("локальное","local")));

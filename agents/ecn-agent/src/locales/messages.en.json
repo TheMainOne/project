@@ -20,6 +20,7 @@
   "Smartsheet принял запрос. Для подтверждения автоотправки нужна повторная сверка.": "Smartsheet accepted the request. Verify the automatic submission again.",
   "Не удалось подтвердить отправку. Проверь обсуждение в Smartsheet перед повторной отправкой.": "Could not confirm delivery. Check the Smartsheet discussion before trying again.",
   "Подтверждено напоминание по согласованию · ": "Approval reminder confirmed · ",
+  "Автоматический разбор продолжится в рабочее время.": "Automatic analysis will resume during working hours.",
   "Автоматическое напоминание подтверждено чтением Smartsheet.": "Automatic reminder verified in Smartsheet.",
   "Комментарий": "Comment",
   " с файлом": " with file",

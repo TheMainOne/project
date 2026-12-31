@@ -160,9 +160,9 @@ export function createTaskStore(db, transaction, now = Date.now) {
     log(id, status, reason);
     ack.run(at, event.id);
   }
-  function materialize() {
+  function materialize(rowId = null) {
     return transaction(() => {
-      const pending = db.prepare("SELECT * FROM jarvis_events WHERE processed_at IS NULL ORDER BY id").all();
+      const pending = db.prepare("SELECT * FROM jarvis_events WHERE processed_at IS NULL AND (? IS NULL OR row_id=?) ORDER BY id").all(rowId,rowId);
       for (const event of pending) materializeEvent(event);
       return pending.length;
     });
@@ -198,16 +198,18 @@ export function createTaskStore(db, transaction, now = Date.now) {
   }
   const pickup = db.prepare(`SELECT t.id FROM jarvis_tasks t JOIN jarvis_events e ON e.id=t.event_id
     JOIN jarvis_sources s ON s.source_version=e.source_version
-    WHERE t.status='QUEUED' AND t.due_at <= ? AND NOT EXISTS (
+    WHERE t.status='QUEUED' AND t.due_at <= ? AND (? IS NULL OR t.id=?) AND NOT EXISTS (
       SELECT 1 FROM jarvis_dependencies d JOIN jarvis_tasks p ON p.id=d.prerequisite
       WHERE d.task_id=t.id AND p.status <> 'COMPLETED')
     ORDER BY e.kind='ecn.manual_intake' DESC, e.priority DESC, t.due_date IS NULL, t.due_date, e.id LIMIT 1`);
-  function claim() {
+  // An explicit launch outside the schedule must not claim or even recover
+  // leases for unrelated work, including a higher-priority automatic task.
+  function claim(onlyId = null) {
     return transaction(() => {
-      for (const task of db.prepare("SELECT id,failures FROM jarvis_tasks WHERE status='ANALYZING' AND lease_until<=?").all(now())) {
+      for (const task of db.prepare("SELECT id,failures FROM jarvis_tasks WHERE status='ANALYZING' AND lease_until<=? AND (? IS NULL OR id=?)").all(now(),onlyId,onlyId)) {
         failed(task.id, task.failures, "Истёк срок выполнения предыдущей попытки.", true);
       }
-      const task = pickup.get(now());
+      const task = pickup.get(now(),onlyId,onlyId);
       if (!task) return null;
       const token = randomUUID();
       db.prepare(`UPDATE jarvis_tasks SET token=?,lease_until=?,attempts=attempts+1,status='ANALYZING',
@@ -306,6 +308,7 @@ export function createTaskStore(db, transaction, now = Date.now) {
   }
 
   return { recordSnapshot, api: {
+    pending:id=>["QUEUED","ANALYZING"].includes(summary.get(id)?.status),
     materialize, claim, finish, retry, resumeWaiting, currentVersion, get, setDeadline, addDependency, reserveAnalysis, reserveApproval, intakeState,
     requestIntake,manualIntake,manualIntakeRows:()=>requestedRows.all(),
     reserveSap:(row,basis,limits)=>budget.reserveSap(row,basis,limits,()=>Boolean(currentVersion(row))),

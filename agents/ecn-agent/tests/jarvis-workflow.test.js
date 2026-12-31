@@ -95,6 +95,45 @@ test("disabled auto-analysis, missing key and pause keep work local; a manual re
   assert.equal(f.core.getStatus().usage.daily, 0);
 });
 
+test("an explicit task retry after hours cannot drain the background queue", async t => {
+  let open = true;
+  const f = fixture(t, {automationAllowed: () => open});
+  f.failWith(401); await f.sync();
+  const failed = f.task();
+  assert.equal(failed.status, "BLOCKED");
+  f.failWith(0);
+  open = false;
+  f.input.rows.push(rawSheet({offset:1}).rows[0]);
+  await f.sync();
+  f.store.tasks.materialize();
+  const next = f.core.listTasks().find(t => t.id !== failed.id);
+  f.core.retry(failed.id, failed.sourceVersion);
+  await f.core.wake();
+  assert.equal(f.core.getTask(failed.id).status, "COMPLETED");
+  assert.equal(f.core.getTask(next.id).attempts, 0);
+  assert.equal(f.calls(), 2);
+  open = true;
+  await f.core.wake();
+  assert.equal(f.core.getTask(next.id).status, "COMPLETED");
+  assert.equal(f.calls(), 3);
+});
+
+test("closing time between claim and provider call defers the task without spending any budget", async t => {
+  let open = true;
+  const f = fixture(t, {automationAllowed: () => open});
+  const analyze = f.reviews.analyze;
+  f.reviews.analyze = (...args) => {open=false;return analyze(...args);};
+  await f.sync();
+  assert.equal(f.task().status, "WAITING_FOR_USER");
+  assert.equal(f.calls(), 0);
+  assert.equal(f.core.getStatus().usage.daily, 0);
+  f.reviews.analyze = analyze;
+  open = true;
+  await f.core.wake();
+  assert.equal(f.task().status, "COMPLETED");
+  assert.equal(f.calls(), 1);
+});
+
 test("automatic request cap blocks new calls and resumes after a UTC day boundary", async t => {
   const f = fixture(t, {jarvisDailyLimit: 1});
   await f.sync();

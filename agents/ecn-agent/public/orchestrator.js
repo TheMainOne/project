@@ -1,4 +1,4 @@
-import {locale,t} from "./i18n.js";
+import {locale,t,manualMode} from "./i18n.js";
 import {guidancePanel} from "./guidance.js";
 
 const endpoint="/api/jarvis/orchestrator";
@@ -235,7 +235,7 @@ function showDetail(item) {
   current.append(node("strong",item.current || states[item.state]),progress(item));
   if (item.reason) current.append(node("p",item.reason,"text"));
   else if (item.runPending) current.append(node("p",t("Запрос принят и ожидает запуска.","The requested check is queued.")));
-  else if (item.state==="QUEUED" && data.mode==="manual" && !item.runPending)
+  else if (item.state==="QUEUED" && (data.mode==="manual" || data.manualOnly) && !item.runPending)
     current.append(node("p",t("Запусти проверку маршрута для этой ECN.","Run a route check for this ECN.")));
   report.append(current);
   const actions=node("div",null,"buttons");
@@ -322,9 +322,10 @@ async function refresh() {
       return;
     }
     if (!Array.isArray(next?.items)) throw new Error();
-    const changed=offline || next.mode!==data?.mode || JSON.stringify(next.items)!==JSON.stringify(data?.items);
+    const changed=offline || next.mode!==data?.mode || next.manualOnly!==data?.manualOnly || JSON.stringify(next.items)!==JSON.stringify(data?.items);
     data=next;
     offline=false;
+    el("refresh").textContent=data.manualOnly ? manualMode.sync : labels.refresh;
     el("dashboard").hidden=false;
     el("snapshot").replaceChildren(
       node("span",data.paused ? t("Приостановлено","Paused") : data.running ? t("Идёт проверка","Checking") :
@@ -334,7 +335,7 @@ async function refresh() {
         data.aiEnabled ? t("ИИ-проверка включена","AI routing enabled") : t("Без новых запросов к ИИ","No new model calls")),
       node("span",data.lastSyncAt ? t("Снимок от ","Snapshot from ")+when(data.lastSyncAt) :
         t("Ожидание снимка Smartsheet","Waiting for a Smartsheet snapshot")));
-    el("mode").textContent=data.mode==="manual" ? t("По запросу","On demand") : t("Теневой режим","Shadow mode");
+    el("mode").textContent=data.mode==="manual" || data.manualOnly ? t("По запросу","On demand") : t("Теневой режим","Shadow mode");
     el("feedback").textContent=data.warning || "";
     if (changed) render();
   } catch {
@@ -346,6 +347,22 @@ async function refresh() {
     availability();
   }
 }
-el("refresh").onclick=refresh;
+el("refresh").onclick=async()=>{
+  if (running || loading) return;
+  if (!data?.manualOnly) return refresh();
+  // A stale snapshot blocks route checks. Only an explicit click refreshes Smartsheet.
+  running=true;
+  availability();
+  try {
+    const response=await fetch("/api/sync?readOnly=1",{method:"POST",headers:{"X-ECN-UI":"1"},signal:AbortSignal.timeout(15000)});
+    if (!response.ok) throw new Error();
+    el("notice").textContent=t("Запрошено обновление из Smartsheet.","Smartsheet refresh requested.");
+  } catch {
+    el("notice").textContent=t("Не удалось запросить обновление из Smartsheet.","Could not request a Smartsheet refresh.");
+  } finally {
+    running=false;
+    await refresh();
+  }
+};
 void refresh();
 setInterval(()=>{if (!document.hidden) void refresh();},10000);

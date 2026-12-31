@@ -262,7 +262,7 @@ export function createControl({config,store,monitor,jarvis,learning,telegram,now
     });
     return {
       version:state.version,storage:config.operations ? "mongo" : "local",monitorState:local.monitorState,
-      paused:store.getMeta("paused")===true,lastSyncAt:local.lastSyncAt,
+      paused:store.getMeta("paused")===true,lastSyncAt:local.lastSyncAt,manualOnly:Boolean(monitor.status().manualOnly),
       aiConfigured:Boolean(config.openaiKey),model:config.openaiModel,usage:status.usage || {daily:0,monthly:0},settings,
       sessionTokens:sessionTokenUsage(),
       devices:[local,...devices.filter(d=>d.id!==deviceId)].map(d=>({...d,current:d.id===deviceId,

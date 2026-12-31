@@ -58,6 +58,7 @@ function fixture(t,options={}) {
       assert.equal(path,"/discussions/21/comments");
       const {text}=JSON.parse(o.body);
       writes.push("POST");
+      options.onPost?.();
       const result={id:900+thread.comments.length,discussionId:21,text,
         createdBy:{email:owner},createdAt:new Date().toISOString()};
       thread.comments.push(result);
@@ -71,6 +72,7 @@ function fixture(t,options={}) {
     }
     if (path==="/rows/1000/discussions") return Response.json({pageNumber:1,totalPages:1,totalCount:1,data:[thread]});
     if (path==="/discussions/21") {
+      options.onReadDiscussion?.();
       if (options.lateReply && thread.comments.length===1) reply();
       return Response.json(thread);
     }
@@ -107,6 +109,43 @@ function fixture(t,options={}) {
   return {writes,reviews,log,store,thread,run,reply,view,cfg,get service(){return service;},row,comments,
     async restart(){await service.close();service=create();}};
 }
+
+test("outside working hours follow-up analysis is manual and weekly sends wait for the next automatic run",async t=>{
+  const f=fixture(t);
+  let allowed=false;
+  f.cfg.automationAllowed=()=>allowed;
+  await f.run();
+  assert.equal(f.reviews.length,0);
+  const state=await f.run(null,true);
+  assert.equal(f.reviews.length,1);
+  assert.equal(state.weekly.entries[0].enabled,true);
+  assert.deepEqual(f.writes,[]);
+  allowed=true;
+  await f.run();
+  assert.deepEqual(f.writes,["POST","PUT"]);
+});
+
+test("weekly follow-up rechecks the clock after reading Smartsheet and before posting",async t=>{
+  let allowed=true;
+  const f=fixture(t,{onReadDiscussion(){allowed=false;}});
+  f.cfg.automationAllowed=()=>allowed;
+  await f.run();
+  assert.equal(allowed,false);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("closing time after an accepted weekly reply keeps its receipt and prevents a date write or duplicate",async t=>{
+  let allowed=true;
+  const f=fixture(t,{onPost(){allowed=false;}});
+  f.cfg.automationAllowed=()=>allowed;
+  await f.run();
+  assert.deepEqual(f.writes,["POST"]);
+  allowed=true;
+  const state=await f.run(second);
+  assert.deepEqual(f.writes,["POST"]);
+  assert.equal(state.weekly.entries[0].eligible,false);
+  assert.ok(state.weekly.entries[0].warning);
+});
 
 test("weekly replies use the original thread and change just the dates, across restarts and year boundaries",async t=>{
   const f=fixture(t,{now:"2026-12-28T13:59:59Z"});

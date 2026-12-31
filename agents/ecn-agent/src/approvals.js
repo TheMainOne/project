@@ -142,6 +142,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   const claimAttempt = db.prepare("INSERT OR IGNORE INTO approval_dispatch VALUES (?,?)");
   const removeAttempt = db.prepare("DELETE FROM approval_dispatch WHERE row_id=? AND body=?");
   const jobs = new Map(), stop = new AbortController();
+  const automationAllowed=()=>config.automationAllowed?.()!==false;
   const shared = config.knowledgeSource;
   const source = shared || config.knowledgeDirectory;
   const routing=config.jarvisApprovalReviewEnabled ? createRoutingService({db,config,reader,fetchImpl,
@@ -179,6 +180,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const routed = coordinatorPlan(ctx) || (isSimpleCsd(ctx.row) ? csdProposal(ctx.row,ctx.groups,history || store.readRows()) : null);
     const decision=ctx.intake?.result;
     const pending=ctx.intake && !decision;
+    const deferred=pending && !ctx.intake.requested && ctx.intake.status==="QUEUED" && !automationAllowed();
     let plan=routed || (saved?.basis === ctx.version ? JSON.parse(saved.body) : null);
     if (decision) {
       const {intake,analysis}=decision;
@@ -201,8 +203,9 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
         plan.review={...plan.review,status:"NEEDS_HUMAN_REVIEW"};
     }
     return {id,number:ctx.row.ecnNumber,description:ctx.row.description,groups:ctx.groups,basis:ctx.version,plan,attempt:publicAttempt(attempt(id)),
-      busy:jobs.has(id) || !!(pending && ["QUEUED","ANALYZING"].includes(ctx.intake.status)),
-      notice:pending ? ctx.intake.reason || t("Идёт ИИ-разбор ECN.","AI is reviewing the ECN.") : routed ? "" : !config.openaiKey ? t("Для рекомендаций добавь OPENAI_API_KEY в .env.","Add OPENAI_API_KEY to .env to enable recommendations.") :
+      busy:jobs.has(id) || !!(pending && !deferred && ["QUEUED","ANALYZING"].includes(ctx.intake.status)),
+      notice:deferred ? t("Авторазбор ждёт рабочих часов. Можно запустить разбор вручную.","Automatic review is waiting for business hours. You can start a manual review now.") :
+      pending ? ctx.intake.reason || t("Идёт ИИ-разбор ECN.","AI is reviewing the ECN.") : routed ? "" : !config.openaiKey ? t("Для рекомендаций добавь OPENAI_API_KEY в .env.","Add OPENAI_API_KEY to .env to enable recommendations.") :
       !ctx.kb.version ? t("Опубликуй базу знаний для рекомендаций.","Publish the knowledge base to enable recommendations.") : ""};
   }
   function library(ctx) {
@@ -279,6 +282,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
   }
   const observedJobs=new WeakMap();
   function generate(id,manual,options) {
+    if (!manual && !automationAllowed()) return;
     const result=preparePlan(id,manual,options);
     if (result?.then) {
       // Concurrent requests for the same plan must share the same promise.
@@ -297,7 +301,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
     const version = budgeted ? store.tasks?.currentVersion(id) : null;
     const limits={get dailyLimit(){return config.jarvisDailyLimit;},get monthlyLimit(){return config.jarvisMonthlyLimit;}};
     const beforeRequest = budgeted ? (step=ctx.version) => {
-      if (stop.signal.aborted || config.jarvisPreparationMode==="manual" || store.getMeta("paused") || (!afterNumbering && policyMode("approval.prepare",config)!=="AUTO")) return false;
+      if (stop.signal.aborted || (!manual && !automationAllowed()) || config.jarvisPreparationMode==="manual" || store.getMeta("paused") || (!afterNumbering && policyMode("approval.prepare",config)!=="AUTO")) return false;
       if (!store.tasks) return afterNumbering && store.reserveNumberedApproval(id,step,limits);
       return store.tasks.currentVersion(id)===version && store.tasks.reserveApproval(id,step,limits);
     } : undefined;
@@ -476,7 +480,7 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       });
     },
     start() {
-      if (worker || stop.signal.aborted) return worker;
+      if (worker || stop.signal.aborted || !automationAllowed()) return worker;
       const allEligible = policyMode("approval.prepare",config) === "AUTO";
       const prepare=config.jarvisPreparationMode!=="manual" && (allEligible ? store.tasks : ledger);
       if (!prepare && !learningEnabled()) return;
@@ -486,17 +490,19 @@ export function createApprovals({config,store,reader,ledger,runExclusive,refresh
       if ((budgeted || learningEnabled()) && store.getMeta("paused")) return;
       worker = (async () => {
         if (shared) await shared.refresh();
+        if (!automationAllowed()) return;
         const history = allEligible || learningEnabled() ? store.readRows() : undefined;
         // Observe ready local rules and existing proposals for all Initial
         // Review rows, without enlarging the set sent to the AI provider.
         if (learningEnabled()) for (const row of history) {
+          if (!automationAllowed()) return;
           if (isApprovalEligible(row)) observe(row.id,undefined,history);
         }
         if (!prepare) return;
         const candidates = allEligible ? history.filter(isApprovalEligible).map(row => ({rowId:row.id,number:row.ecnNumber})) :
           ledger.assignments().filter(a => a.state === "assigned");
         for (const {rowId,number} of candidates) {
-          if (stop.signal.aborted || config.jarvisPreparationMode==="manual" ||
+          if (stop.signal.aborted || !automationAllowed() || config.jarvisPreparationMode==="manual" ||
               allEligible!==(policyMode("approval.prepare",config)==="AUTO") || (budgeted && store.getMeta("paused"))) break;
           const row = store.row(rowId);
           if (isApprovalEligible(row) && row.ecnNumber === number) {

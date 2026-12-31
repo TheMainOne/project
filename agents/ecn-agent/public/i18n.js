@@ -1,6 +1,13 @@
 export const language = globalThis.document?.documentElement?.lang === "en" ? "en" : "ru";
 export const locale = language === "en" ? "en-US" : "ru-RU";
 export const t = (ru, en) => language === "en" ? en : ru;
+export const manualMode = {
+  label: t("Ручной режим", "Manual mode"),
+  hours: t("Автоматические проверки · Пн–Пт, 08:00–18:00 по Нью-Йорку", "Automatic checks · Mon–Fri, 08:00–18:00 New York time"),
+  sync: t("Обновить из Smartsheet", "Refresh from Smartsheet"),
+  hint: t("Обновление загрузит строки, комментарии и файлы без автонумерации, фонового анализа и рассылок.",
+    "Refresh loads rows, comments and files without numbering, background analysis or reminders."),
+};
 export const calendarDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) ?
   new Date(value+"T00:00:00Z").toLocaleDateString(locale,{timeZone:"UTC",year:"numeric",month:"2-digit",day:"2-digit"}) : value;
 

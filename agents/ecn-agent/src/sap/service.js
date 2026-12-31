@@ -22,6 +22,7 @@ const lookup=/^(?:please\s+)?(?:check|verify|display|проверь(?:те)?|с�
 const change=/\b(?:and|then|replace|change|remove|extend|update|set|create|except|unless)\b|изменить|за исключением/iu;
 
 export function createSapService({config,store,reader,fetchImpl=fetch,request,now=Date.now}) {
+  const automationAllowed=()=>config.automationAllowed?.()!==false;
   if (!config.operations) mkdirSync(dirname(config.reviewDatabasePath),{recursive:true});
   const db=config.operations?.database("reviews") ?? new DatabaseSync(config.reviewDatabasePath);
   db.exec(`PRAGMA busy_timeout=5000;
@@ -89,6 +90,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     }
     const items=reviewFiles(snap.files,ids,config.token && reader);
     const files=await readSelectedFiles(items,{reader,fetchImpl,signal,ensureCurrent});
+    if (automatic && !automationAllowed()) return;
     if (config.knowledgeSource) await config.knowledgeSource.refresh();
     signal.throwIfAborted();ensureCurrent();
     const key=digest([snap.basis,files.map(f=>[f.id,f.hash]),...(language()==="ru" ? [] : [language()])]),owner=randomUUID();
@@ -122,7 +124,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
         allow(step) {
           ensureCurrent();
           if (!automatic) return true;
-          if (store.getMeta("paused") || policyMode("sap.plan",config)!=="AUTO") {pendingReason=paused();return false;}
+          if (!automationAllowed() || store.getMeta("paused") || policyMode("sap.plan",config)!=="AUTO") {pendingReason=paused();return false;}
           pendingReason=quota();
           return store.tasks.reserveSap(id,digest([key,step]),{dailyLimit:config.jarvisDailyLimit,monthlyLimit:config.jarvisMonthlyLimit});
         },
@@ -152,7 +154,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
     } finally {release.run(sheet,id,key,owner);}
   }
   function start() {
-    if (worker || stop.signal.aborted || policyMode("sap.plan",config)!=="AUTO" || !store.tasks || !config.openaiKey || store.getMeta("paused")) return worker;
+    if (worker || stop.signal.aborted || !automationAllowed() || policyMode("sap.plan",config)!=="AUTO" || !store.tasks || !config.openaiKey || store.getMeta("paused")) return worker;
     worker=(async()=>{
       if (config.knowledgeSource) {
         try { await config.knowledgeSource.refresh(); }
@@ -162,7 +164,7 @@ export function createSapService({config,store,reader,fetchImpl=fetch,request,no
         }
       }
       for (const row of store.readRows().filter(eligible)) {
-        if (stop.signal.aborted || store.getMeta("paused")) break;
+        if (stop.signal.aborted || !automationAllowed() || store.getMeta("paused")) break;
         try {
           const ctx=context(row.id), saved=latest.get(sheet,row.id,ctx.snap.basis);
           // Resume unfinished work in its original language. Switching the UI

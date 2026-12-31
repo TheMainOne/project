@@ -2,7 +2,8 @@ import { SmartsheetError } from "./smartsheet.js";
 import { OperationalError } from "./operations/model.js";
 import { usePreferredLanguage } from "./i18n.js";
 
-export function createMonitor({ reader, store, pollSeconds, tokenConfigured, numberer, onSnapshotSaved, operations }) {
+export function createMonitor({ reader, store, pollSeconds, tokenConfigured, numberer, onSnapshotSaved, operations,
+  automationAllowed = () => true }) {
   let timer = null;
   let running = null;
   let readingOnly = false;
@@ -15,6 +16,12 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
     clearTimeout(timer);
     nextCheckAt = null;
     if (stopped || !tokenConfigured || (!operations && store.getMeta("paused"))) return;
+    if (!automationAllowed()) {
+      // Only check the local clock until the next working minute. No MongoDB
+      // monitor lease, Smartsheet request or job preparation while idle.
+      timer = usePreferredLanguage(() => setTimeout(poll, 60000 - Date.now() % 60000));
+      return;
+    }
     nextCheckAt = new Date(Date.now() + pollSeconds * 1000).toISOString();
     timer = usePreferredLanguage(()=>setTimeout(poll, pollSeconds * 1000));
   }
@@ -22,6 +29,7 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
   function poll() {
     nextCheckAt = null;
     if (stopped || (!operations && store.getMeta("paused"))) return;
+    if (!automationAllowed()) return schedule();
     if (readingOnly && running) {
       void running.then(poll);
       return;
@@ -40,15 +48,16 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
     }
   }
 
-  function runCycle(withNumbering,scheduled=false) {
+  function runCycle(withNumbering,scheduled=false,allowPreparation=true) {
     if (stopped || !tokenConfigured) return Promise.resolve({ ok: false });
+    const mayPrepare = allowPreparation && automationAllowed();
     if (withNumbering) {
       clearTimeout(timer);
       nextCheckAt = null;
     }
     readingOnly = !withNumbering;
     async function work() {
-      if (stopped) return {ok:false};
+      if (stopped || (scheduled && !automationAllowed())) return {ok:false};
       if (operations) {
         // A read-only refresh, or a laptop with auto-numbering disabled, must
         // not postpone the next numbering pass indefinitely.
@@ -68,7 +77,7 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
         let summary = store.saveSheet(sheet, runId);
         snapshotSaved = true;
         const pauseRequested = scheduled && operations && store.getMeta("paused");
-        const numbering = withNumbering && numberer && !pauseRequested ? await numberer.run() : null;
+        const numbering = withNumbering && numberer && !pauseRequested && automationAllowed() ? await numberer.run() : null;
         if (withNumbering) lastNumberingError = numbering?.error || null;
         if (numbering?.writes || numbering?.assigned) {
           runId = store.beginRun();
@@ -76,9 +85,11 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
           if (operations) await operations.refresh();
           summary = store.saveSheet(updated, runId);
         }
-        error = lastNumberingError;
-        if (operations) operations.detached(() => onSnapshotSaved?.());
-        else onSnapshotSaved?.();
+        error = automationAllowed() ? lastNumberingError : null;
+        if (mayPrepare && automationAllowed()) {
+          if (operations) operations.detached(() => onSnapshotSaved?.());
+          else onSnapshotSaved?.();
+        }
         return { ok: !error, summary, ...(numbering ? { numbering } : {}) };
       } catch (failure) {
         error = failure instanceof SmartsheetError || failure instanceof OperationalError
@@ -103,24 +114,36 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
     return running;
   }
 
-  function sync() {
+  function sync({readOnly = false} = {}) {
+    if (readOnly || !automationAllowed()) return running || runCycle(false,false,false);
     if (!running) return runCycle(true);
-    return readingOnly ? running.then(sync) : running;
+    return readingOnly ? running.then(() => sync()) : running;
   }
 
   return {
     start() {
+      if (!operations) store.recover();
+      if (!automationAllowed()) return schedule();
       if (operations) { void runCycle(true,true); return; }
-      store.recover();
       if (!store.getMeta("paused")) void sync();
     },
     sync,
+    refreshOnOpen() {
+      // One user-initiated read on opening the site. Navigating between
+      // JARVIS pages must not pull the full sheet for every page load.
+      if (automationAllowed() || store.getMeta("paused")) return;
+      const age = Date.now() - Date.parse(store.getMeta("lastSyncAt"));
+      if (age >= 0 && age < Math.min(pollSeconds, 120) * 1000) return;
+      return sync({readOnly:true});
+    },
     async refreshAfterWrite() {
+      const allowPreparation = automationAllowed();
       // A read already in flight may predate the submitted comment. Schedule a fresh read after it.
       if (running) await running;
       // A new cycle started after the comment can already see it.
       if (running) return running;
-      return operations ? operations.detached(() => runCycle(false)) : runCycle(false);
+      const refresh = () => runCycle(false, false, allowPreparation);
+      return operations ? operations.detached(refresh) : refresh();
     },
     setPaused(paused) {
       store.setPaused(paused);
@@ -128,14 +151,20 @@ export function createMonitor({ reader, store, pollSeconds, tokenConfigured, num
         clearTimeout(timer);
         nextCheckAt = null;
         if (operations) schedule();
+      } else if (!automationAllowed()) {
+        // Clearing a user's pause must not start an automatic cycle tonight.
+        schedule();
+        void sync({ readOnly: true });
       } else {
         void sync();
       }
     },
     status() {
+      const manualOnly = !automationAllowed();
       return {
         running: running !== null,
-        nextCheckAt,
+        manualOnly,
+        nextCheckAt: manualOnly ? null : nextCheckAt,
         error,
         numbering: numberer?.status() || { enabled: false },
         state: !tokenConfigured ? "needs_token" : error ? "error" : running ? "syncing" : store.getMeta("paused") ? "paused" : "watching",

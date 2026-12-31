@@ -375,6 +375,7 @@ textarea,.query{border:1px solid #d6e1ee;resize:vertical;padding:12px;border-rad
 [hidden]{display:none!important}
 .account strong{display:block}
 #sync-errors{margin:14px var(--pad) 0;padding:10px 16px;border-radius:9px;background:#fff3df;color:#88480b;overflow-wrap:anywhere}
+.sync-state.manual{color:#4953a0;background:#eef0ff}
 .sync-state.bad{color:#af362e;background:#fff0ef}
 #tools .search{width:min(450px,100%);min-width:0}
 #homeFilter{color:var(--sub);border:none;max-width:160px}

@@ -10,10 +10,10 @@ export {mountCard};
 const openPlan=t("Открыть план","View plan");
 const tabLabels={overview:t("Обзор","Overview"),approvals:t("Согласование","Approvals"),plan:t("План действий","Action plan"),comments:t("Комментарии","Comments"),files:t("Вложения","Files")};
 const changeTab=(tab,label)=>btn("tab:"+tab,label+icon("arrowRight",15),"link");
-const reviewing=r=>r?.numberedAI?.enabled && ["QUEUED","ANALYZING"].includes(r.numberedAI.status);
+const reviewing=r=>r?.numberedAI?.enabled && !r.numberedAI.deferred && ["QUEUED","ANALYZING"].includes(r.numberedAI.status);
 const reviewStamp=r=>{
  const state=r?.numberedAI, intake=state?.result?.intake;
- return JSON.stringify([state?.sourceVersion,state?.status,state?.result?.id,intake?.resolution,intake?.routeCheck,intake?.choices,state?.enabled]);
+ return JSON.stringify([state?.sourceVersion,state?.status,state?.result?.id,intake?.resolution,intake?.routeCheck,intake?.choices,state?.enabled,state?.deferred]);
 };
 function reviewButton(r,pending) {
  if (!r.intakeVersion) return "";
@@ -31,6 +31,7 @@ function intakeSummary(r) {
   const status=state.status;
   const label=!state.enabled?t("Автоанализ на паузе","Auto-analysis paused"):
    status==="ANALYZING"?t("Проверяю заявку и вложения…","Reviewing request and files…"):
+   state.deferred?t("В очереди на рабочее время","Queued for business hours"):
    status==="QUEUED"?t("В очереди","Queued"):t("Ожидает проверки","Review needed");
   return `<div class="panel pad stack"><div class="between wrap"><h2>${heading}</h2>${badge(label,"orange")}</div>
    ${state.reason?`<p>${esc(state.reason)}</p>`:""}
@@ -300,7 +301,7 @@ function mountCard(main,ui,{refresh,notify}) {
  }
  async function update(force=false) {
   const preview=ui.state.rows.find(r=>r.id===id) || item()?.row;
-  const key=JSON.stringify([preview,item()?.eligible,item()?.unconfirmed,ui.state.learningStamp,ui.state.commentsLoaded,ui.state.attachmentsLoaded,ui.state.lastSyncAt]);
+  const key=JSON.stringify([preview,item()?.eligible,item()?.unconfirmed,ui.state.learningStamp,ui.state.commentsLoaded,ui.state.attachmentsLoaded,ui.state.lastSyncAt,ui.state.monitor?.manualOnly]);
   if (!force && signature===key && row) {footer();return;}
   const ticket=++seq;
   try {

@@ -162,6 +162,57 @@ test("the local card can explicitly review an older ECN once, protecting the req
   assert.equal(f.requests.length,2);
 });
 
+test("after hours only the requested revision uses OpenAI and the next edit waits until opening",async t=>{
+  let open=false;
+  const f=fixture(t,{automationAllowed:()=>open});
+  f.assign();f.file(100);await f.sync();
+  assert.equal(f.state().status,"QUEUED");
+  assert.equal(f.approvals.detail(f.id).busy,false);
+  assert.deepEqual(f.requests,[]);
+  assert.deepEqual(f.downloads,[]);
+  const original=f.core.intakeVersion(f.id);
+  const run=async()=>{
+    await f.core.requestIntake(f.id,f.core.intakeVersion(f.id));
+    await f.wake();
+    assert.equal(f.state().status,"COMPLETED",f.state().reason);
+    assert.equal(f.state().requested,true);
+    return f.state().result.id;
+  };
+  const first=await run();
+  await assert.rejects(f.core.requestIntake(f.id,original),{status:409});
+  assert.notEqual(await run(),first);
+  assert.equal(f.core.listTasks().some(r=>r.rowId===String(f.old.id)),false);
+  assert.deepEqual(f.downloads,["100","100"]);
+  f.row.cells.at(-1).value="Updated request after a manual review";
+  await f.sync();
+  await f.restart();await f.wake();
+  assert.equal(f.state().requested,false);
+  assert.equal(f.state().status,"QUEUED");
+  assert.equal(f.requests.length,2);
+  open=true;await f.wake();
+  assert.equal(f.state().status,"COMPLETED");
+  assert.equal(f.requests.length,3);
+  assert.deepEqual(f.store.tasks.budgetUsage(),{daily:3,monthly:3});
+});
+
+test("a restart after hours resumes only a pending explicit OpenAI run, including its retry deadline",async t=>{
+  const f=fixture(t,{automationAllowed:()=>false});
+  f.assign();await f.sync();
+  f.edit(answer=>{answer.summary.ruleId="invalid";});
+  await f.core.requestIntake(f.id,f.core.intakeVersion(f.id));await f.wake();
+  assert.equal(f.state().status,"QUEUED");
+  assert.equal(f.requests.length,1);
+  f.edit(null);
+  await f.restart();await f.wake();
+  assert.equal(f.requests.length,1);
+  f.advance();await f.wake();
+  assert.equal(f.requests.length,2);
+  assert.equal(f.state().status,"COMPLETED");
+  await f.restart();await f.wake();
+  assert.equal(f.requests.length,2);
+  assert.equal(f.core.listTasks().some(task=>task.rowId!==f.id),false);
+});
+
 test("manual reanalysis fences outdated rows and preserves results when prerequisites or quota are missing",async t=>{
   const f=fixture(t,{jarvisDailyLimit:1});
   const force=(version=f.core.intakeVersion(f.id))=>f.core.requestIntake(f.id,version);

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { monitorSettings } from "./approval-monitor/clock.js";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { inAutomationHours } from "./automation-hours.js";
 import { ECF_SHEET_ID, ECN_ARCHIVE_SHEET_ID, ECN_ARCHIVE_NUMBER_COLUMN_ID } from "./sheet-ids.js";
 
 export const projectDirectory = fileURLToPath(new URL("../", import.meta.url));
@@ -127,10 +128,15 @@ export function loadConfig() {
   if (!["true", "false"].includes(autoNumberValue)) throw new Error("ECN_AUTO_NUMBER must be true or false");
   const followupAuto = String(env.ECN_FOLLOWUP_AI_AUTO || "false").trim().toLowerCase();
   if (!["true","false"].includes(followupAuto)) throw new Error("ECN_FOLLOWUP_AI_AUTO must be true or false");
+  // The EC2 unit takes precedence over a copied laptop .env. Local npm start
+  // stays unrestricted unless the same schedule is explicitly requested.
+  const workHoursOnly = flag(process.env.JARVIS_WORK_HOURS_ONLY ?? env.JARVIS_WORK_HOURS_ONLY, "JARVIS_WORK_HOURS_ONLY");
   let telegram;
   try {telegram=telegramSettings(env);} catch(error){telegram={enabled:false,error:error.message};}
   return {
     ...jarvisSettings(env),
+    workHoursOnly,
+    automationAllowed: workHoursOnly ? inAutomationHours : () => true,
     language:env.ECN_LANGUAGE?.trim().toLowerCase()==="en" ? "en" : "ru",
     displayName:(env.ECN_DISPLAY_NAME || coordinatorName(env.ECN_FOLLOWUP_EMAIL)).trim().slice(0,80),
     telegram,

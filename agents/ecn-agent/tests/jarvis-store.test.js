@@ -54,6 +54,24 @@ test("enabling JARVIS bootstraps historical and manually numbered active ECNs wi
   assert.equal(q.list().length, 2);
 });
 
+test("a selected task can run without recovering an expired or claiming an urgent background task", t => {
+  const f = fixture(t, 3), store = f.open(), q = store.tasks;
+  f.sheet.rows[0].priority = f.sheet.rows[1].priority = "Urgent";
+  f.save(store);
+  assert.equal(q.materialize("1002"), 1);
+  const [selected] = q.list();
+  assert.equal(selected.rowId, "1002");
+  assert.equal(q.materialize(), 2);
+  const abandoned = q.claim();
+  assert.equal(abandoned.rowId, "1000");
+  f.clock.value += 300000;
+  assert.equal(q.claim(selected.id).id, selected.id);
+  assert.equal(q.get(abandoned.id).status, "ANALYZING");
+  assert.equal(q.claim(selected.id), null);
+  assert.equal(q.claim().rowId, "1001");
+  assert.equal(q.get(abandoned.id).status, "QUEUED");
+});
+
 test("snapshot and outbox roll back together, and task creation and event acknowledgement roll back together", t => {
   const f = fixture(t), store = f.open(), q = store.tasks;
   f.sql("CREATE TRIGGER fault BEFORE INSERT ON jarvis_events BEGIN SELECT RAISE(ABORT, 'injected event failure'); END;");

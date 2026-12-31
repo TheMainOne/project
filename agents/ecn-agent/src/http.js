@@ -17,7 +17,7 @@ import { createImplementationService } from "./implementation/service.js";
 import { createImplementationMonitor } from "./implementation/monitor.js";
 import { createConversationIntelligence } from "./communication/intelligence.js";
 import { policyMode } from "./core/policy-engine.js";
-import { language, withLanguage } from "./i18n.js";
+import { language, withLanguage, t } from "./i18n.js";
 import { guidanceFor } from "./guidance/service.js";
 import { createGuidanceQueue } from "./guidance/queue.js";
 import { compatibleStudy } from "./guidance/study.js";
@@ -242,8 +242,9 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           (url.pathname==="/jarvis" && !url.search);
         const asset = assets.get(tools ? "/sheet" : modern ? "/" : url.pathname);
         res.writeHead(200, { "Content-Type": asset.type });
-        res.end(asset.type.startsWith("text/html") ? localizePage(asset.body.toString("utf8"),language()) : asset.body);
-        return;
+        if (!asset.type.startsWith("text/html")) return res.end(asset.body);
+        const html = localizePage(asset.body.toString("utf8"),language());
+        return res.end(config.automationAllowed?.() === false ? html.replace("<html ", "<html data-ecn-manual ") : html);
       }
       if (req.method==="GET" && url.pathname==="/api/guidance-queue" && guidanceQueue) {
         return sendJson(res,200,await guidanceQueue.overview());
@@ -354,7 +355,8 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       if (req.method === "GET" && /^\/api\/rows\/[1-9]\d*$/.test(url.pathname)) {
         const row = store.row(url.pathname.split("/").at(-1));
         const intake=row && store.intakeState?.(row.id);
-        if (intake) row.numberedAI={...intake,enabled:Boolean(config.jarvisNumberedAnalysis || intake.requested)};
+        if (intake) row.numberedAI={...intake,enabled:Boolean(config.jarvisNumberedAnalysis || intake.requested),
+          deferred:config.automationAllowed?.()===false && !intake.requested && intake.status==="QUEUED"};
         if (row && jarvis?.intakeVersion) {
           row.intakeVersion=jarvis.intakeVersion(row.id);
           if (row.intakeVersion) row.intakeBudget={...store.tasks.budgetUsage(),
@@ -568,8 +570,18 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
         if (!config.token) {
           return sendJson(res, 409, { error: "Заполни SMARTSHEET_API_TOKEN в .env и перезапусти приложение." });
         }
-        if (url.pathname === "/api/sync") void monitor.sync();
-        else monitor.setPaused(url.pathname === "/api/pause");
+        if (url.pathname === "/api/sync") {
+          if (url.searchParams.get("onOpen")==="1") {
+            if (config.automationAllowed?.()===false) {
+              void monitor.refreshOnOpen();
+              await config.knowledgeSource?.refresh();
+            }
+          } else void monitor.sync({readOnly:url.searchParams.get("readOnly")==="1" || config.automationAllowed?.()===false});
+        } else {
+          if (config.automationAllowed?.()===false && !(url.pathname === "/api/resume" && store.getMeta("paused")))
+            return sendJson(res,409,{error:t("Вне рабочих часов доступно ручное обновление.","Use manual refresh outside working hours.")});
+          monitor.setPaused(url.pathname === "/api/pause");
+        }
         return sendJson(res, 202, { ok: true });
       }
       return sendJson(res, 404, { error: "Маршрут не найден." });

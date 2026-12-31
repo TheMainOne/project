@@ -1,15 +1,12 @@
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
+import { inAutomationHours } from "../agents/ecn-agent/src/automation-hours.js";
 import { ECF_SHEET_ID } from "../agents/ecn-agent/src/sheet-ids.js";
 import { isNumberingCandidate } from "../agents/ecn-agent/src/numbering-rules.js";
 import { commentVerification } from "../agents/ecn-agent/src/smartsheet-write.js";
 
 // This reader must stay independent of the worker, its leases and SQLite projections.
 const zone = "America/New_York";
-const clock = new Intl.DateTimeFormat("en-US", {
-  timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
-  weekday: "short", hour: "2-digit", hourCycle: "h23",
-});
 const day = new Intl.DateTimeFormat("sv-SE", { timeZone: zone });
 const clean = (value, max = 180) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const newest = (a, b) => b.at.localeCompare(a.at);
@@ -18,16 +15,16 @@ const keys = ["paused", "lastSyncAt", "commentsSyncAt", "attachmentsSyncAt",
   "unavailableCommentAttachmentCount", "sheet"];
 
 export function serverHealth(now, device, meta) {
-  const { weekday, hour } = Object.fromEntries(clock.formatToParts(now).map(p => [p.type, p.value]));
-  const scheduled = !["Sat", "Sun"].includes(weekday) && +hour >= 8 && +hour < 18;
+  const scheduled = inAutomationHours(now);
   const seen = device?.lastSeenAt;
   const age = now - Date.parse(seen);
   const live = age >= -60000 && age < 180000 && device?.monitorState !== "stopped";
   let state;
-  if (!live) state = scheduled ? "offline" : "off_hours";
+  if (!live) state = "offline";
   else if (meta.paused || device.monitorState === "paused") state = "paused";
   else if (["error", "needs_token"].includes(device.monitorState)) state = "error";
   else if (device.monitorState === "syncing") state = "syncing";
+  else if (!scheduled) state = "off_hours";
   else if (!validDate(meta.lastSyncAt) || now - Date.parse(meta.lastSyncAt) > 6 * 60000) state = "stale";
   else state = device.monitorState === "watching" ? "watching" : "unknown";
   return { state, scheduled, lastSeenAt: validDate(seen) ? seen : null };

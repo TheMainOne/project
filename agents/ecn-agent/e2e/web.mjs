@@ -27,22 +27,36 @@ function stop(server) {
   server.closeAllConnections();
 }
 
-test("work on an ECN through Cloud Compliance, then fall back to monitoring", async t => {
+test("Cloud Compliance keeps the full manual workspace after hours and falls back only on outage", async t => {
   const dir = await mkdtemp(join(tmpdir(), "jarvis-browser-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "dashboard.json");
   const password = await generateJarvisPassword({ file });
+  let businessHours = false;
   const config = {
-    ...jarvisSettings({ JARVIS_ENABLED: "true" }), sheetId: SHEET_ID, language: "ru",
+    ...jarvisSettings({ JARVIS_ENABLED: "true", JARVIS_NUMBERED_ANALYSIS: "true" }), sheetId: SHEET_ID, language: "ru",
     publicDirectory: fileURLToPath(new URL("../public/", import.meta.url)),
-    token: "test-only", openaiKey: "", pollSeconds: 120, autoNumber: false,
+    token: "test-only", openaiKey: "", pollSeconds: 120, autoNumber: true,
+    automationAllowed: () => businessHours,
   };
-  const store = openStore(":memory:", SHEET_ID, { jarvisEnabled: true });
+  const store = openStore(":memory:", SHEET_ID, { jarvisEnabled: true, numberedAnalysisEnabled: () => true });
   t.after(() => store.close());
   const sheet = normalizeSheet(rawSheet());
+  store.saveSheet(normalizeSheet(rawSheet({ count: 0 })), store.beginRun());
   store.saveSheet(sheet, store.beginRun());
-  const monitor = { status: () => ({ state: "watching", running: false }) };
-  const jarvis = createOrchestrator({ config, store, monitor });
+  const syncs = [], analyses = [];
+  let opened = 0;
+  const monitor = {
+    status: () => ({ state: "watching", running: false, manualOnly: !businessHours, numbering: { enabled: true } }),
+    refreshOnOpen: () => { opened++; },
+    sync: options => syncs.push(options),
+  };
+  const workflow = { overview: () => ({ enabled: true, mode: "shadow", manualOnly: !businessHours, items: [] }) };
+  const jarvis = createOrchestrator({ config, store, monitor, workflow });
+  jarvis.requestIntake = (id, version) => {
+    analyses.push({ id, version });
+    return { status: "QUEUED", sourceVersion: version };
+  };
   const learning = createLearning({ store, config });
   const writes = [];
   const comments = { submit: async input => {
@@ -68,7 +82,7 @@ test("work on an ECN through Cloud Compliance, then fall back to monitoring", as
   const reader = async () => {
     const data = dashboardData({ rows: sheet.rows.map(r => ({ id: r.id, snapshot: JSON.stringify(r) })),
       meta: [], comment_operations: [], runs: [], events: [] }, Date.now());
-    Object.assign(data.snapshot, { state: worker.listening ? "watching" : "off_hours", now: new Date().toISOString() });
+    Object.assign(data.snapshot, { state: !worker.listening ? "offline" : businessHours ? "watching" : "off_hours", now: new Date().toISOString() });
     return data;
   };
   const app = express();
@@ -100,11 +114,27 @@ test("work on an ECN through Cloud Compliance, then fall back to monitoring", as
     await page.waitForSelector("#rail .navitem");
   }
   await signIn("", "app/");
+  await page.waitForSelector("html[data-ecn-manual] #health.manual");
+  assert.equal(opened, 1);
+  assert.match(await page.textContent("#health"), /Ручной режим/);
+  await page.click("#health");
+  assert.match(await page.textContent("#sync-details"), /08:00–18:00/);
+  assert.equal(await page.locator('[data-do="control:pause"]').count(), 0);
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/sync?readOnly=1") && r.ok()),
+    page.click('[data-do="control:refresh"]')]);
+  assert.deepEqual(syncs, [{ readOnly: true }]);
   await page.click('[data-do="nav:approvals"]');
   await page.waitForURL(base + "app/approvals");
   await page.reload();
   await page.click('[data-do="nav:workspace"]');
   await page.click("tr.trow");
+  await page.waitForSelector('[data-do="intake"]:enabled');
+  assert.match(await page.textContent("#overview"), /В очереди на рабочее время/);
+  assert.deepEqual(analyses, []);
+  page.once("dialog", dialog => dialog.accept());
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/jarvis/intake/1000") && r.status() === 202),
+    page.click('[data-do="intake"]')]);
+  assert.deepEqual(analyses, [{ id: "1000", version: jarvis.intakeVersion("1000") }]);
   await page.click('#row-tabs [data-do="tab:comments"]');
   await page.fill(".wd-compose textarea", "Test upload");
   await page.setInputFiles(".wd-compose input[type=file]", {
@@ -123,22 +153,51 @@ test("work on an ECN through Cloud Compliance, then fall back to monitoring", as
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1].contacts, [{ department: "Engineering", email: "two@example.test" }]);
 
+  const beforeMonitor = opened;
   await page.click("#jarvis-account a");
+  await page.waitForSelector(".health h2");
+  assert.match(await page.textContent(".health h2"), /Ручной режим/);
+  assert.equal(opened, beforeMonitor);
   await page.click("#heading .primary");
   await page.waitForSelector("#rail .navitem");
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/language") && r.ok()),
     page.click('#language-switch [lang="en"][aria-pressed="false"]')]);
   await page.waitForSelector('html[lang="en"] #rail .navitem');
+  assert.match(await page.textContent("#health"), /Manual mode/);
   await page.click('[data-do="nav:workspace"]');
   await page.click('a[href="/api/jarvis/app/sheet"]');
   await page.waitForSelector("#view-table[aria-pressed=true]");
+  await page.waitForSelector('#connection[data-state="manual"]');
+  assert.equal(await page.isVisible("#pause"), false);
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/sync?readOnly=1") && r.ok()),
+    page.click("#sync")]);
+  assert.deepEqual(syncs, [{ readOnly: true }, { readOnly: true }]);
   await page.click("#view-cards");
   await page.waitForSelector("#view-cards[aria-pressed=true]");
+  await page.goto(base + "app/jarvis/orchestrator");
+  await page.waitForSelector("#dashboard:not([hidden])");
+  assert.equal(await page.textContent("#mode"), "On demand");
+  assert.equal(await page.textContent("#refresh"), "Refresh from Smartsheet");
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/sync?readOnly=1") && r.ok()),
+    page.click("#refresh")]);
+  assert.deepEqual(syncs, Array(3).fill({ readOnly: true }));
   await page.click("#jarvis-account button");
   await page.waitForSelector("#password");
+  const beforeDay = opened;
+  businessHours = true;
   const deep = "app/approvals?row=1000&tab=overview";
   await signIn(deep, deep);
   await page.waitForSelector("#row-tabs");
+  assert.equal(opened, beforeDay);
+  assert.match(await page.textContent("#health"), /Agent online/);
+  await page.click("#health");
+  await page.waitForSelector('[data-do="control:pause"]');
+  // Keep the tab and sync dialog open across the end of the shift.
+  businessHours = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForSelector('[data-do="control:refresh"]');
+  assert.equal(await page.locator('[data-do="control:pause"]').count(), 0);
+  assert.equal(opened, beforeDay);
   stop(worker);
   await page.goto(base + "app/");
   await page.waitForSelector("#mode");

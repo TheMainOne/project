@@ -48,6 +48,23 @@ test("numbered Initial Review gets a cached suggestion, confirmation alone write
   assert.deepEqual(f.calls,[[{columnId:Number(FIELDS.status),value:destination,strict:true},
     {columnId:Number(APPROVALS[0][1]),value:null,strict:true},{columnId:Number(APPROVALS[1][1]),value:"second@example.com",strict:true}]]);
 });
+test("a deferred overnight intake does not block an explicitly confirmed approval or weaken duplicate protection",async t=>{
+  const f=fixture(t);
+  Object.assign(f.args.config,{automationAllowed:()=>false,jarvisNumberedAnalysis:true});
+  f.args.store.intakeState=()=>({status:"QUEUED",requested:false,sourceVersion:"awaiting-day"});
+  f.args.reader.readActionContext=f.api.read;
+  await f.service.start();
+  assert.equal(f.service.detail("1000").busy,false);
+  assert.deepEqual(f.analyses,[]);
+  assert.deepEqual(f.calls,[]);
+  const input=f.input();
+  assert.equal((await f.service.confirm("1000",input)).state,"sent");
+  await assert.rejects(f.service.confirm("1000",input),{status:409});
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0].find(cell=>String(cell.columnId)===FIELDS.status).value,destination);
+  assert.equal(f.calls[0].find(cell=>String(cell.columnId)===APPROVALS[1][1]).value,"second@example.com");
+  assert.deepEqual(f.analyses,[]);
+});
 test("foreign addresses, an empty list and changed source data cannot dispatch",async t=>{
   const f=fixture(t); const input=f.input();
   input.contacts[1].email="bad@example.com";await assert.rejects(f.service.confirm("1000",input),{status:400});

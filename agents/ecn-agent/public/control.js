@@ -1,4 +1,4 @@
-import { t, locale, switchingLanguage } from "./i18n.js";
+import { t, locale, switchingLanguage, manualMode } from "./i18n.js";
 
 const el=id=>document.getElementById(id);
 const set=(id,value)=>{el(id).textContent=value;};
@@ -18,6 +18,7 @@ const modes={
   numbered:t("После нумерации","After numbering"),
 };
 const states={
+  manual:manualMode.label,
   watching:t("Работает","Monitoring"),paused:t("Пауза","Paused"),syncing:t("Обновление","Syncing"),
   error:t("Ошибка","Sync error"),needs_token:t("Нужен токен","Token required"),stopped:t("Остановлен","Stopped"),
 };
@@ -94,10 +95,11 @@ function budget(d,key,title,unit) {
   return item;
 }
 function metrics(d) {
-  const sync=d.paused ? "paused" : d.monitorState;
+  const sync=d.paused ? "paused" : d.manualOnly && d.monitorState==="watching" ? "manual" : d.monitorState;
   const service=metric("sync","Smartsheet",state(sync),d.lastSyncAt ?
     t("Снимок · ","Snapshot · ")+when(d.lastSyncAt) : t("Нет снимка ECF","No ECF snapshot"),
-    sync==="watching" ? "ok" : sync==="syncing" ? "" : "warn");
+    sync==="watching" ? "ok" : sync==="syncing" || sync==="manual" ? "" : "warn");
+  if (d.manualOnly) service.title=manualMode.hours;
   const learn=d.learning || {};
   const card=metric("learning",t("Обучение","Learning"),
     d.learningEnabled ? (learn.proposals ?? 0)+" "+t("на проверке","for review") : mode("disabled"),
@@ -141,7 +143,7 @@ function activity(d) {
       t("Нет связи","Offline"),item.online ? "ok" : ""));
     entry.append(title);
     if (item.current) entry.append(node("small",t("Это устройство","This device")));
-    if (item.monitorState) entry.append(node("small","Smartsheet · "+state(item.monitorState)));
+    if (item.monitorState) entry.append(node("small","Smartsheet · "+state(item.current && d.manualOnly && item.monitorState==="watching" ? "manual" : item.monitorState)));
     if (item.lastSyncAt) entry.append(node("time",t("Снимок · ","Snapshot · ")+when(item.lastSyncAt)));
     entry.append(node("time",t("Последняя активность · ","Last seen · ")+when(item.lastSeenAt)));
   });

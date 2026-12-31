@@ -26,6 +26,7 @@ function logWarning(status) {
 }
 
 export function createWeeklyFollowups({config,store,comments,cell,now,operationKey,changed,canAutoSend,stopped}) {
+  const automationAllowed = () => config.automationAllowed?.() !== false;
   const active = () => Boolean(config.weeklyFollowups && config.jarvisEnabled && config.token &&
     config.followupEmail && cell && !stopped() && !store.getMeta("paused") && store.getMeta("commentsInitialized"));
   const identity = sourceId => hash([config.sheetId,config.followupEmail,sourceId]);
@@ -165,7 +166,7 @@ export function createWeeklyFollowups({config,store,comments,cell,now,operationK
   }
 
   function due(entry) {
-    return active() && entry?.eligible && entry.enabled && entry.due && Date.parse(entry.due)<=now() &&
+    return automationAllowed() && active() && entry?.eligible && entry.enabled && entry.due && Date.parse(entry.due)<=now() &&
       localDay(entry.due)===localDay(now()) && canAutoSend(entry);
   }
 
@@ -187,16 +188,17 @@ export function createWeeklyFollowups({config,store,comments,cell,now,operationK
   // The comment and date are separate Smartsheet operations. If the discussion
   // was accepted but the cell changed, keep the receipt and hold for review.
   async function record(entry,snapshot) {
+    if (!automationAllowed()) return false;
     const live=await cell.read(entry.rowId);
     if (live.status!=="ok" || live.number!==snapshot.number || live.rowStatus!==snapshot.rowStatus ||
         live.columnId!==snapshot.columnId) return false;
     const plan=checkLog(entry,live.value,snapshot.day);
     if (plan.status==="already") return true;
-    if (plan.status!=="append" || live.value!==snapshot.value) return false;
+    if (!automationAllowed() || plan.status!=="append" || live.value!==snapshot.value) return false;
     const result=await cell.update(live,plan.value,async()=>{
       await config.operations?.assertOwner();
       const preference=store.shared.get(key(entry.rowId))?.sources?.[identity(entry.sourceId)];
-      return active() && preference?.enabled!==false && (preference?.linked || null)===entry.linked;
+      return automationAllowed() && active() && preference?.enabled!==false && (preference?.linked || null)===entry.linked;
     });
     return result.status==="saved";
   }

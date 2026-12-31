@@ -17,10 +17,13 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
   const chat=telegramConversation({jarvis,feed,ledger,config,now});
   const api=telegramApi(settings.token,fetchImpl);
   const controller=new AbortController(), signal=controller.signal;
+  const active=()=>!signal.aborted && config.automationAllowed?.()!==false;
+  const idleMs=15000;
   let loops, pollError=null, workerError=null, lastPollAt=null, failures=0, nextScan=0;
   let pollJob,workJob,closed=false;
   let activeFacts=null, unavailableKinds=[], scanError=null;
   function scan() {
+    if(!active())return;
     const snapshotReady=Boolean(store.getMeta("lastSyncAt"));
     nextScan=now()+(snapshotReady ? 15000 : 1000);
     if(snapshotReady)store.tasks.materialize();
@@ -32,12 +35,16 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
     activeFacts=new Set(facts.map(f=>f.key));
   }
   async function poll() {
+    if(!active())return idleMs;
     await config.operations?.refresh();
+    if(!active())return idleMs;
     if(!ledger.pollLease())return 1500;
     try {
       const updates=await api.updates(ledger.offset(),signal);
-      if(signal.aborted)return 0;
+      // Leave the offset unchanged if the long poll crossed the cutoff.
+      if(!active())return idleMs;
       if(config.operations)await config.operations.refresh();
+      if(!active())return idleMs;
       const acks=ledger.ingest(updates,u=>decodeUpdate(u,settings));
       await Promise.allSettled(acks.map(id=>api.answer(id,signal)));
       failures=0;pollError=null;lastPollAt=new Date(now()).toISOString();
@@ -77,6 +84,7 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
     }
     const view=chat.notification(spec);
     if(!view){ledger.delivered(row.id,"skipped");return;}
+    if(!active()){ledger.delivered(row.id,"ready");return;}
     const keyboard=ledger.keyboard(row,view.buttons);
     try {
       const id=await api.send(row.peer.split(":")[1],view.text,keyboard,signal);
@@ -89,16 +97,17 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
     }
   }
   async function work() {
+    if(!active())return;
     if(now()>=nextScan){
       try {scan();}
       catch {activeFacts=null;nextScan=now()+5000;scanError=()=>t("Не удалось обновить список уведомлений.","Could not refresh notifications.");}
     }
     try {
-      for(let n=0;n<12 && !signal.aborted;n++){
+      for(let n=0;n<12 && active();n++){
         const input=ledger.claimInput();if(!input)break;
         await processInput(input);
       }
-      if(!signal.aborted) {
+      if(active()) {
         const row=ledger.claimOutput(activeFacts!==null,unavailableKinds);
         if(row)await deliver(row);
       }
@@ -107,6 +116,7 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
   }
   function pollOnce(){return pollJob ||= poll().finally(()=>{pollJob=null;});}
   function runOnce(){
+    if(!active())return Promise.resolve();
     return workJob ||= (config.operations ? config.operations.withLease("telegram",work) : work())
       .catch(()=>{workerError=()=>t("Не удалось прочитать очередь Telegram.","Could not read the Telegram queue.");}).finally(()=>{workJob=null;});
   }
@@ -118,7 +128,7 @@ export function createTelegramService({config,store,jarvis,approvals,followups,f
     }
   }
   async function working(){
-    while(!signal.aborted){await runOnce();if(!signal.aborted)await wait(500,signal);}
+    while(!signal.aborted){await runOnce();if(!signal.aborted)await wait(active()?500:idleMs,signal);}
   }
   return {pollOnce,runOnce,scan,
     snapshotSaved(){nextScan=0;if(!closed)void runOnce();},

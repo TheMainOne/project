@@ -44,6 +44,24 @@ function setup(t) {
     addFile(){files=[{id:"84",name:"sample.txt",attachmentType:"FILE",parentType:"ROW",parentId:"1000",sizeInKb:1}];sync();},
     setBytes(value){bytes=value;},advance(){now+=86400000;},async restart(){await app.close();app=createSapService(args);}};
 }
+test("an automatic SAP plan pauses at closing time and a manual review can finish it",async t=>{
+  const f=setup(t),normal=f.args.request;
+  let allowed=false;
+  f.config.jarvisDailyLimit=10;
+  f.config.automationAllowed=()=>allowed;
+  f.args.request=async input=>{allowed=false;return normal(input);};
+  await f.restart();
+  await f.app.start();
+  assert.deepEqual(f.calls,[]);
+  allowed=true;
+  await f.app.start();
+  assert.deepEqual(f.calls,["ecn_sap_analyst"]);
+  assert.equal(f.status().latest.status,"PENDING");
+  await f.run();
+  assert.deepEqual(f.calls,["ecn_sap_analyst","ecn_sap_independent"]);
+  assert.equal(f.status().latest.status,"PASS");
+  assert.deepEqual(f.store.tasks.budgetUsage(),{daily:1,monthly:1});
+});
 test("budget-limited SAP work resumes its blind review after a restart and debits the shared budget for each call",async t=>{
   const f=setup(t);await f.app.start();
   assert.deepEqual(f.calls,["ecn_sap_analyst"]);assert.equal(f.status().latest.status,"PENDING");

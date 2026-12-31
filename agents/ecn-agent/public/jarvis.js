@@ -1,4 +1,4 @@
-import { t as ui, locale, calendarDate } from "./i18n.js";
+import { t as ui, locale, calendarDate, manualMode } from "./i18n.js";
 import { approvalForm } from "./approval-form.js";
 import { routingPanel } from "./approval-routing.js";
 import { learningPanel } from "./learning-links.js";
@@ -141,13 +141,17 @@ function showSystem(status) {
   el("archive-link").hidden=!status.archiveEnabled;
   el("approval-monitor-link").hidden=!status.approvalMonitorEnabled;
   const monitor = {needs_token:ui("нужен токен", "token required"), error:ui("ошибка", "error"), syncing:ui("синхронизация", "syncing"), paused:ui("пауза", "paused"), watching:ui("наблюдение", "monitoring")};
+  if (status.manualOnly) monitor.watching=manualMode.label;
+  const scheduled=ui("по расписанию", "scheduled");
   const items = [
     "Smartsheet · " + (monitor[status.monitorState] || status.monitorState || ui("нет данных", "no data")),
     ui("Последний снимок · ", "Latest snapshot · ") + when(status.lastSyncAt),
+    ...(status.manualOnly?[manualMode.hours]:[]),
     ui("Автоанализ · ", "Automatic analysis · ") + (!status.aiConfigured ? ui("нужен ключ AI","AI key required") :
+      status.manualOnly && (status.autoAnalyze || status.numberedAnalysis) ? scheduled :
       status.autoAnalyze ? ui("все активные ECN","all active ECNs") :
       status.numberedAnalysis ? ui("новые ECN с номером","newly numbered ECNs") : ui("выключен","off")),
-    ui("Подбор для всех Initial Review · ", "Approver suggestions for all Initial Review ECNs · ") + (status.autoApprovals ? ui("включён", "on") : ui("выключен", "off")),
+    ui("Подбор для всех Initial Review · ", "Approver suggestions for all Initial Review ECNs · ") + (status.autoApprovals ? status.manualOnly ? scheduled : ui("включён", "on") : ui("выключен", "off")),
     ui("Запись из задач · ", "Task submissions · ") + (status.actionsEnabled ? ui("после подтверждения", "after confirmation") : ui("выключена", "off")),
   ];
   const approvals=status.approvalSummary;
@@ -168,7 +172,8 @@ function showSystem(status) {
   if (status.lastError) items.push(status.lastError);
   if (status.telegram) {
     const channel=status.telegram;
-    items.push("Telegram · "+(channel.error || (channel.enabled ? (channel.lastPollAt ? ui("подключён", "connected") : ui("подключается", "connecting")) : ui("выключен", "off"))));
+    items.push("Telegram · "+(channel.error || (channel.enabled ? status.manualOnly ? scheduled :
+      channel.lastPollAt ? ui("подключён", "connected") : ui("подключается", "connecting") : ui("выключен", "off"))));
     if (channel.deliveries?.unknown) items.push(ui("Telegram · доставка не подтверждена: ", "Telegram · unconfirmed deliveries · ")+channel.deliveries.unknown);
     if (channel.deliveries?.failed) items.push(ui("Telegram · отклонено сообщений: ", "Telegram · rejected messages · ")+channel.deliveries.failed);
   }

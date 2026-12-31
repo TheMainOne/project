@@ -1,4 +1,4 @@
-import {t,switchingLanguage} from "./i18n.js";
+import {t,switchingLanguage,manualMode} from "./i18n.js";
 import {icon} from "./work-icons.js";
 import {esc,btn,title,rail,renderList,events,settings,searchResults,statuses,dateText} from "./work-layout.js";
 import {loadFeed} from "./work-feed.js";
@@ -58,32 +58,38 @@ function syncStatus(s) {
   if (s.monitor.error || s.numbering?.error) return t("Ошибка проверки","Sync error");
   if (!s.tokenConfigured) return t("Нужен токен","Token required");
   if (s.paused) return t("Пауза","Paused");
+  if (s.monitor.manualOnly && !s.monitor.running) return manualMode.label;
   return s.monitor.running?t("Обновление…","Syncing…"):t("Агент активен","Agent online");
 }
 function health() {
   const s=ui.state;
   const locked=!s.tokenConfigured||busy;
+  const manual=s.monitor.manualOnly;
   const pending=s.counts?.unavailableCommentAttachments;
-  dialog(t("Синхронизация","Synchronization"),`<div class="stack">
+  dialog(t("Синхронизация","Synchronization"),`<div class="stack" id="sync-details" data-manual="${!!manual}" data-running="${!!s.monitor.running}">
     <strong>${syncStatus(s)}</strong><p>${t("Последняя проверка","Last sync")} · ${dateText(s.lastSyncAt,true)}</p>
-    <p>${t("Автонумерация","Auto-numbering")} · ${s.numbering?.enabled?t("включена","on"):t("выключена","off")}<br>
-    ${t("Интервал","Interval")} · ${Number(s.pollSeconds)} ${t("с","s")}</p>
+    ${manual ? `<p>${manualMode.hours}</p>
+      <p>${t("Можно отправлять комментарии, согласовывать ECN и запускать анализ вручную.",
+        "You can post comments, send ECNs for approval and run analysis manually.")}</p><p class="sub">${manualMode.hint}</p>` :
+      `<p>${t("Автонумерация","Auto-numbering")} · ${s.numbering?.enabled?t("включена","on"):t("выключена","off")}<br>
+      ${t("Интервал","Interval")} · ${Number(s.pollSeconds)} ${t("с","s")}</p>`}
     ${pending?`<p>${t("Вложения без доступного комментария","Files awaiting comment association")} · ${Number(pending)}</p>`:""}
-    ${s.numbering?.enabled?`<p>${t("При проверке агент присваивает номера новым ECN со статусом Initial Review.","Checking the sheet assigns missing ECN numbers to new Initial Review rows.")}</p>`:""}
+    ${!manual && s.numbering?.enabled?`<p>${t("При проверке агент присваивает номера новым ECN со статусом Initial Review.","Checking the sheet assigns missing ECN numbers to new Initial Review rows.")}</p>`:""}
     <div class="row wrap">
-    ${btn("control:"+(s.paused?"resume":"pause"),s.paused?t("Продолжить","Resume"):t("Пауза","Pause"),"button",locked?"disabled":"")}
-    ${btn("control:sync",icon("rotate",15)+t("Проверить сейчас","Check now"),"button primary",locked||s.monitor.running?"disabled":"")}</div>
+    ${manual && !s.paused?"":btn("control:"+(s.paused?"resume":"pause"),s.paused?t("Снять паузу","Resume"):t("Пауза","Pause"),"button",locked?"disabled":"")}
+    ${btn(manual?"control:refresh":"control:sync",icon("rotate",15)+(manual?manualMode.sync:t("Проверить сейчас","Check now")),"button primary",locked||s.monitor.running?"disabled":"")}</div>
     ${btn("events",t("Открыть журнал","View event log"),"link")}</div>`);
 }
 async function control(cmd) {
-  if (busy || !["pause","resume","sync"].includes(cmd)) return;
+  if (busy || !["pause","resume","sync","refresh"].includes(cmd)) return;
+  if (ui.state.monitor.manualOnly && cmd!=="refresh" && !(cmd==="resume" && ui.state.paused)) return health();
   busy=true;
   closeModal();
   try {
-    const res=await fetch("/api/"+cmd,{method:"POST",headers:{"X-ECN-UI":"1"},signal:AbortSignal.timeout(15000)});
+    const res=await fetch(cmd==="refresh"?"/api/sync?readOnly=1":"/api/"+cmd,{method:"POST",headers:{"X-ECN-UI":"1"},signal:AbortSignal.timeout(15000)});
     if (!res.ok) throw new Error();
     await refresh(true);
-    if (cmd==="sync") setTimeout(()=>refresh(false),4000);
+    if (cmd==="sync" || cmd==="refresh") setTimeout(()=>refresh(false),4000);
   } catch {notify(t("Не удалось выполнить команду. Проверь соединение.","Could not process the command. Check the connection."));}
   finally {busy=false;}
 }
@@ -93,9 +99,14 @@ function chrome() {
   $("rail").innerHTML=rail(ui);
   const label=syncStatus(s);
   const bad=failed || s.monitor.error || s.numbering?.error || !s.tokenConfigured;
-  $("health").innerHTML=icon(bad?"alert":s.paused?"clock":"activity",15)+label;
+  const manual=s.monitor.manualOnly;
+  $("health").innerHTML=icon(bad?"alert":s.paused||manual?"clock":"activity",15)+label;
   $("health").classList.toggle("bad",!!bad);
-  $("health").title=label;
+  $("health").classList.toggle("manual",!!manual);
+  $("health").title=manual ? [label,manualMode.hours,t("Последняя проверка","Last sync")+" · "+dateText(s.lastSyncAt,true)].join("\n") : label;
+  const details=$("sync-details");
+  if (modal.open && details && (details.dataset.manual!==String(!!manual) ||
+    details.dataset.running!==String(!!s.monitor.running))) health();
   const hasEvents=s.events?.length && String(s.events[0].id)!==read("lastEvent");
   $("bell").innerHTML=btn(s.followupsEnabled?"nav:notifications":"events",icon("bell",20),"iconbtn"+(hasEvents?" bell":""),`aria-label="${t("Уведомления","Notifications")}"`);
   const unavailable={queue:t("согласования","approvals"),approvals:t("контроль согласований","approval monitor"),
@@ -273,7 +284,7 @@ async function load(force) {
     if (!res.ok) throw new Error();
     const state=await res.json();
     const first=!ui.state;
-    const marker=JSON.stringify([state.lastSyncAt,state.learningStamp,state.guidanceQueueStamp,state.proactive,state.events?.[0]?.id,state.paused,state.monitor.error]);
+    const marker=JSON.stringify([state.lastSyncAt,state.learningStamp,state.guidanceQueueStamp,state.proactive,state.events?.[0]?.id,state.paused,state.monitor.error,state.monitor.manualOnly]);
     const need=first || force || failed || feedKey!==marker || Date.now()-feedTime>60000;
     if (need) {
       ui.feed=await loadFeed(state);
