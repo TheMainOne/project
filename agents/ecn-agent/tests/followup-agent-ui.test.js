@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { aiProgress, allowed, detail, editedDraft, filterItems } from "../public/followup-agent.js";
+import { aiProgress, allowed, detail, editedDraft, filterItems, metrics } from "../public/followup-agent.js";
 import { buildFeed } from "../public/work-feed.js";
 import { rail, renderList, settings } from "../public/work-layout.js";
 import { localizePage } from "../src/locales/presentation.js";
@@ -61,10 +61,11 @@ test("Follow-up Agent is discoverable in the workspace and reports summary failu
   const link=/href="\/jarvis\/followup-agent"/;
   assert.match(rail(ui),link);
   assert.match(settings(state),link);
-  const summary={review:18,sentToday:11,waiting:24,analyzing:32};
+  const summary={review:18,watching:9,sentToday:11,waiting:24,analyzing:32};
   const page=renderList({...ui,followupAgent:{summary}});
   assert.match(page,link);
   for (const value of Object.values(summary)) assert.ok(page.includes('class="count">'+value+'</b>'));
+  assert.match(page,/Нужно решение[\s\S]*Под наблюдением[\s\S]*На разборе у ИИ/);
   assert.match(renderList({...ui,followupAgent:null}),/Сводка недоступна/);
   assert.doesNotMatch(rail({...ui,state:{...state,followupAgentMode:"disabled"}}),link);
   assert.doesNotMatch(settings({...state,followupAgentMode:"disabled"}),link);
@@ -74,13 +75,55 @@ test("Follow-up Agent is discoverable in the workspace and reports summary failu
   assert.doesNotMatch(localizePage(template,"en"),/[а-яё]/i);
 });
 
+test("monitoring is visible next to decisions even with no manual work and is separately filterable",()=>{
+  const cards=metrics({review:0,watching:43,waiting:1,ready:2,sentToday:0},"watching");
+  assert.match(cards,/data-filter="review"[^>]+aria-pressed="false"[\s\S]*?>0<\/b><span>Нужно решение<\/span>/);
+  assert.match(cards,/data-filter="watching"[^>]+aria-pressed="true"[\s\S]*?>43<\/b><span>Под наблюдением<\/span>/);
+  const watched={...request,id:"monitored",status:"watching",recipient:"",ai:{stage:"watching",mentions:["design@example.org"]}};
+  const rows=[watched,request],filter={initiator:"all",status:"review",query:""};
+  assert.deepEqual(filterItems(rows,filter),[request]);
+  assert.deepEqual(filterItems(rows,{...filter,status:"watching",query:"DESIGN@example.org"}),[watched]);
+  assert.deepEqual(filterItems(rows,{...filter,status:"all"}),rows);
+});
+
+test("a monitored request explains the recheck, shows latest evidence and never offers delivery",()=>{
+  const ai={stage:"watching",reason:"Partial confirmation",evidence:[
+    {at:request.sourceAt,text:"Original request"},{at:"2026-12-01T15:00:00Z",text:"Latest reply"}]};
+  const item={...request,status:"watching",reason:"Need more context",ai};
+  for (const mode of ["shadow","auto"]) {
+    assert.deepEqual(allowed({mode},item),["snooze","skip"]);
+    const card=detail({mode},item);
+    assert.match(card,/Под наблюдением/);
+    assert.match(card,/Отправка заблокирована.*повторит проверку.*изменится переписка/);
+    assert.match(card,/Need more context[\s\S]*Partial confirmation/);
+    assert.match(card,/<details open><summary>На чём основан вывод · 2[\s\S]*Latest reply[\s\S]*Original request/);
+    assert.doesNotMatch(card,/Выводы расходятся|Следующая проверка|data-action="send"|Черновик напоминания|Could you share/);
+  }
+  assert.equal(ai.evidence[0].text,"Original request");
+  assert.deepEqual(allowed(auto,item,true),[]);
+  assert.deepEqual(allowed(auto,{...item,status:"ready"}),["snooze","skip"]);
+  assert.match(detail(auto,{...request,ai:{stage:"disputed"}}),/Выводы расходятся/);
+});
+
+test("mentions are shown separately and never substituted for an unconfirmed recipient",()=>{
+  const ai={stage:"disputed",mentions:["design@example.org","<img src=bad>"]};
+  const item={...request,recipient:"",ai};
+  const card=detail(auto,item);
+  assert.match(card,/Адресат напоминания<\/dt><dd>Адресат не подтверждён<\/dd>/);
+  assert.match(card,/Упоминания в исходном комментарии<\/dt><dd>design@example.org, &#60;img/);
+  assert.doesNotMatch(card,/<img|data-action="send"|Нет адресата/);
+  assert.equal(editedDraft(item,"Could you share an update?"),null);
+  assert.doesNotMatch(detail(auto,{...request,ai}),/Упоминания в исходном комментарии|design@example.org/);
+});
+
 test("AI queue shows the request count separately from ECN coverage and the shared model budget",()=>{
   const summary={analyzing:68,review:3};
-  const ai={enabled:true,total:57,processed:22,pending:34,pendingRequests:68,failed:1,used:8,limit:8,running:false};
+  const ai={enabled:true,total:57,processed:22,pending:34,rechecking:3,pendingRequests:68,failed:1,used:8,limit:8,running:false};
   const progress=aiProgress({summary,ai},"analyzing");
   assert.match(progress,/data-filter="analyzing" aria-pressed="true"/);
   assert.match(progress,/Поручения на разборе · 68/);
   assert.match(progress,/ECN в очереди · 34/);
+  assert.match(progress,/Из них на повторной сверке · 3/);
   assert.match(progress,/ECN с ошибкой · 1/);
   assert.match(progress,/<progress value="22" max="57"/);
   assert.match(progress,/8 \/ 8/);

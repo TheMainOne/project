@@ -86,6 +86,44 @@ const verifiedReply = (citations,source,assignee) => citations.some(({record,quo
   return record.kind==="comment" && lower(record.author)===assignee && answered(record.text);
 });
 
+// Scope these exceptions to closing an answered question. They must never
+// make a contact eligible for a reminder to somebody else.
+function answeredRequest(source,record,quote) {
+  const text=record.text.trim();
+  if (/\b(?:cannot|can['’]t|failed|unable|couldn['’]t|didn['’]t|not yet|partially|partial|errors?)\b/i.test(text) ||
+      [...text.matchAll(/\b(\d+) of (\d+) (?:recipients|customers)\b/gi)].some(m=>+m[1]<+m[2])) return false;
+  if (answered(quote) && answered(text)) return true;
+  // A statement of assigned production parameters can use "will be" to
+  // name a line. Require both requested values in the same cited statement.
+  const assignment=/\bwork cent(?:er|re) will be (?:line|cell|wc)[ -]?\d+\b/i;
+  if (/\bwork cent(?:er|re)\b/i.test(source.text) && /\brates?\b/i.test(source.text) &&
+      !/\b(?:approve|approval|sign off|schedule|when|deadline|cost|pricing|send|upload|verify|confirm|update|review)\b/i.test(source.text) &&
+      /\b(?:production )?rate (?:is|=)\s*\d/i.test(quote) && assignment.test(quote) &&
+      !/\b(?:if|unless|might|maybe|would|could|may|or|proposed|tentative|estimated|expect|subject to|depends|but)\b/i.test(text) &&
+      (text.match(/\b(?:line|cell|wc)[ -]?\d+\b/gi) || []).length===1 &&
+      answered(text.replace(assignment,"work center"))) return true;
+  // A failed cleanup of an old revision is separate from uploading the new
+  // one. Only accept a standalone, quoted confirmation in the original thread.
+  const aside=/\s*\((?:for some reason )?(?:I|we) (?:was|were) not able to (?:delete|remove) the (?:previous|old) (?:incorrect )?version(?: from [\w.-]+)?\)\s*$/i;
+  return record.discussionId===source.discussionId && aside.test(text) &&
+    !/\b(?:delete|remove|obsolete|previous|old|and|also|send|distribute|sign off|approve|notify|confirm)\b/i.test(source.text) &&
+    /\b(?:revise|update|replace)\b/i.test(source.text) &&
+    /\b(?:revised|updated) (?:\w+ ){0,4}(?:uploaded|upoaded|attached)\b/i.test(quote) &&
+    !/\b(?:if|might|could|may|when|unless|before|after|once|pending|without|to be|should)\b/i.test(text) &&
+    answered(quote) && answered(text.replace(aside,""));
+}
+
+function resolutionCopy(source,m,decision) {
+  if (passive(source.text,m)) return true;
+  // For a list of trailing copies, require *every* trailing address to be
+  // classified as CC. Do not treat a pair of direct addressees as copies.
+  const matches=[...source.text.matchAll(mention)];
+  const first=matches.findIndex(a=>passive(source.text,a) &&
+    source.text.slice(a.index).replace(mention,"").trim()==="");
+  return first>0 && m.index>=matches[first].index && matches.slice(first).every(a=>
+    decision.roles.some(r=>r.email===lower(a[1]) && r.role==="cc"));
+}
+
 function openAllowed(packet,req,source,d,citations) {
   const known=topicsIn(source.text);
   if (known.length && !known.includes(d.topic)) return false;
@@ -153,14 +191,18 @@ export function grounded(packet,request,source,decision,records) {
       return citations.some(({record,quote})=>withdrawn.test(quote) && !/\bnot (?:cancelled|withdrawn|reassigned)\b/i.test(record.text) && later(source,record) &&
         !record.reminder && record.kind==="comment" && owners.has(lower(record.author)));
     case "resolved": {
-      const addressed=[...source.text.matchAll(mention)].filter(m=>!owners.has(lower(m[1])) && !passive(source.text,m));
+      const addressed=[...source.text.matchAll(mention)].filter(m=>!owners.has(lower(m[1])) && !resolutionCopy(source,m,decision));
       if (new Set(addressed.map(m=>lower(m[1]))).size>1 &&
           !addressed.every(m=>verifiedReply(citations,source,lower(m[1])))) return false;
       return citations.some(({record,quote})=>{
-        if (!later(source,record) || record.reminder || !answered(quote) ||
+        if (!later(source,record) || record.reminder ||
             (record.kind==="field" && (contactLog.test(record.text) || incomplete.test(record.text)))) return false;
-        if (packet.requests.some(req=>req.sourceId===record.id)) return false;
-        if (record.kind==="comment" && request.recipients.includes(lower(record.author))) return answered(record.text);
+        if (packet.originalRequestIds?.includes(record.id) || packet.requests.some(req=>req.sourceId===record.id)) return false;
+        if (record.kind==="comment" && request.recipients.includes(lower(record.author))) {
+          if (!addressed.some(m=>lower(m[1])===lower(record.author))) return false;
+          return answeredRequest(source,record,quote);
+        }
+        if (!answered(quote)) return false;
         return ["comment","field","approval"].includes(record.kind) && done.test(quote) &&
           (record.kind!=="comment" || !incomplete.test(record.text));
       });

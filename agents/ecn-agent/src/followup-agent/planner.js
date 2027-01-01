@@ -1,4 +1,4 @@
-import { analyzeRow } from "./analysis.js";
+import { analyzeRow, dueAt } from "./analysis.js";
 import { reviewCandidate } from "./reviewer.js";
 import { aiCandidates } from "./ai-decisions.js";
 import { dailyUsage, evidence, logFields, logPlan, nextReceipt, sourceKey, stateKey } from "./ledger.js";
@@ -61,6 +61,23 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
       const legacy=weekly?.sources?.[hash([config.sheetId,email,sourceId])];
       const item={...candidate,id,scope,origin,basis,rowId:row.id,ecn:row.ecnNumber,linked:legacy?.linked || null,
         canSend:false,customized:false};
+      if (item.status==="watching") {
+        const prior=state.watch?.[id];
+        const sync=Date.parse(store.getMeta("lastSyncAt"));
+        const checked=ctx.jobs.get(row.id)?.checkedAt;
+        const since=prior?.scope===scope && Number.isFinite(prior.since) ? prior.since :
+          Number.isFinite(checked) && checked<=at ? checked :
+          Number.isFinite(sync) && sync<=at ? sync : at;
+        const until=dueAt(since,options.days,null,null,new Set(settings.holidays));
+        item.watchSince=since;
+        item.due=new Date(until).toISOString();
+        if (at>=until) {
+          item.status="review";
+          item.ai={...item.ai,stage:"disputed"};
+          item.reason=t("За время наблюдения не удалось подтвердить результат. Реши, нужно ли уточнение.",
+            "The outcome is still unclear after monitoring. Decide whether clarification is needed.");
+        }
+      }
       const receipts=operations.filter(o=>o.discussionId===discussionId);
       const next=nextReceipt(item,operations,config.sheetId,email);
       item.operationId=next.id;
@@ -86,9 +103,9 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
           (op.day && !op.dateLogged && logPlan(item,logFields(row)[0]?.value,op.day).status!=="already")))
         return hold(item,t("Сверяем квитанцию и Comment/Updates. Повтор исключён.",
           "Reconciling the receipt and Comment/Updates. No duplicate will be sent."));
-      if (["waiting","analyzing","held"].includes(item.status)) return item;
+      if (["waiting","analyzing","held","watching"].includes(item.status) || item.watchSince!=null) return item;
       if (options.semantic && !item.proof) return hold(item,t("Нет проверенного решения.","No verified decision."));
-      if (!recipient) return item; // requires a person to identify the addressee in the source
+      if (!recipient) return item;
       if (assignments.some(a=>a.owner && a.owner.trim().toLowerCase()!==recipient))
         return hold(item,t("В чек-листе указан другой исполнитель.","The checklist names a different assignee."));
       if (assignments.some(a=>a.dueDate && a.dueDate>=today))
@@ -119,6 +136,7 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
         item.status="review";
         item.reason=t("Уже есть два напоминания.","Two reminders already sent.");
       }
+      if (options.semantic && !item.draft) return item;
       const reviewOptions={...options,proof:item.proof};
       let check=reviewCandidate(row,item,reviewOptions);
       for(let attempt=0;attempt<2 && check.decision==="revise" && check.draft;attempt++) {
@@ -138,9 +156,21 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
     // Never independently prompt twice when a handover has left overlapping requests.
     return entries.map(item=>{
       if (!item.canSend) return item;
-      const overlap=entries.some(x=>x.id!==item.id && x.recipient===item.recipient &&
-        !["resolved","skipped"].includes(x.status) && (x.discussionId===item.discussionId || x.topic===item.topic));
-      return overlap ? {...item,status:"review",reason:t("Есть похожее поручение. Выбери одну ветку.",
+      const overlap=entries.filter(x=>{
+        if (x.id===item.id || (x.discussionId!==item.discussionId && x.topic!==item.topic)) return false;
+        if (x.proof?.outcome==="duplicate" && x.ai?.mentions?.includes(item.recipient)) {
+          const primary=entries.find(p=>p.sourceId===x.proof.primaryId);
+          if (primary?.proof?.outcome==="uncertain") return true;
+        }
+        return (x.recipient===item.recipient ||
+          (["watching","analyzing","held","review"].includes(x.status) && x.ai?.mentions?.includes(item.recipient))) &&
+          !["resolved","skipped"].includes(x.status);
+      });
+      if (overlap.some(x=>x.status==="analyzing" || x.ai?.stage==="unavailable"))
+        return item.status==="review" ? {...item,canSend:false,draft:""} :
+          hold(item,t("Сначала агент проверит похожие запросы этому адресату.",
+            "The agent must check similar requests to this recipient first."));
+      return overlap.length ? {...item,status:"review",reason:t("Есть похожее поручение. Выбери одну ветку.",
         "Similar requests exist. Choose one thread.")} : item;
     });
   }

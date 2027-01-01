@@ -14,7 +14,7 @@ import { aiAuthorized, aiSummary, createWorker, retryFailed } from "./ai-work.js
 const conflict=()=>new CommentRequestError(409,t("Очередь изменилась. Обнови страницу.","Queue changed. Refresh the page."));
 const busy=()=>new CommentRequestError(409,t("Уже идёт проверка. Попробуй позже.","Another check is running. Try again later."));
 const invalid=()=>new CommentRequestError(400,t("Проверь параметры действия.","Invalid action parameters."));
-const rank={review:0,ready:1,analyzing:2,held:3,waiting:4,resolved:5,skipped:6};
+const rank={review:0,ready:1,analyzing:2,held:3,watching:4,waiting:5,resolved:6,skipped:7};
 const order=(a,b)=>rank[a.status]-rank[b.status] ||
   (a.due||a.sourceAt).localeCompare(b.due||b.sourceAt) || a.id.localeCompare(b.id);
 const event=(item,status,reason,at)=>({at:new Date(at).toISOString(),rowId:item.rowId,ecn:item.ecn,recipient:item.recipient,
@@ -83,7 +83,7 @@ export function createFollowupAgent({config,store,comments,reader,cell,monitor,c
     if (summaryOnly && lastOverview?.key===key) return lastOverview.data;
     const {items,ctx,rows}=mode==="disabled" ?
       {items:[],ctx:{usage:{sent:0},state:{}},rows:0} : scan();
-    const summary={rows,mine:0,susan:0,ready:0,analyzing:0,waiting:0,review:0,held:0,resolved:0,skipped:0,sentToday:ctx.usage.sent};
+    const summary={rows,mine:0,susan:0,ready:0,analyzing:0,waiting:0,watching:0,review:0,held:0,resolved:0,skipped:0,sentToday:ctx.usage.sent};
     for (const i of items) {
       summary[i.status]++;
       if (!["resolved","skipped"].includes(i.status)) summary[i.initiator]++;
@@ -94,22 +94,26 @@ export function createFollowupAgent({config,store,comments,reader,cell,monitor,c
     lastOverview={key,data};
     if (summaryOnly) return data;
     const canSend=!problem && allowed();
-    return {...data,history:ctx.state.history || [],items:items.map(({scope,origin,basis,operationId,linked,proof,...item})=>
+    return {...data,history:ctx.state.history || [],items:items.map(({scope,origin,basis,operationId,linked,proof,watchSince,...item})=>
       ({...item,canSend:canSend && item.canSend}))};
   }
 
   // Journal meaningful transitions, not a notification per poll. Never persist
   // another copy of the discussion, attachments or editable message draft.
   function observe(items,state) {
-    const latest={}, origins={}, changes=[];
+    const latest={}, origins={}, watch={}, changes=[];
     for (const item of items) {
       origins[item.id]=state.origins?.[item.id] || item.origin;
+      // A new poll or a fresh model pass must not push the deadline back.
+      if (item.watchSince!=null) watch[item.id]={scope:item.scope,since:item.watchSince};
+      else if (["analyzing","held"].includes(item.status) && state.watch?.[item.id]?.scope===item.scope)
+        watch[item.id]=state.watch[item.id];
       const value=hash([item.status,item.recipient,item.due,item.reminders,item.topic,item.replyId]);
       latest[item.id]=value;
       if (state.latest?.[item.id]!==value) changes.push(event(item,item.status,item.reason,now()));
     }
     if (changes.length || Object.keys(state.latest||{}).length!==items.length)
-      update(s=>({latest,origins,history:[...changes,...(s.history||[])].slice(0,200)}));
+      update(s=>({latest,origins,watch,history:[...changes,...(s.history||[])].slice(0,200)}));
   }
   async function tick() {
     if (mode==="disabled" || stopped || running || worker.running()) return;
@@ -185,7 +189,7 @@ export function createFollowupAgent({config,store,comments,reader,cell,monitor,c
       const item=scan().items.find(i=>i.id===id);
       if (!item || item.version!==version) throw conflict();
       if (action==="send") return send(item,draft.trim(),true);
-      if (action==="restore" ? !item.customized : !["waiting","review","ready","held"].includes(item.status)) throw conflict();
+      if (action==="restore" ? !item.customized : !["waiting","watching","review","ready","held"].includes(item.status)) throw conflict();
       const reason=action==="restore" ? t("Решение отменено.","Decision undone.") :
         action==="skip" ? t("Исключено из напоминаний.","Dismissed.") : t("Отложено на семь дней.","Snoozed for seven days.");
       update(state=>{

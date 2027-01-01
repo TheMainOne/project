@@ -140,6 +140,48 @@ test("a promise day requires real later dated evidence from this assignee",()=>{
   reject(packet,open);
 });
 
+test("fresh evidence recovers one literal multiline span and only that span passes cache validation",async()=>{
+  const {source,packet,open}=sample();
+  const exact="Sent\r\n  to\t@"+worker+"\u00a0to have the drawings\ncreated.";
+  source.text="👋 Привет!\r\n\r\n"+exact+"\nNext line";
+  reject(packet,open);
+  const result=await runRole({role:"review",packet,config,fetchImpl:async()=>response([open])});
+  assert.deepEqual(result.decisions,[{...open,evidence:[{id:source.id,quote:exact}]}]);
+  assert.deepEqual(validateRole({role:"review",packet,result}),result);
+});
+
+test("fresh quotes preserve exact matches and Unicode, including nonbreaking spaces",()=>{
+  const {source,packet,open}=sample();
+  const assess=quote=>validateRole({role:"review",packet,isolate:true,result:{
+    decisions:[noSend(open,"informational",{roles:[],evidence:[{id:source.id,quote}]})],
+  }}).decisions[0].evidence[0].quote;
+  source.text="🧭\t До\n\nначала — résumé\u202fготово 👋.\tEnd";
+  assert.equal(assess("начала — résumé   готово 👋."),"начала — résumé\u202fготово 👋.");
+  source.text="révision\tfinie / révision finie / révision finie";
+  assert.equal(assess("révision finie"),"révision finie");
+  assert.throws(()=>assess("révision  finie"),{status:422});
+});
+
+test("a fresh provider response cannot invent or splice evidence, split words or exceed the quote limit",()=>{
+  const {source,packet,open}=sample();
+  source.text="Please\nconfirm\t\tnew drawings. Résumé\u00a0terminé. завтра\nутром.";
+  packet.records.push(comment("12",worker,"Tomorrow\nmorning.",11));
+  const assess=quote=>validateRole({role:"review",packet,isolate:true,result:{
+    decisions:[noSend(open,"informational",{roles:[],evidence:[{id:source.id,quote}]})],
+  }});
+  for (const quote of ["Please confirm drawings.","Please confirm new drawings!","Please confirmnew drawings.",
+    "please confirm","Рlease confirm","Please\u200b confirm","Please con firm","Resume terminé.","Re\u0301sume\u0301 terminé.",
+    "Tomorrow morning.","утром. Tomorrow","автра утром","завтра утро","завтра утром. Approved"]) {
+    assert.throws(()=>assess(quote),{status:422},quote);
+  }
+  source.text="a"+" ".repeat(498)+"b";
+  assert.equal(assess("a b").decisions[0].evidence[0].quote,source.text);
+  source.text="a"+" ".repeat(499)+"b";
+  assert.throws(()=>assess("a b"),{status:422});
+  source.text="a b";
+  assert.throws(()=>assess("a"+" ".repeat(499)+"b"),{status:422});
+});
+
 test("a former coordinator cutoff includes the last New York day and is revalidated for later edits",()=>{
   const {packet,open,source}=sample();
   packet.formerThrough="2026-12-10";

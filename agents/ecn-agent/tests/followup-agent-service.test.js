@@ -612,6 +612,213 @@ function syntheticAI(calls,change=()=>{}) {
 }
 const noMessage=(answer,outcome)=>Object.assign(answer,{outcome,draft:"",recipient:"",promiseDay:""});
 
+test("a partial reply stays visible without a draft and is revisited on a new snapshot",async t=>{
+  const calls=[],partial="I have created the drawings. The extra review is still in progress.";
+  const extra={id:22,parentId:1000,parentType:"ROW",comments:[{id:34,createdAt:"2026-12-29T16:00:00Z",
+    createdBy:{email:recipient},text:partial}]};
+  const f=fixture(t,{source:assigned+" Please review if needed.",moreThreads:[extra],invoke:syntheticAI(calls,(d,role,packet)=>{
+    const later=packet.records.find(c=>c.id==="888");
+    noMessage(d,later ? "resolved" : "uncertain");
+    d.roles=[{email:recipient,role:later ? "answered" : "uncertain"}];
+    d.reason="Rechecked the drawing request.";
+    d.evidence.push(later ? {id:later.id,quote:later.text} : {id:"34",quote:partial});
+  })});
+  await f.service.tick();
+  const view=f.view(), item=view.items[0];
+  assert.equal(view.summary.watching,1);
+  assert.equal(view.summary.review,0);
+  assert.deepEqual(item.ai.mentions,[recipient]);
+  assert.equal(item.ai.stage,"watching");
+  assert.equal(item.canSend,false);
+  assert.equal(item.draft,"");
+  await assert.rejects(f.service.act({...choice(item,"send"),draft}),{status:409});
+  await f.service.act(choice(item,"snooze"));
+  assert.equal(f.view().summary.waiting,1);
+  await f.service.act(choice(f.view().items[0],"restore"));
+  assert.equal(f.view().summary.watching,1);
+  await f.service.tick();
+  assert.equal(calls.length,3);
+  f.reply();
+  f.sync();
+  assert.equal(f.view().summary.analyzing,1);
+  await f.service.tick();
+  assert.equal(f.view().summary.resolved,1);
+  assert.equal(calls.length,5);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("watching has a fixed deadline even if the agent restarts or gets another snapshot",async t=>{
+  const calls=[],reply="I started the drawings. Checking the remaining details.";
+  const thread={id:22,parentId:1000,parentType:"ROW",comments:[{id:34,createdAt:"2026-12-29T16:00:00Z",
+    createdBy:{email:recipient},text:reply}]};
+  const f=fixture(t,{source:assigned,moreThreads:[thread],invoke:syntheticAI(calls,d=>{
+    noMessage(d,"uncertain");
+    d.evidence.push({id:"34",quote:reply});
+  })});
+  await f.service.tick();
+  const original=f.view().items[0];
+  assert.equal(original.status,"watching");
+  assert.equal(original.due,"2027-01-18T15:00:00.000Z");
+  t.mock.timers.tick(86400000);
+  f.sync();
+  const restarted=createFollowupAgent(f);
+  await restarted.tick();
+  assert.equal(restarted.overview().items[0].due,original.due);
+  t.mock.timers.tick(6*86400000);
+  f.sync();
+  await restarted.tick();
+  const after=restarted.overview().items[0];
+  assert.equal(after.status,"review");
+  assert.equal(after.draft,"");
+  assert.equal(after.canSend,false);
+  await restarted.tick();
+  assert.equal(restarted.overview().summary.review,1);
+  assert.equal(calls.length,3);
+  assert.deepEqual(f.writes,[]);
+  await restarted.close();
+});
+
+for (const outcome of ["management","uncertain"]) {
+  test("a decision without a substantive answer stays visible to the coordinator: "+outcome,async t=>{
+    const calls=[];
+    const f=fixture(t,{invoke:syntheticAI(calls,d=>{ noMessage(d,outcome); })});
+    await f.service.tick();
+    assert.equal(f.view().summary.review,1);
+    assert.equal(f.view().summary.watching,0);
+    assert.deepEqual(f.writes,[]);
+  });
+}
+
+function isolatedFixture(t,change) {
+  const calls=[];
+  const extra={id:22,parentId:1000,parentType:"ROW",comments:[
+    {id:34,createdAt:"2026-12-29T16:00:00Z",createdBy:{email:owner},text:original}]};
+  const response={id:23,parentId:1000,parentType:"ROW",comments:[
+    {id:35,createdAt:"2026-12-30T16:00:00Z",createdBy:{email:recipient},text:"The drawing was updated."}]};
+  const f=fixture(t,{source:assigned,mode:"shadow",moreThreads:[extra,response],invoke:syntheticAI(calls,(d,role,packet)=>{
+    noMessage(d,"resolved");
+    d.roles=[{email:recipient,role:"answered"}];
+    d.evidence.push({id:"35",quote:"The drawing was updated."});
+    if (d.sourceId==="31" && !packet.originalRequestIds) {
+      noMessage(d,"uncertain");
+      d.reason="Unverified evidence. An independent check is required.";
+      d.topic="other";
+      d.roles=[];
+      d.evidence.length=1;
+    }
+    change?.(d,role,packet);
+  })});
+  return {...f,calls};
+}
+
+test("isolated validation failures get a bounded focused review with all records and shared limits",async t=>{
+  const f=isolatedFixture(t);
+  f.config.jarvisDailyLimit=4;
+  await f.service.tick();
+  assert.equal(f.calls.length,3);
+  assert.equal(f.view().summary.resolved,1);
+  assert.equal(f.view().summary.analyzing,1);
+  assert.equal(f.view().ai.rechecking,1);
+  assert.equal(f.view().summary.review,0);
+  const saved=f.store.getMeta("jarvisFollowupAI/v1/1000").results;
+  await f.service.tick();
+  assert.equal(f.calls.length,4);
+  assert.deepEqual(f.calls[3].packet.originalRequestIds,["31","34"]);
+  assert.deepEqual(f.calls[3].packet.requests.map(r=>r.sourceId),["31"]);
+  assert.deepEqual(f.calls[3].packet.records,f.calls[0].packet.records);
+  assert.equal(f.view().ai.used,4);
+  assert.equal(f.view().summary.resolved,1);
+  f.config.jarvisDailyLimit=5;
+  const restarted=createFollowupAgent(f);
+  await restarted.tick();
+  assert.equal(f.calls.length,5);
+  assert.equal(restarted.overview().summary.resolved,2);
+  assert.equal(f.view().ai.processed,1);
+  assert.equal(f.view().ai.rechecking,0);
+  assert.deepEqual(f.store.getMeta("jarvisFollowupAI/v1/1000").results.review,saved.review);
+  await restarted.close();
+  await f.service.tick();
+  assert.equal(f.calls.length,5);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("a malformed retry cannot erase an independent original result",async t=>{
+  const f=isolatedFixture(t);
+  await f.service.tick();
+  await f.service.tick();
+  f.store.shared.update("jarvisFollowupAI/v1/1000",v=>{
+    v.results.recheck.results.review.decisions[0].evidence[0][1]=-1;
+    return v;
+  });
+  assert.equal(f.view().ai.failed,1);
+  assert.equal(f.view().summary.resolved,1);
+  assert.equal(f.view().summary.held,1);
+  await f.service.act({action:"retry-ai"});
+  assert.equal(f.view().summary.resolved,1);
+  assert.equal(f.view().summary.analyzing,1);
+  assert.equal(f.calls.length,5);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("a second isolated failure does not recursively spend the allowance",async t=>{
+  const f=isolatedFixture(t,(d,role,packet)=>{
+    if (!packet.originalRequestIds) return;
+    noMessage(d,"uncertain");
+    d.reason="Unverified evidence. An independent check is required.";
+    d.roles=[];
+    d.topic="other";
+    d.evidence.length=1;
+  });
+  for (let n=0;n<5;n++) await f.service.tick();
+  assert.equal(f.calls.length,6);
+  assert.equal(f.view().ai.rechecking,0);
+  assert.equal(f.view().summary.ready,0);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("a narrow retry may not override earlier completion or authorize a manual fallback",async t=>{
+  const f=isolatedFixture(t,(d,role,packet)=>{
+    if (d.sourceId!=="31") return;
+    if (packet.originalRequestIds) {
+      d.outcome="open";
+      d.recipient=recipient;
+      d.roles=[{email:recipient,role:"assignee"}];
+      d.evidence.length=1;
+      d.draft=role==="investigate" ? "" : draft;
+    } else if (role==="investigate") {
+      d.outcome="resolved";
+      d.roles=[{email:recipient,role:"answered"}];
+      d.evidence.push({id:"35",quote:"The drawing was updated."});
+    }
+  });
+  await f.service.tick();
+  await f.service.tick();
+  const item=f.view().items.find(i=>i.sourceId==="31");
+  assert.equal(item.status,"review");
+  assert.equal(item.draft,"");
+  assert.equal(f.view().summary.ready,0);
+  assert.equal(f.view().summary.resolved,1);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("a partial customer delivery report requires a decision, not an automatic reminder",async t=>{
+  const calls=[],answer="The message was sent to 3 of 4 recipients.";
+  const f=fixture(t,{source:"@"+recipient+" Please send the customer notification.",invoke:syntheticAI(calls,d=>{
+    noMessage(d,"uncertain");
+    d.topic="customerNotification";
+    d.evidence.push({id:"888",quote:answer});
+  })});
+  f.thread.comments.push({id:888,text:answer,createdAt:"2026-12-29T16:00:00Z",createdBy:{email:recipient}});
+  f.sync();
+  await f.service.tick();
+  const item=f.view().items[0];
+  assert.equal(item.status,"review");
+  assert.equal(item.draft,"");
+  assert.equal(item.canSend,false);
+  assert.equal(f.view().summary.watching,0);
+  assert.deepEqual(f.writes,[]);
+});
+
 test("AI reviews a handover in shadow once and reuses evidence across restart, polling and mode changes",async t=>{
   const calls=[];
   const f=fixture(t,{mode:"shadow",source:assigned,invoke:syntheticAI(calls)});

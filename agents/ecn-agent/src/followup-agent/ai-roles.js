@@ -82,14 +82,44 @@ function later(record,source) {
   return Date.parse(record.at)>Date.parse(start);
 }
 
-function validateDecision(role,d,ctx) {
+// A provider may flatten line breaks or spacing. Only recover a unique span
+// from the cited record. Cache validation always requires a literal match.
+const spaces=/[\t\n\r\p{Z}]+/gu;
+function excerpt(source,quote,indexes) {
+  if (source.includes(quote)) return quote;
+  if (!indexes || source.length>240000) invalid();
+  // Index each record at most once per response. Offsets are in UTF-16
+  // units, just like indexOf and the evidence positions in the saved packet.
+  if (!indexes.has(source)) {
+    const offsets=new Uint32Array(source.length+1);
+    let removed=0;
+    const flat=source.replace(spaces,(run,pos)=>{
+      const next=pos-removed+1;
+      removed+=run.length-1;
+      offsets[next]=removed;
+      return " ";
+    });
+    for (let i=1;i<=flat.length;i++) offsets[i] ||= offsets[i-1];
+    indexes.set(source,{flat,offsets});
+  }
+  const {flat,offsets}=indexes.get(source);
+  const needle=quote.replace(spaces," ");
+  const start=flat.indexOf(needle), end=start+needle.length;
+  const splitsWord=i=>/[\p{L}\p{M}\p{N}_]$/u.test(flat.slice(0,i)) && /^[\p{L}\p{M}\p{N}_]/u.test(flat.slice(i));
+  if (start<0 || flat.indexOf(needle,start+1)>=0 || splitsWord(start) || splitsWord(end)) invalid();
+  const original=source.slice(start+offsets[start],end+offsets[end]);
+  if (original.length>500) invalid();
+  return original;
+}
+
+function validateDecision(role,d,ctx,indexes) {
   const {owners,requests,records,domain}=ctx;
   const request=requests.get(d.sourceId), source=records.get(d.sourceId);
   if (!request || !text(d.reason,600) || unsafe.test(d.reason) || !d.evidence.length || d.evidence.length>20) invalid();
   const evidence=d.evidence.map(({id,quote})=>{
     const record=records.get(id);
-    if (!record || !text(quote,500) || !/[\p{L}\p{N}]/u.test(quote) || !record.text.includes(quote.trim())) invalid();
-    return {id,quote:quote.trim()};
+    if (!record || !text(quote,500) || !/[\p{L}\p{N}]/u.test(quote)) invalid();
+    return {id,quote:excerpt(record.text,quote.trim(),indexes)};
   });
   const origin=evidence.filter(e=>e.id===source.id);
   if (!origin.length) invalid();
@@ -139,10 +169,10 @@ export function validateRole({role,packet,result,isolate=false}) {
   const ctx=indexPacket(packet);
   checkShape(result,schema);
   if (result.decisions.length!==ctx.requests.size) invalid();
-  const done=new Map();
+  const done=new Map(), indexes=isolate ? new Map() : null;
   for (const d of result.decisions) {
     if (done.has(d.sourceId) || !ctx.requests.has(d.sourceId)) invalid();
-    try {done.set(d.sourceId,validateDecision(role,d,ctx));}
+    try {done.set(d.sourceId,validateDecision(role,d,ctx,indexes));}
     catch (error) {
       // A single bad quote in a response with many independent requests must
       // not cause the whole ECN to be purchased again. Discard that decision

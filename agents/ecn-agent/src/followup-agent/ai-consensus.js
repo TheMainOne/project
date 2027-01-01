@@ -1,4 +1,5 @@
 import { t } from "../i18n.js";
+import { validateRole } from "./ai-roles.js";
 import { grounded, safeAiDraft } from "./ai-safety.js";
 
 export { safeAiDraft };
@@ -15,7 +16,7 @@ function index(list,key) {
 
 // Wording, citation order and the language of an explanation can differ.
 // Routing, actual responsibility, timing and the reviewed question cannot.
-function disposition(d) {
+export function disposition(d) {
   if (d.outcome==="duplicate") return "duplicate/"+d.primaryId;
   if (d.outcome!=="open") return d.outcome;
   const roles=d.roles.map(r=>r.email+"/"+r.role).sort();
@@ -69,6 +70,65 @@ function unclear(request,last,records) {
       "The original records do not support a consistent decision."),evidence:cited ? last.evidence : [],promiseDay:"",draft:""};
 }
 
+// A repeated question and the answer to it are separate findings. Keep one
+// unresolved question only when the link has independent evidence on both ends.
+function repeatedOwner(request,votes,coordinators) {
+  const people=request.recipients.filter(email=>!coordinators.has(email));
+  const final=votes.at(-1);
+  const responsible=r=>r.role==="assignee" || r.role==="answered";
+  const candidates=people.filter(email=>final.roles.some(r=>r.email===email && responsible(r)));
+  const owner=people.length===1 ? people[0] : candidates.length===1 && candidates[0];
+  if (!owner) return;
+  for (const vote of votes) {
+    if (vote.recipient && vote.recipient!==owner) return;
+    for (const email of people) {
+      const role=vote.roles.find(r=>r.email===email);
+      if (!role && people.length===1) continue;
+      if (!role || (email===owner ? !responsible(role) : role.role!=="cc")) return;
+    }
+  }
+  return owner;
+}
+
+function repeatsDisputed(packet,request,primary,records,phases,chosen) {
+  if (!primary) return false;
+  const earlier=phases.map(([,map])=>map.get(request.sourceId));
+  const later=phases.map(([,map])=>map.get(primary.sourceId));
+  const link=earlier.at(-1), last=later.at(-1);
+  if (link?.outcome!=="duplicate" || link.primaryId!==primary.sourceId ||
+      last?.outcome!=="uncertain" || last.topic!==link.topic ||
+      !validate("arbitrate",link,request,packet,records) ||
+      earlier.some(d=>d?.outcome!=="duplicate" || d.primaryId!==primary.sourceId) ||
+      later.some(d=>!["uncertain","open","resolved"].includes(d?.outcome)) ||
+      !later.slice(0,-1).some(d=>d.outcome==="uncertain")) return false;
+  // An invalid vote, a missing quotation or a chain must never look like
+  // ordinary uncertainty. Reuse the same validation as for cached role output.
+  const pair={...packet,requests:[request,primary]};
+  try {
+    for (const [i,[role]] of phases.entries())
+      validateRole({role,packet:pair,result:{decisions:[earlier[i],later[i]]}});
+  } catch { return false; }
+  const coordinators=new Set([packet.coordinator,...packet.formerCoordinators]);
+  if (last.topic==="other") {
+    // A catch-all label cannot establish scope. The actual instruction must
+    // match, allowing only a trailing coordinator copy to have changed.
+    const instruction=id=>{
+      const text=records.get(id).text.trim().replace(/\s+/gu," ");
+      const copy=text.match(/\s+@([\w.%+-]+@[\w.-]+\.[a-z]{2,})$/i);
+      return copy && coordinators.has(copy[1].toLowerCase()) ? text.slice(0,copy.index) : text;
+    };
+    if (instruction(request.sourceId)!==instruction(primary.sourceId)) return false;
+  }
+  const owner=repeatedOwner(request,earlier,coordinators);
+  if (!owner || owner!==repeatedOwner(primary,later,coordinators)) return false;
+  // With another open assignment, group only identical copies across
+  // independent threads. The planner retains these as delivery blockers.
+  return ![...chosen.values()].some(d=>d?.outcome==="open" && d.recipient===owner &&
+    (records.get(request.sourceId).text!==records.get(primary.sourceId).text ||
+      records.get(d.sourceId).discussionId===request.discussionId ||
+      records.get(d.sourceId).discussionId===primary.discussionId));
+}
+
 export function reconcile(packet,previous) {
   const records=index(packet.records,"id");
   const requests=index(packet.requests,"sourceId");
@@ -83,7 +143,9 @@ export function reconcile(packet,previous) {
     let decision=chosen.get(id);
     if (decision?.outcome==="duplicate") {
       const primary=chosen.get(decision.primaryId);
-      if (!primary || ["duplicate","informational"].includes(primary.outcome) ||
+      if (!primary) {
+        if (!repeatsDisputed(packet,request,requests.get(decision.primaryId),records,phases,chosen)) decision=null;
+      } else if (["duplicate","informational"].includes(primary.outcome) ||
           (primary.recipient && !request.recipients.includes(primary.recipient))) decision=null;
     }
     if (!decision) {

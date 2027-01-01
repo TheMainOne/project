@@ -147,6 +147,50 @@ test("factual announcements and explicit withdrawals need no human action",()=>{
   assert.equal(check(packet,withdrawn),"uncertain");
 });
 
+test("a cited answer with exact production parameters is distinct from orders, options and promises",()=>{
+  const {packet,source,closed}=fixture("@"+alice+" Please provide the work center and rates.");
+  const facts="The production rate is 120 and the work center will be Line 2.";
+  const match=text=>{
+    const reply=record("12",text);
+    packet.records[1]=reply;
+    return check(packet,closed("resolved",{evidence:[quote(source),quote(reply)]}));
+  };
+  assert.equal(match(facts),"resolved");
+  for (const text of [facts+" If approved.",facts.replace("Line 2","Line 2 or Line 4"),
+    "I will provide the rate and work center.",facts+" We will confirm later."]) assert.equal(match(text),"uncertain");
+  source.text="@"+alice+" Please confirm pricing and provide the work center and rates.";
+  assert.equal(match(facts),"uncertain");
+});
+
+test("an old version cleanup issue does not undo an explicit upload, but partial or failed work stays open",()=>{
+  const {packet,source,closed}=fixture("@"+alice+" Please revise the notice.");
+  const upload="New revised notice uploaded";
+  function checkReply(statement) {
+    const reply=record("12",statement+" (I was not able to delete the old version)");
+    packet.records[1]=reply;
+    return check(packet,closed("resolved",{evidence:[quote(source),{id:reply.id,quote:statement}]}));
+  }
+  assert.equal(checkReply(upload),"resolved");
+  assert.equal(checkReply("The revised notice cannot be uploaded"),"uncertain");
+  assert.equal(checkReply("If the revised notice is uploaded"),"uncertain");
+  source.text+=" Also send a copy to the customer.";
+  assert.equal(checkReply(upload),"uncertain");
+});
+
+test("a copied person is not the author of the requested answer, and another request is not evidence",()=>{
+  const {packet,source,closed}=fixture(original+" @"+bob+" @"+former,[alice,bob,former]);
+  const reply=record("12","Drawings updated.",alice);
+  packet.records.push(reply);
+  const decision=closed("resolved",{roles:[role(alice,"answered"),role(bob,"cc"),role(former,"cc")],
+    evidence:[quote(source),quote(reply)]});
+  assert.equal(check(packet,decision),"resolved");
+  reply.author=bob;
+  assert.equal(check(packet,decision),"uncertain");
+  reply.author=alice;
+  packet.originalRequestIds=[source.id,reply.id];
+  assert.equal(check(packet,decision),"uncertain");
+});
+
 test("a true repeat cites a newer request for the same recipient and cannot form a chain or cycle",()=>{
   const {packet,req,closed,source,open}=fixture();
   const next=record("12",original,me);
@@ -161,6 +205,75 @@ test("a true repeat cites a newer request for the same recipient and cannot form
   packet.requests[1].recipients=[alice];
   Object.assign(primary,{...duplicate,sourceId:next.id,primaryId:source.id});
   assert.deepEqual(outcomes(),["uncertain","uncertain"]);
+});
+
+function disputedRepeat({older=original,newer=original,people=[alice],roles=[]}={}) {
+  const {packet,source,req,closed}=fixture(older,people);
+  const next=record("12",newer,me,{discussionId:"8"});
+  packet.records.push(next);
+  packet.requests.push({...req,sourceId:next.id,initiator:"mine",discussionId:"8"});
+  const duplicate=closed("duplicate",{primaryId:next.id,evidence:[quote(source),quote(next)],roles});
+  const uncertain=closed("uncertain",{sourceId:next.id,evidence:[quote(next)],roles:structuredClone(roles)});
+  const phases=Object.fromEntries(["investigate","draft","review","arbitrate"]
+    .map(stage=>[stage,structuredClone(result(duplicate,uncertain))]));
+  return {packet,phases,duplicate,uncertain};
+}
+
+test("a verified repeat keeps one unresolved primary after arbitration without authorizing a send",()=>{
+  const {packet,phases,duplicate,uncertain}=disputedRepeat();
+  const {arbitrate,...initial}=phases;
+  assert.deepEqual(reconcile(packet,initial).disputed,["11","12"]);
+  const final=reconcile(packet,phases);
+  assert.deepEqual(final,{decisions:[duplicate,uncertain],disputed:[]});
+  assert.ok(final.decisions.every(d=>!d.recipient && !d.draft));
+  assert.deepEqual(reconcile({...packet,requests:[...packet.requests].reverse()},phases).decisions,
+    [uncertain,duplicate]);
+});
+
+test("a historical handover can repeat a single person's request with verified copies",()=>{
+  const {packet,phases}=disputedRepeat({older:original+" CC @"+bob,newer:original+" CC @"+bob+" @"+former,
+    people:[alice,bob],roles:[role(alice),role(bob,"cc")]});
+  packet.requests[1].recipients=[alice,bob,former];
+  for (const stage of Object.values(phases)) stage.decisions[1].roles.push(role(former,"cc"));
+  const outcome=()=>reconcile(packet,phases).decisions[0].outcome;
+  assert.equal(outcome(),"duplicate");
+  phases.review.decisions[1].roles=[role(alice,"cc"),role(bob),role(former,"cc")];
+  assert.equal(outcome(),"uncertain");
+  phases.review.decisions[1].roles=[role(alice,"uncertain"),role(bob,"cc"),role(former,"cc")];
+  assert.equal(outcome(),"uncertain");
+});
+
+test("a disputed primary needs real evidence, matching scope and a direct, consistent link",()=>{
+  for (const change of [
+    ({phases})=>phases.review.decisions.pop(),
+    ({phases})=>phases.review.decisions[1].evidence[0].quote="Invented",
+    ({phases})=>phases.arbitrate.decisions[1].evidence[0].id="missing",
+    ({phases})=>phases.arbitrate.decisions[1].draft=question,
+    ({phases})=>phases.arbitrate.decisions[1].topic="pricing",
+    ({phases})=>phases.arbitrate.decisions[1].roles=[role(alice,"cc")],
+    ({phases})=>phases.arbitrate.decisions[0].primaryId="13",
+    ({phases})=>Object.assign(phases.review.decisions[1],{outcome:"duplicate",primaryId:"11"}),
+    ({packet})=>packet.records[1].author=bob,
+    ({packet})=>packet.records[1].reminder=true,
+  ]) {
+    const pair=disputedRepeat();
+    change(pair);
+    assert.equal(reconcile(pair.packet,pair.phases).decisions[0].outcome,"uncertain",String(change));
+  }
+  for (const newer of [original+" Item ABC-34.","@"+alice+" Please check pricing."]) {
+    const {packet,phases}=disputedRepeat({newer});
+    assert.equal(reconcile(packet,phases).decisions[0].outcome,"uncertain");
+  }
+});
+
+test("a disputed repeat cannot remove the overlap guard from a third request for the same person",()=>{
+  const {packet,phases}=disputedRepeat();
+  const third=record("13",original,me);
+  packet.records.push(third);
+  packet.requests.push({...packet.requests[0],sourceId:third.id,initiator:"mine"});
+  for (const [stage,phase] of Object.entries(phases)) phase.decisions.push({...fixture().open,
+    sourceId:third.id,evidence:[quote(third)],draft:stage==="investigate" ? "" : question});
+  assert.deepEqual(reconcile(packet,phases).decisions.map(d=>d.outcome),["uncertain","uncertain","open"]);
 });
 
 test("arbitration can settle a wording dispute but cannot override evidence of completion",()=>{

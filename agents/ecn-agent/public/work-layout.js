@@ -94,6 +94,7 @@ function followupSummary(state,agent) {
  const data=agent?.summary;
  const warning=agent?.warning || (agent===null ? t("Сводка недоступна","Summary unavailable") : "");
  const counters=[[t("Нужно решение","Needs a decision"),data?.review],
+   [t("Под наблюдением","Monitoring"),data?.watching],
    ...(data?.analyzing ? [[t("На разборе у ИИ","In AI review"),data.analyzing]] : []),
    [t("Ждём ответа","Waiting"),data?.waiting],
    [t("Отправлено сегодня","Sent today"),data?.sentToday]];

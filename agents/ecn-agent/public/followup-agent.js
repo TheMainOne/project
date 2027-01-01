@@ -10,6 +10,7 @@ const modes = {
 };
 const states = {
   review: [t("Нужно решение","Needs a decision"),"orange"],
+  watching: [t("Под наблюдением","Monitoring"),"indigo"],
   analyzing: [t("На разборе у ИИ","In AI review"),"indigo"],
   ready: [t("Готово к отправке","Ready to send"),"blue"],
   waiting: [t("Ожидание","Waiting"),"purple"],
@@ -23,6 +24,7 @@ const states = {
 };
 const stages = {
   pending:t("В очереди на разбор","Queued for analysis"),
+  watching:t("Ждём новых данных","Waiting for new evidence"),
   investigated:t("Ожидает независимой проверки","Awaiting independent review"),
   verified:t("Проверка завершена","Review complete"),
   disputed:t("Выводы расходятся","Assessments differ"),
@@ -50,7 +52,10 @@ const actions = {
 };
 const creator = key => key==="susan" ? "Susan" : key==="mine" ? t("Я","Me") : "—";
 const analyzing = item => item.status==="analyzing";
-const recipientLabel = item => item.recipient || (analyzing(item) ? t("Адресат проверяется","Checking recipient") : t("Нет адресата","No recipient"));
+const watching = item => item.status==="watching" || item.ai?.stage==="watching";
+const mentions = item => Array.isArray(item.ai?.mentions) ? item.ai.mentions : [];
+const recipientLabel = item => item.recipient || (analyzing(item) ? t("Адресат проверяется","Checking recipient") :
+  mentions(item).length ? t("Адресат не подтверждён","Recipient unconfirmed") : t("Нет адресата","No recipient"));
 const name = item => "ECN " + (item.ecn || "—");
 const topic = item => Object.hasOwn(topics,item.topic) ? topics[item.topic] : item.topic || topics.general;
 const localTime = new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short",timeZone:"America/New_York"});
@@ -72,8 +77,8 @@ const reloadNeeded = t("Не удалось проверить актуальн�
 export function allowed(report,item,offline=false) {
   if (offline || report.warning || !["shadow","auto"].includes(report.mode) || !item?.id || !item.version) return [];
   if (["skipped","waiting"].includes(item.status) && item.customized===true) return ["restore"];
-  if (!["review","ready"].includes(item.status)) return [];
-  const send=report.mode==="auto" && item.canSend===true && item.recipient && item.draft;
+  if (!["review","ready","watching"].includes(item.status)) return [];
+  const send=!watching(item) && report.mode==="auto" && item.canSend===true && item.recipient && item.draft;
   return send ? ["send","snooze","skip"] : ["snooze","skip"];
 }
 
@@ -83,14 +88,15 @@ export function filterItems(entries,{initiator,status,query}) {
     if (initiator!=="all" && initiator!==item.initiator) return false;
     if (status!=="all" && status!==item.status) return false;
     const text=[item.ecn,item.recipient,topic(item),item.original,item.reason,item.reply,
-      item.ai?.reason,...(item.ai?.roles || []).map(role=>role.email)].join(" ").toLowerCase();
+      item.ai?.reason,...mentions(item),...(item.ai?.roles || []).map(role=>role.email)].join(" ").toLowerCase();
     return terms.every(term=>text.includes(term));
   });
 }
 
-function metrics(summary,selected) {
+export function metrics(summary,selected) {
   const entries=[
-    ["review","alert","orange",states.review[0]],["waiting","clock","purple",states.waiting[0]],
+    ["review","alert","orange",states.review[0]],["watching","activity","indigo",states.watching[0]],
+    ["waiting","clock","purple",states.waiting[0]],
     ["ready","send","blue",states.ready[0]],["sentToday","circleCheck","green",t("Отправлено сегодня","Sent today")],
   ];
   return entries.map(([key,glyph,color,label])=>{
@@ -123,6 +129,7 @@ export function aiProgress({ai,summary,warning},selected,offline=false) {
     <strong class="inline">${icon("sparkle",17)}${heading}</strong>
     ${progress?`<span>${label} · <b>${processed} / ${total}</b></span>`:""}
     ${ai?.pending?`<span>${t("ECN в очереди","ECNs queued")} · ${esc(ai.pending)}</span>`:""}
+    ${ai?.rechecking?`<span>${t("Из них на повторной сверке","Of these, rechecking")} · ${esc(ai.rechecking)}</span>`:""}
     ${ai?.failed?`<span class="warn">${t("ECN с ошибкой","ECNs with errors")} · ${esc(ai.failed)}</span>`:""}
     ${usage.length?`<span class="${exhausted?"warn":""}">${t("Запросы ИИ во всём JARVIS","AI calls across JARVIS")}${usage.map(unit=>` <span class="inline">· ${unit}</span>`).join("")}</span>`:""}
   </div>
@@ -149,7 +156,7 @@ function agentInfo(report) {
     ${limitText?`<span class="inline">${icon("send",15)}${esc(limitText)}</span>`:""}`;
 }
 function line(item,i,selected,history) {
-  const when=history ? date(item.at) : item.due ? date(item.due) : "";
+  const when=history ? date(item.at) : watching(item) ? date(item.sourceAt) : item.due ? date(item.due) : "";
   return `<button data-item="${i}" aria-pressed="${selected}">
     <span class="between wrap"><strong>${esc(name(item))}</strong>${badge(item.status)}</span>
     <span class="subject">${history?"":esc(topic(item))+" · "}${esc(recipientLabel(item))}</span>
@@ -161,14 +168,16 @@ function analysisDetail(item) {
   if (!info || !Object.hasOwn(stages,info.stage)) return "";
   const roles=(info.roles || []).map(({email,role})=>
     `<li><span class="sub">${Object.hasOwn(roleLabels,role)?roleLabels[role]:roleLabels.uncertain}</span> ${esc(email)}</li>`).join("");
-  const excerpts=(info.evidence || []).map(({text,at,author})=>
+  const evidence=info.evidence || [];
+  const recentFirst=watching(item) ? [...evidence].sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0)) : evidence;
+  const excerpts=recentFirst.map(({text,at,author})=>
     `<li><span>${esc([author,at && date(at)].filter(Boolean).join(" · "))}</span><p>${esc(text)}</p></li>`).join("");
   return `<section class="ai-detail">
     <div class="between wrap gap6"><h3 class="inline">${icon("sparkle",16)}${stages[info.stage]}</h3>
       ${info.grouped>0 ? `<span class="small sub">${t("Найдено повторов","Duplicate requests")} · ${esc(info.grouped)}</span>`:""}</div>
     ${info.reason && info.reason!==item.reason ? `<p class="mt8">${esc(info.reason)}</p>`:""}
     ${roles?`<ul class="roles">${roles}</ul>`:""}
-    ${excerpts?`<details ${item.status==="review"?"open":""}><summary>${t("На чём основан вывод","Evidence for this assessment")} · ${info.evidence.length}</summary>
+    ${excerpts?`<details ${item.status==="review" || watching(item)?"open":""}><summary>${t("На чём основан вывод","Evidence for this assessment")} · ${evidence.length}</summary>
       <ul class="evidence">${excerpts}</ul></details>`:""}
   </section>`;
 }
@@ -179,20 +188,26 @@ export function detail(report,item,{history=false,offline=false,unconfirmed=fals
   const source=item.original && !history ? `<details open><summary>${t("Исходный комментарий","Original comment")}</summary><p>${esc(item.original)}</p></details>` : "";
   const reply=item.reply && !history ? `<details open><summary>${t("Ответ исполнителя","Recipient reply")} · ${esc(date(item.replyAt))}</summary>
     <p>${esc(item.reply)}</p>${item.promiseDay?`<p>${t("Обещанный срок","Promised date")} · ${esc(date(item.promiseDay))}</p>`:""}</details>` : "";
-  const draft=item.draft && !history && !analyzing(item) ? `<h3 class="mt">${t("Черновик напоминания","Proposed reminder")}</h3><p class="draft" lang="en">${esc(item.draft)}</p>` : "";
+  const draft=item.draft && !history && !analyzing(item) && !watching(item) ? `<h3 class="mt">${t("Черновик напоминания","Proposed reminder")}</h3><p class="draft" lang="en">${esc(item.draft)}</p>` : "";
+  const monitor=!history && watching(item);
+  const unverified=!history && !item.recipient && mentions(item).length;
   const commands=operations.map(action=>`<button class="button ${action==="send"?"primary":""}" data-action="${action}">${actions[action]}</button>`).join("");
   return `<div class="between wrap"><h2 id="detail-title">${esc(name(item))}${history?"":" · "+esc(topic(item))}</h2>${badge(item.status)}</div>
     <p class="reason">${esc(item.reason)}</p>
+    ${monitor?`<p class="watch-note">${t("Отправка заблокирована. Агент повторит проверку, когда изменится переписка или данные ECN.",
+      "Sending is blocked. The agent will check again when the conversation or ECN details change.")}</p>`:""}
     ${thread}
     <dl>${field(t("Инициатор","Initiator"),creator(item.initiator))}
     ${field(t("Адресат напоминания","Reminder recipient"),recipientLabel(item))}
+    ${unverified?field(t("Упоминания в исходном комментарии","Mentions in the original comment"),mentions(item).join(", ")):""}
     ${history?field(t("Дата события","Event time"),date(item.at)):field(t("Запрос отправлен","Requested"),date(item.sourceAt))+
-      field(t("Следующая проверка","Next check"),date(item.due))+field(t("Напоминаний отправлено","Reminders sent"),item.reminders??0)}</dl>
+      (monitor ? (item.due ? field(t("Если данных не хватит, вернётся на проверку","Review if still unclear by"),date(item.due)) : "") :
+        field(t("Следующая проверка","Next check"),date(item.due)))+field(t("Напоминаний отправлено","Reminders sent"),item.reminders??0)}</dl>
     ${history?"":analysisDetail(item)}${source}${reply}${draft}
     ${unconfirmed?`<p class="reason">${uncertain}</p>`:""}
     ${commands?`<div class="row wrap actions">${commands}</div>`:""}
     ${operations.includes("restore")?`<p class="mt8 small">${t("Возобновление возвращает вопрос агенту для проверки.","Resuming returns the request to the agent for review.")}</p>`:""}
-    ${!history && report.mode==="shadow"?`<p class="mt8 small">${t("В режиме наблюдения этот агент не отправляет сообщения.","This agent does not send messages in shadow mode.")}</p>`:""}`;
+    ${!history && !monitor && report.mode==="shadow"?`<p class="mt8 small">${t("В режиме наблюдения этот агент не отправляет сообщения.","This agent does not send messages in shadow mode.")}</p>`:""}`;
 }
 
 // Editing is limited to the question. The immutable @mention comes from the exact
@@ -271,7 +286,7 @@ export function mountFollowupAgent() {
     el("count").textContent=entries.length+" / "+data.length;
     const i=Math.max(0,entries.findIndex(entry=>selection(entry)===selected));
     const empty=history ? t("Записей нет","No history yet") :
-      status.value==="review" ? t("Нет вопросов для решения","No decisions needed") : t("Поручений нет","No requests");
+      t("Нет поручений по выбранным фильтрам","No requests match these filters");
     el("items").innerHTML=entries.map((entry,k)=>line(entry,k,i===k,history)).join("") ||
       `<p class="pad">${empty}</p>`;
     choose(i);
@@ -382,7 +397,7 @@ export function mountFollowupAgent() {
       `<p>${hints[action]}</p>`;
     modal.innerHTML=`<div class="panelHead"><h2 id="decision-title">${actions[action]}</h2></div>
       <div class="pad stack"><strong>${esc(name(item))} · ${esc(topic(item))}</strong>
-      <p>${esc(item.recipient || t("Нет адресата","No recipient"))} · ${esc(date(item.sourceAt))}</p>
+      <p>${esc(recipientLabel(item))} · ${esc(date(item.sourceAt))}</p>
       ${edit}
       <div class="row wrap"><button class="button" id="cancel" autofocus>${cancel}</button>
       <button class="button primary" id="confirm">${submitText}</button></div></div>`;
