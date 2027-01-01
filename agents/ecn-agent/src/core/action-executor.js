@@ -88,7 +88,8 @@ export function createActionExecutor({ config, store, comments, approvals, follo
       .all(item.rowId);
     return !records.some(r=>{
       const p=JSON.parse(r.payload);
-      return unresolved.has(r.status) || (p.followup?.operationId===item.operationId && p.followup.basis===item.basis) ||
+      return unresolved.has(r.status) || (p.followup?.operationId===item.operationId &&
+        (config.followupAgent?.mode==="auto" || p.followup.basis===item.basis)) ||
         (p.discussionId===item.discussionId && p.text===item.draft);
     });
   }

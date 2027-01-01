@@ -1,0 +1,416 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {once} from "node:events";
+import {createPanelServer} from "../src/http.js";
+import {rawSheet,SHEET_ID} from "./fixtures.js";
+import {openStore} from "../src/store.js";
+import {createSmartsheetReader,normalizeDiscussions,normalizeSheet,FIELDS} from "../src/smartsheet.js";
+import {createSmartsheetWriter} from "../src/smartsheet-write.js";
+import {createCommentService,createWriteQueue} from "../src/comment-service.js";
+import {createFollowupCell} from "../src/communication/followup-cell.js";
+import {createFollowupAgent} from "../src/followup-agent/service.js";
+import {followupAgentSettings} from "../src/config.js";
+import {createFollowups} from "../src/followups.js";
+import {createNotificationFeed} from "../src/notifications/feed.js";
+import {dailyUsage} from "../src/followup-agent/ledger.js";
+
+const recipient="john@example.org",owner="owner@example.org",susan="susan@example.org";
+const original="@"+recipient+" Please update the drawing.";
+const monday="2027-01-11T15:00:00Z";
+const settings={ECN_FOLLOWUP_EMAIL:owner,ECN_FOLLOWUP_SUSAN_EMAILS:susan,ECN_FOLLOWUP_SUSAN_UNTIL:"2026-12-31"};
+const choice=({id,version},action)=>({id,version,action});
+
+function fixture(t,options={}) {
+  t.mock.timers.enable({apis:["Date"],now:Date.parse(options.now || monday)});
+  const dir=mkdtempSync(join(tmpdir(),"ecn-fu-agent-")),filename=join(dir,"db.sqlite");
+  const raw=rawSheet(),row=raw.rows[0];
+  row.cells.find(c=>c.columnId===Number(FIELDS.status)).value="Approved - Awaiting Further Action";
+  row.modifiedAt="2026-12-28T15:00:00Z";
+  const log={columnId:211,value:options.log || ""};
+  raw.columns.push({id:211,title:"Comment/Updates",type:"TEXT_NUMBER"});
+  row.cells.push(log);
+  const thread={id:21,parentId:1000,parentType:"ROW",comments:[
+    {id:31,createdAt:row.modifiedAt,createdBy:{email:options.author || susan},text:original},
+  ]};
+  const config={token:"fixture",sheetId:SHEET_ID,jarvisEnabled:true,pollSeconds:120,
+    followupEmail:owner,followupDays:7,followupAiAuto:true,jarvisFollowupSendMode:"auto",
+    publicDirectory:join(import.meta.dirname,"../public"),jarvisCommunicationEnabled:true,
+    jarvisActionsEnabled:true,weeklyFollowups:true,followupAgent:followupAgentSettings({
+      ...settings,JARVIS_FOLLOWUP_AGENT_MODE:options.mode || "auto"})};
+  const store=openStore(filename,SHEET_ID,{jarvisEnabled:true,ownReminders:(r,ids)=>comments.ownReminders(r,ids,owner)});
+  function sync(complete=true) {
+    const sheet=normalizeSheet(raw);
+    sheet.rows[0].discussions=normalizeDiscussions([thread]);
+    sheet.rows[0].attachments=[];
+    sheet.commentsLoaded=true;
+    sheet.attachmentsLoaded=complete;
+    store.saveSheet(sheet,store.beginRun());
+  }
+  const writes=[],reads=[],posts=[];
+  const reply=()=>thread.comments.push({id:888,text:"Updated the drawing.",createdAt:new Date().toISOString(),createdBy:{email:recipient}});
+  async function fetchImpl(url,o) {
+    const path=url.pathname.replace("/2.0/sheets/"+SHEET_ID,"");
+    if (o.method==="PUT") {
+      writes.push("PUT");
+      if (options.rejectCell) return new Response(null,{status:403});
+      const [change]=JSON.parse(o.body);
+      assert.equal(change.id,1000);
+      assert.equal(change.cells.length,1);
+      assert.equal(change.cells[0].columnId,211);
+      log.value=change.cells[0].value;
+      row.modifiedAt=new Date().toISOString();
+      return Response.json({});
+    }
+    if (o.method==="POST") {
+      assert.equal(path,"/discussions/21/comments");
+      const {text}=JSON.parse(o.body);
+      writes.push("POST");
+      posts.push(text);
+      const result={id:900+thread.comments.length,discussionId:21,text,
+        createdBy:{email:owner},createdAt:new Date().toISOString()};
+      thread.comments.push(result);
+      row.modifiedAt=new Date().toISOString();
+      if (options.edit) log.value+="\n01/11/27 - Edited by someone else";
+      if (options.lost) throw new Error("response lost");
+      return Response.json({resultCode:0,message:"SUCCESS",result});
+    }
+    reads.push(path);
+    if (path==="/2.0/users/me") return Response.json({email:options.account || owner});
+    if (path==="/rows/1000") return Response.json({...row,sheetId:raw.id,columns:raw.columns,accessLevel:"ADMIN"});
+    if (path==="/attachments") {
+      const data=options.lateFile ? [{id:866,parentType:"ROW",parentId:1000,attachmentType:"FILE",
+        name:"Revised drawing.pdf",createdAt:new Date().toISOString()}] : [];
+      return Response.json({pageNumber:1,totalPages:1,totalCount:data.length,data});
+    }
+    if (path==="/rows/1000/discussions") return Response.json({pageNumber:1,totalPages:1,totalCount:1,data:[thread]});
+    if (path==="/discussions/21") {
+      if (options.lateReply && thread.comments.length===1) reply();
+      return Response.json(thread);
+    }
+    if (path.startsWith("/comments/")) {
+      if (options.uncertain) return new Response(null,{status:404});
+      return Response.json(thread.comments.find(c=>path==="/comments/"+c.id));
+    }
+    assert.fail(path);
+  }
+  const runExclusive=createWriteQueue(),reader=createSmartsheetReader({...config,fetchImpl});
+  const cell=createFollowupCell({config,reader,fetchImpl,runExclusive});
+  const writer=createSmartsheetWriter({...config,fetchImpl});
+  const comments=createCommentService({filename,sheetId:SHEET_ID,store,writer,runExclusive,refresh(){}});
+  const monitor={status:()=>({state:"watching"})};
+  const deps={config,store,comments,reader,cell,monitor,canAutoSend:()=>true};
+  const service=createFollowupAgent(deps);
+  sync();
+  t.after(async()=>{await service.close();await comments.close();store.close();rmSync(dir,{recursive:true,force:true});});
+  return {service,view:()=>service.overview(),sync,writes,posts,reads,log,thread,reply,row,...deps};
+}
+
+test("historical addresses and cutoffs must be explicit, valid, distinct and bounded",()=>{
+  assert.equal(followupAgentSettings({}).mode,"disabled");
+  assert.throws(()=>followupAgentSettings({...settings,ECN_FOLLOWUP_SUSAN_UNTIL:""}));
+  assert.throws(()=>followupAgentSettings({...settings,ECN_FOLLOWUP_SUSAN_UNTIL:"2026-02-31"}));
+  assert.throws(()=>followupAgentSettings({...settings,ECN_FOLLOWUP_SUSAN_EMAILS:owner}));
+  assert.throws(()=>followupAgentSettings({...settings,JARVIS_FOLLOWUP_DAILY_LIMIT:"0"}));
+  assert.throws(()=>followupAgentSettings({...settings,JARVIS_FOLLOWUP_AGENT_MODE:"yes"}));
+});
+
+test("Susan's existing thread gets one verified reminder from the coordinator and a date",async t=>{
+  const f=fixture(t);
+  assert.equal(f.view().warning,"");
+  assert.equal(f.view().summary.ready,1,JSON.stringify(f.view().items));
+  const initial=f.view().items[0];
+  await Promise.all([f.service.tick(),f.service.tick()]);
+  assert.deepEqual(f.writes,["POST","PUT"],JSON.stringify([f.reads,f.view(),f.comments.followupReceipts()]));
+  assert.deepEqual(f.posts,[initial.draft]);
+  assert.equal(f.log.value,"12/28/26 & 01/11/27 - "+original);
+  assert.equal(f.view().summary.sentToday,1);
+  assert.equal(f.comments.followupReceipts()[0].dateLogged,true);
+  f.sync();
+  assert.deepEqual(f.store.latestCommentEvents(),[]);
+  await f.service.tick();
+  assert.deepEqual(f.writes,["POST","PUT"]);
+  await assert.rejects(f.service.act({...choice(initial,"send"),draft:initial.draft}),{status:409});
+});
+
+test("shadow scans unchanged rows and replays locally, preserving decisions across service restarts",async t=>{
+  const f=fixture(t,{mode:"shadow",author:owner});
+  await f.service.tick();
+  const item=f.view().items[0];
+  assert.equal(item.initiator,"mine");
+  assert.equal(item.canSend,false);
+  assert.equal((await f.service.act({action:"replay"})).sampled,1);
+  await assert.rejects(f.service.act({...choice(item,"send"),draft:item.draft}),{status:409});
+  await f.service.act(choice(item,"snooze"));
+  assert.equal(f.view().summary.waiting,1);
+  await assert.rejects(f.service.act(choice(item,"skip")),{status:409});
+  await f.service.act(choice(f.view().items[0],"restore"));
+  await f.service.act(choice(f.view().items[0],"skip"));
+  const restarted=createFollowupAgent(f);
+  await restarted.tick();
+  assert.equal(restarted.overview().summary.skipped,1);
+  await restarted.close();
+  assert.deepEqual([...f.reads,...f.writes],[]);
+});
+
+test("automatic delivery defers when a new response appears before POST",async t=>{
+  const f=fixture(t,{lateReply:true});
+  await f.service.tick();
+  assert.ok(f.reads.includes("/discussions/21"),JSON.stringify(f.view()));
+  assert.deepEqual(f.writes,[]);
+  f.sync();
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,0);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("incomplete, stale or unauthorized snapshots never reach the network",async t=>{
+  const f=fixture(t);
+  f.sync(false);
+  await f.service.tick();
+  assert.ok(f.view().warning);
+  f.sync();
+  t.mock.timers.tick(400000);
+  await f.service.tick();
+  assert.ok(f.view().warning);
+  f.sync();
+  f.config.jarvisActionsEnabled=false;
+  await f.service.tick();
+  assert.ok(f.view().warning);
+  assert.deepEqual([...f.reads,...f.writes],[]);
+});
+
+test("a new scope needs a deliberate decision, and manual approval cannot change recipient",async t=>{
+  const f=fixture(t);
+  f.config.followupAgent.holidays=["2027-01-11"];
+  await f.service.tick();
+  assert.deepEqual(f.writes,[]);
+  f.config.followupAgent.holidays=[];
+  f.row.cells.find(c=>c.columnId===Number(FIELDS.description)).value="Replacement specification.";
+  f.sync();
+  await f.service.tick();
+  const item=f.view().items[0];
+  assert.equal(item.status,"review");
+  assert.equal(item.canSend,true);
+  await assert.rejects(f.service.act({...choice(item,"send"),draft:item.draft.replace(recipient,"other@example.org")}),{status:409});
+  assert.deepEqual(f.writes,[]);
+  const draft="@john@example.org Could you please confirm the status of the drawing?";
+  const approved=f.service.act({...choice(item,"send"),draft});
+  await assert.rejects(f.service.act({...choice(item,"send"),draft}),{status:409});
+  assert.equal((await approved).status,"sent");
+  assert.deepEqual(f.posts,[draft]);
+});
+
+test("a mismatched Smartsheet account stops delivery",async t=>{
+  const f=fixture(t,{account:susan});
+  await f.service.tick();
+  assert.ok(f.view().warning);
+  assert.deepEqual(f.reads,["/2.0/users/me"]);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("the next reminder uses the same thread, then stops for a decision after two",async t=>{
+  const f=fixture(t);
+  for(let i=0;i<3;i++) {
+    if (i>0) t.mock.timers.tick(7*86400000);
+    f.sync();
+    await f.service.tick();
+  }
+  assert.deepEqual(f.writes,["POST","PUT","POST","PUT"],JSON.stringify(f.view()));
+  assert.equal(f.log.value,"12/28/26 & 01/11/27 & 01/18/27 - "+original);
+  assert.equal(f.view().items[0].status,"review");
+  assert.equal(f.view().items[0].reminders,2);
+});
+
+for (const failure of ["lost","edit","rejectCell","uncertain"]) {
+  test("no duplicate after "+failure+", even after the next due date",async t=>{
+    const options={[failure]:true};
+    const f=fixture(t,options);
+    await f.service.tick();
+    assert.equal(f.posts.length,1);
+    options[failure]=false;
+    f.sync();
+    const restarted=createFollowupAgent(f);
+    await restarted.tick();
+    t.mock.timers.tick(8*86400000);
+    f.sync();
+    await restarted.tick();
+    assert.equal(f.posts.length,1);
+    assert.equal(restarted.overview().items[0].status,"held");
+    if (failure==="uncertain") assert.equal(f.comments.followupReceipts()[0].status,"sent");
+    if (failure==="edit") assert.equal(f.log.value,"\n01/11/27 - Edited by someone else");
+    await restarted.close();
+  });
+}
+
+test("failed cell preflight pauses just this request and retries once the hold expires",async t=>{
+  const f=fixture(t);
+  f.log.formula="=1";
+  await f.service.tick();
+  assert.equal(f.view().warning,"");
+  assert.equal(f.view().summary.held,1);
+  assert.deepEqual(f.writes,[]);
+  delete f.log.formula;
+  await f.service.tick();
+  assert.deepEqual(f.writes,[]);
+  t.mock.timers.tick(1801000);
+  f.sync();
+  await f.service.tick();
+  assert.equal(f.posts.length,1);
+});
+
+test("old one-shot and weekly senders stand down in shadow and automatic modes",async t=>{
+  const f=fixture(t,{mode:"shadow"});
+  const old=createFollowups(f);
+  try {
+    for (const mode of ["auto","shadow"]) {
+      f.config.followupAgent.mode=mode;
+      for (const enabled of [true,false]) {
+        f.config.weeklyFollowups=enabled;
+        old.start(false);
+        await old.idle();
+        const view=old.overview(f.store.readRows());
+        assert.equal(view.weekly.mode,"off");
+        assert.equal(view.sendMode,"DISABLED");
+      }
+    }
+    assert.deepEqual([...f.reads,...f.writes],[]);
+  } finally {await old.close();}
+});
+
+test("web queue rejects cross-origin, forged and stale actions and keeps summary free of messages",async t=>{
+  const f=fixture(t,{mode:"shadow"});
+  const server=createPanelServer({...f,jarvis:{},followupAgent:f.service});
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(()=>server.close());
+  const base="http://127.0.0.1:"+server.address().port;
+  const path=base+"/api/followup-agent";
+  const summary=await (await fetch(path+"?summary=1")).json();
+  assert.equal(summary.summary.susan,1);
+  assert.ok(!JSON.stringify(summary).includes(recipient));
+  const item=(await (await fetch(path)).json()).items[0];
+  const post=(input,origin=base,ui="1")=>fetch(path,{method:"POST",
+    headers:{Origin:origin,"X-ECN-UI":ui,"Content-Type":"application/json"},body:JSON.stringify(input)});
+  const skip=choice(item,"skip");
+  assert.equal((await post(skip,"https://untrusted.test")).status,403);
+  assert.equal((await post(skip,base,"0")).status,403);
+  assert.equal((await post({...skip,recipient})).status,400);
+  assert.equal((await post({...skip,data:"a".repeat(4200)})).status,413);
+  assert.equal((await post(skip)).status,200);
+  assert.equal((await post(skip)).status,409);
+  assert.deepEqual([...f.reads,...f.writes],[]);
+});
+
+test("daily limits share legacy counts, reserve uncertain sends and reset at midnight in New York",async t=>{
+  const f=fixture(t);
+  const receipts=[
+    {at:"2027-01-11T04:59:59Z",status:"sent"},
+    {at:"2027-01-11T05:00:00Z",status:"sent"},
+    {at:monday,status:"pending"},{at:monday,status:"uncertain"},{at:monday,status:"rejected"},
+  ].map((r,i)=>({...r,id:"other"+i,rowId:"other",recipientList:[recipient,recipient]}));
+  const usage=dailyUsage(receipts,Date.now());
+  assert.equal(usage.used,3);
+  assert.equal(usage.sent,0);
+  assert.equal(usage.counts.get(recipient),3);
+  const real=f.comments.followupReceipts;
+  f.comments.followupReceipts=()=>[...real(),...receipts];
+  await f.service.tick();
+  assert.equal(f.view().summary.held,1);
+  assert.deepEqual(f.writes,[]);
+  receipts.forEach(op=>op.recipientList=["someone@example.org"]);
+  f.config.followupAgent.total=3;
+  await f.service.tick();
+  assert.deepEqual(f.writes,[]);
+  t.mock.timers.tick(86400000);
+  f.sync();
+  await f.service.tick();
+  assert.equal(f.posts.length,1);
+});
+
+test("a dismissed old request stays dismissed after the handover",async t=>{
+  const f=fixture(t);
+  f.store.hideFollowup("31",owner);
+  await f.service.tick();
+  assert.equal(f.view().summary.skipped,1);
+  assert.deepEqual(f.reads,[]);
+});
+
+test("respects the implementation checklist's recipient, waiting date and manual completion",async t=>{
+  const f=fixture(t);
+  const real=f.store.getMeta, checklist={number:"20261117-01",assignments:{drawings:{owner:"someone@example.org"}}};
+  f.store.getMeta=key=>key==="jarvisChecklist/v1/1000" ? checklist : real(key);
+  await f.service.tick();
+  assert.equal(f.view().summary.held,1);
+  checklist.assignments.drawings={owner:recipient,dueDate:"2027-01-11"};
+  await f.service.tick();
+  assert.equal(f.view().summary.waiting,1);
+  checklist.cutoffs={drawings:"2027-01-03T12:00:00Z"};
+  await f.service.tick();
+  assert.equal(f.view().summary.skipped,1);
+  assert.deepEqual(f.reads,[]);
+});
+
+test("no reminder notices on Telegram, a simultaneous real reply is still observable",async t=>{
+  const f=fixture(t);
+  const task={id:"task",status:"READY",rowId:"1000"};
+  const jarvis={listTasks:()=>[task],getStatus:()=>({})};
+  const reminder={rowId:"1000",sourceId:"31"};
+  const followups={overview:()=>({items:[reminder],audit:[{...reminder,status:"resolved"}]})};
+  const feed=createNotificationFeed({...f,jarvis,followups});
+  await f.service.tick();
+  f.reply();
+  f.sync();
+  const facts=feed.collect();
+  assert.ok(facts.some(x=>x.kind==="discussion"));
+  assert.ok(!facts.some(x=>["followup","answered"].includes(x.kind)));
+  assert.equal(feed.currentNotice({key:"followup/1000/31",rowId:"1000"}),false);
+});
+
+test("an outdated request version and a failed lease can never authorize a POST",async t=>{
+  const f=fixture(t);
+  const item=f.view().items[0];
+  const input={...choice(item,"send"),draft:item.draft};
+  f.config.operations={withLease:async(_role,_work,busy)=>busy};
+  await assert.rejects(f.service.act(input),{status:409});
+  f.config.operations={withLease:async(_role,work)=>work(),refresh:async()=>{},
+    assertOwner:async()=>{throw new Error("lease lost");}};
+  await f.service.act(input);
+  assert.deepEqual(f.writes,[]);
+  f.reply();
+  f.sync();
+  await assert.rejects(f.service.act(input),{status:409});
+  assert.deepEqual(f.writes,[]);
+});
+
+test("a newly uploaded file blocks delivery even if the row timestamp did not change",async t=>{
+  const f=fixture(t,{lateFile:true});
+  await f.service.tick();
+  assert.ok(f.reads.includes("/attachments"));
+  assert.deepEqual(f.writes,[]);
+});
+
+test("requests become due without a row edit, across office hours and a holiday",async t=>{
+  const f=fixture(t,{now:"2027-01-01T20:00:00Z"});
+  await f.service.tick();
+  assert.equal(f.view().summary.waiting,1);
+  f.config.followupAgent.holidays=["2027-01-04"];
+  t.mock.timers.tick(3*86400000);
+  f.sync();
+  await f.service.tick();
+  assert.deepEqual(f.reads,[]);
+  t.mock.timers.tick(86400000);
+  f.sync();
+  await f.service.tick();
+  assert.equal(f.posts.length,1);
+});
+
+test("a late disabling of actions in Control cancels preflight before the write",async t=>{
+  const f=fixture(t);
+  f.config.operations={refresh:async()=>{f.config.jarvisActionsEnabled=false;},assertOwner:async()=>{}};
+  await f.service.tick();
+  assert.ok(f.reads.includes("/attachments"));
+  assert.deepEqual(f.writes,[]);
+});

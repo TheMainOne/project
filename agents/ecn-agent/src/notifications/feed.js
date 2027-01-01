@@ -10,6 +10,7 @@ export function createNotificationFeed({jarvis,store,approvals,followups,config}
     return followupState(row ? [row] : []);
   }
   function notices(report){
+    if (["auto","shadow"].includes(config.followupAgent?.mode)) return [];
     const refs=[];
     for(const i of report.items)refs.push({kind:"followup",key:"followup/"+i.rowId+"/"+i.sourceId,rowId:i.rowId});
     for(const i of report.audit.filter(t=>t.status==="resolved"))refs.push({
@@ -47,7 +48,7 @@ export function createNotificationFeed({jarvis,store,approvals,followups,config}
         }
       } catch {unavailable("approvers");}
     }
-    if(snapshotReady && config.followupEmail && followups){
+    if(snapshotReady && config.followupEmail && followups && !["auto","shadow"].includes(config.followupAgent?.mode)){
       try {
         const report=followupState(snapshot().filter(r=>byRow.has(r.id)));
         for(const n of notices(report))add(n.kind,n.key,byRow.get(n.rowId));

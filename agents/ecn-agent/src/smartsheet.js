@@ -385,6 +385,11 @@ export function createSmartsheetReader({ sheetId, token, fetchImpl = fetch, wait
 
   return {
     readActionContext,
+    async currentUserEmail() {
+      if (!token) throw new SmartsheetError("missing_token", "Smartsheet access required.");
+      const me = await readJson(new URL("https://api.smartsheet.com/2.0/users/me"), AbortSignal.timeout(25000));
+      return typeof me.email === "string" ? me.email.trim().toLowerCase() : "";
+    },
     async readApprovalRow(rowId) { return (await readActionContext(rowId,false)).row; },
     async readActionRow(rowId) { return (await readActionContext(rowId)).row; },
     async readRowDiscussions(rowId) {

@@ -46,7 +46,7 @@ function attachmentFingerprints(row) {
   return new Map((row.attachments || []).map(attachment => [attachment.id, JSON.stringify(attachment)]));
 }
 
-export function openStore(filename, sheetId, { operations, jarvisEnabled = false, approvalMonitorEnabled = jarvisEnabled, jarvisContextVersion = () => "", jarvisNow = Date.now, numberedAnalysisEnabled = () => false, projectIntake } = {}) {
+export function openStore(filename, sheetId, { operations, jarvisEnabled = false, approvalMonitorEnabled = jarvisEnabled, jarvisContextVersion = () => "", jarvisNow = Date.now, numberedAnalysisEnabled = () => false, projectIntake, ownReminders } = {}) {
   if (!operations) mkdirSync(dirname(filename), { recursive: true });
   const db = operations?.database("main") ?? new DatabaseSync(filename);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;");
@@ -173,7 +173,7 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
       get:getMeta,
       revision:key=>db.prepare("SELECT json_extract(value,'$.revision') AS revision FROM meta WHERE key=?").get(key)?.revision ?? 0,
       update(key, change) {
-        if (!["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1"].includes(key) &&
+        if (!["jarvisLearning/v1","jarvisControl/v1","jarvisProactive/v1","jarvisFollowupAgent/v1"].includes(key) &&
             !/^jarvis(?:Execution|Weekly)\/v1\/[1-9]\d{0,15}$/.test(key)) throw new RangeError("Unexpected shared state key");
         return transaction(()=>{
           const next=change(getMeta(key));
@@ -300,8 +300,9 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
             } else {
               const oldComments = before ? commentFingerprints(JSON.parse(before.snapshot)) : {};
               const newComments = commentFingerprints(row);
+              const addedIds=Object.keys(newComments).filter(id=>!Object.hasOwn(oldComments,id));
               const counts = {
-                added: Object.keys(newComments).filter(id => !Object.hasOwn(oldComments, id)).length,
+                added: addedIds.length,
                 edited: Object.keys(newComments).filter(id => Object.hasOwn(oldComments, id) && oldComments[id] !== newComments[id]).length,
                 removed: Object.keys(oldComments).filter(id => !Object.hasOwn(newComments, id)).length,
               };
@@ -309,7 +310,10 @@ export function openStore(filename, sheetId, { operations, jarvisEnabled = false
                 commentChanges[kind] += count;
                 if (count) {
                   const label = { added: "Новых комментариев", edited: "Изменённых комментариев", removed: "Комментариев больше нет в ECF" }[kind];
-                  addEvent("comment_" + kind, "ECN " + (row.ecnNumber || "без номера") + ". " + label + ": " + count + ".", row.id);
+                  // Keep the event and counters, but do not notify Telegram about
+                  // our own reminders. A simultaneous human reply still counts.
+                  const own=kind==="added" && ownReminders?.(row,addedIds);
+                  addEvent(own ? "followup_recorded" : "comment_" + kind, "ECN " + (row.ecnNumber || "без номера") + ". " + label + ": " + count + ".", row.id);
                 }
               }
             }

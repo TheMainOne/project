@@ -119,6 +119,10 @@ h2{font-size:18px;letter-spacing:-.36px;line-height:1.36;font-weight:650}h3{font
 .heroTitle svg{color:#6156db}
 .insight p{font-size:14px;line-height:1.56;color:#384870;margin-bottom:15px}
 .insight .link{color:#334fbd}
+.agent-summary{padding:17px 21px;color:var(--ink);overflow-wrap:anywhere}
+.agent-summary:hover{border-color:#b8cdf2}
+.agent-summary h2{font-size:16px;margin-bottom:4px}
+.agent-summary svg{color:var(--link)}
 .event{display:flex;gap:11px;align-items:flex-start;margin-top:19px;line-height:1.45;font-size:13px}
 .event p{font-size:13px;color:#415470}
 .event strong{color:var(--ink)}

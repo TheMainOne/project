@@ -278,13 +278,33 @@ document.addEventListener("keydown",event=>{
   }
 });
 
+// Keep this optional request independent of the main workspace and its health indicator.
+let agentRevision=0;
+async function loadFollowupSummary({followupAgentMode:mode,lastSyncAt}) {
+  const revision=++agentRevision;
+  if (!["shadow","auto"].includes(mode)) {
+    ui.followupAgent=undefined;
+    return;
+  }
+  if (ui.followupAgent?.lastSyncAt!==lastSyncAt || ui.followupAgent?.mode!==mode) ui.followupAgent=undefined;
+  let snapshot=null;
+  try {
+    const response=await fetch("/api/followup-agent?summary=1",{cache:"no-store",signal:AbortSignal.timeout(12000)});
+    const data=response.ok && await response.json();
+    if (data.mode===mode && data.summary && (!lastSyncAt || data.lastSyncAt===lastSyncAt)) snapshot=data;
+  } catch { /* The rest of the workspace can still be used. */ }
+  if (revision!==agentRevision) return;
+  ui.followupAgent=snapshot;
+  if (ui.page==="home" && !ui.id) list();
+}
+
 async function load(force) {
   try {
     const res=await fetch("/api/state",{cache:"no-store",signal:AbortSignal.timeout(16000)});
     if (!res.ok) throw new Error();
     const state=await res.json();
     const first=!ui.state;
-    const marker=JSON.stringify([state.lastSyncAt,state.learningStamp,state.guidanceQueueStamp,state.proactive,state.events?.[0]?.id,state.paused,state.monitor.error,state.monitor.manualOnly]);
+    const marker=JSON.stringify([state.lastSyncAt,state.learningStamp,state.guidanceQueueStamp,state.proactive,state.events?.[0]?.id,state.paused,state.monitor.error,state.monitor.manualOnly,state.followupAgentMode]);
     const need=first || force || failed || feedKey!==marker || Date.now()-feedTime>60000;
     if (need) {
       ui.feed=await loadFeed(state);
@@ -292,6 +312,7 @@ async function load(force) {
       feedKey=ui.feed.unavailable.length?null:marker;
     }
     ui.state=state;
+    if (need) void loadFollowupSummary(state);
     failed=false;
     if (first) {
       ui.recent=(read("recent")||"").split(",").filter(Boolean);

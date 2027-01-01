@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { monitorSettings } from "./approval-monitor/clock.js";
+import { localDay, monitorSettings } from "./approval-monitor/clock.js";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { inAutomationHours } from "./automation-hours.js";
@@ -20,6 +20,23 @@ function flag(value, name) {
   const normalized = String(value ?? "").trim().toLowerCase();
   if (!["", "true", "false"].includes(normalized)) throw new Error(name + " must be true or false");
   return normalized === "true";
+}
+
+export function followupAgentSettings(env) {
+  const mode = (env.JARVIS_FOLLOWUP_AGENT_MODE || "disabled").trim().toLowerCase();
+  if (!["disabled", "shadow", "auto"].includes(mode))
+    throw new Error("JARVIS_FOLLOWUP_AGENT_MODE must be disabled, shadow or auto");
+  const email = (env.ECN_FOLLOWUP_EMAIL || "").trim().toLowerCase();
+  const susanEmails = [...new Set((env.ECN_FOLLOWUP_SUSAN_EMAILS || "").toLowerCase()
+    .split(",").map(s => s.trim()).filter(Boolean))];
+  const susanUntil = (env.ECN_FOLLOWUP_SUSAN_UNTIL || "").trim();
+  if (susanEmails.length > 12 || susanEmails.some(s => !/^[\w.%+-]+@[\w.-]+\.[a-z]{2,}$/.test(s) || s === email))
+    throw new Error("ECN_FOLLOWUP_SUSAN_EMAILS requires distinct historical email addresses");
+  if ((susanUntil || susanEmails.length) && (susanUntil.length !== 10 || !localDay(susanUntil)))
+    throw new Error("Set ECN_FOLLOWUP_SUSAN_UNTIL to the inclusive last day in YYYY-MM-DD format");
+  return {mode, susanEmails, susanUntil, holidays:monitorSettings(env).holidays,
+    total:integerSetting(env.JARVIS_FOLLOWUP_DAILY_LIMIT, 12, 1, 100, "JARVIS_FOLLOWUP_DAILY_LIMIT"),
+    perRecipient:integerSetting(env.JARVIS_FOLLOWUP_RECIPIENT_LIMIT, 3, 1, 10, "JARVIS_FOLLOWUP_RECIPIENT_LIMIT")};
 }
 
 export function jarvisSettings(env) {
@@ -146,6 +163,7 @@ export function loadConfig() {
     sheetId: ECF_SHEET_ID,
     followupEmail: (env.ECN_FOLLOWUP_EMAIL || "").trim().toLowerCase(),
     followupDays: integerSetting(env.ECN_FOLLOWUP_DAYS, 7, 1, 365, "ECN_FOLLOWUP_DAYS"),
+    followupAgent: followupAgentSettings(env),
     openaiKey: (env.OPENAI_API_KEY || "").trim(),
     openaiModel: (env.OPENAI_MODEL || "").trim() || "gpt-5.4-mini",
     reviewDatabasePath: fileURLToPath(new URL("../data/ai-reviews.sqlite", import.meta.url)),

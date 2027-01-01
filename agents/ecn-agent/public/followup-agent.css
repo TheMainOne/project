@@ -1,0 +1,86 @@
+[hidden]{display:none!important}
+#brand{gap:10px;color:var(--ink);margin-right:12px}
+#followup-agent{max-width:1370px}
+.heading{margin-bottom:18px}
+#snapshot{font-size:13px}
+#summary{margin-bottom:15px}
+#summary .stat.selected{border-color:#90b4ff;background:#f0f5ff;box-shadow:inset 0 0 0 1px #90b4ff}
+#summary .stat .type{width:41px;height:41px}
+#agent-info{font-size:13px;color:var(--sub);display:flex;flex-wrap:wrap;gap:6px 22px}
+#agent-info .inline{gap:6px}
+#agent-info .warn{color:#935017}
+#views{margin:10px 0}
+#views button{padding-bottom:9px}
+#error:not(:empty),#feedback:not(:empty),#simulation:not(:empty){background:#fff8eb;border:1px solid #f4d79f;color:#75450d;border-radius:10px;padding:12px 16px;margin-bottom:15px;overflow-wrap:anywhere}
+#feedback:not(:empty),#simulation:not(:empty){color:#284f91;background:#ecf3ff;border-color:#d2e3ff}
+#simulation p{color:inherit;margin-top:4px}
+.filters{display:flex;gap:12px;align-items:center;padding:16px 20px;background:#fbfcfe;border-bottom:1px solid var(--line)}
+.filters select,.filters .query{height:38px;background:white;min-width:0}
+.filters .query{padding:6px 12px 6px 37px}
+#search-field{position:relative}
+#search-field svg{position:absolute;left:12px;top:10px;color:#6983a3}
+#columns{display:grid;grid-template-columns:minmax(325px,39%) minmax(0,1fr)}
+.queue{min-width:0}
+.queue>.between{padding:16px 20px}
+.queue h2{font-size:16px}
+#items{max-height:clamp(330px,60vh,700px);overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain}
+#items button{width:100%;padding:14px 20px;display:block;border-top:1px solid var(--faint);overflow-wrap:anywhere}
+#items button:hover{background:#f8fbff}
+#items button[aria-pressed=true]{background:#edf4ff;box-shadow:inset 3px 0 var(--blue)}
+#items button:focus-visible{outline-offset:-3px}
+#items .subject{display:block;font-size:13px;margin-block:5px;color:#3a506f}
+#items .line2{gap:5px 11px;font-size:12px;color:#536880}
+#items .line2 .minidot{display:inline-block}
+#items .tag,#detail .tag{white-space:normal}
+#detail{border-left:1px solid var(--line);padding:22px 26px;scroll-margin:80px;overflow-wrap:anywhere}
+#detail h2{font-size:20px}
+#detail h3{font-size:14px;margin-bottom:6px}
+#detail dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 22px;margin-block:18px}
+#detail dt{font-size:12px;color:var(--sub)}
+#detail dd{font-weight:600;margin:2px 0 0}
+#detail .reason{font-size:14px;color:#304563;margin:9px 0 16px}
+#detail details{border-block:1px solid var(--line);padding-block:13px}
+#detail summary{cursor:pointer;color:var(--link);font-weight:600}
+#detail details p{max-height:200px;overflow:auto;margin-top:10px}
+#detail .draft,#decision .draft{padding:12px 15px;border:1px solid #e1e9f6;border-radius:10px;background:#f5f8fd;color:#263f61}
+#decision .draft,#detail .draft,#detail details p{white-space:pre-wrap;overflow-wrap:anywhere}
+#decision .draft{max-height:34vh;overflow:auto}
+#decision .panelHead h2,#decision .pad{overflow-wrap:anywhere}
+#decision .pad{gap:14px}
+#decision label{font-weight:600}
+#decision textarea{min-height:110px}
+#decision .validation{color:#b33327;font-size:13px}
+.actions{margin-top:17px;gap:9px}
+#feedback .link,#simulation .link{margin-left:12px}
+@media(max-width:900px){
+  #detail{padding:16px}
+  #items button,.queue>.between{padding:12px 15px}
+  #detail dl{grid-template-columns:1fr}
+  .filters{gap:10px;padding:14px}
+  #summary{gap:10px}
+}
+@media(max-width:760px){
+  #columns{display:block}
+  #detail{border-left:0;border-top:1px solid var(--line)}
+  #items{max-height:255px}
+  #detail dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .filters{display:grid;grid-template-columns:1fr 1fr}
+  #search-field{grid-column:1 / -1}
+  #reset{justify-self:start}
+  .filters #reset[hidden]{display:none}
+  #views{margin-bottom:0}
+  #replay{margin:4px 0 13px}
+  #agent-info{font-size:12px}
+}
+@media(max-width:550px){
+  #home{display:none}
+  #brand{margin-right:0;font-size:18px}
+  #summary .stat .type{display:none}
+  .heading{gap:9px}
+  #detail .actions .button{flex-grow:1}
+  #detail .actions .primary{flex-basis:100%}
+  .filters{padding:12px;gap:8px}
+  .filters select{padding-left:5px}
+  #detail dl{column-gap:13px}
+  #detail h2{font-size:18px}
+}

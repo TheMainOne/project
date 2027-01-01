@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · Follow-up Agent</title>
+  <link rel="icon" href="/sheet-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/work.css">
+  <link rel="stylesheet" href="/i18n.css">
+  <link rel="stylesheet" href="/followup-agent.css">
+  <script type="module" src="/i18n.js"></script>
+  <script type="module" src="/followup-agent.js"></script>
+</head>
+<body>
+  <header class="top" id="top">
+    <a id="brand" class="logo" href="/">JARVIS</a>
+    <nav class="grow"><a class="link" href="/" id="home"></a></nav>
+    <div class="rightside">
+      <div id="language-switch" role="group" aria-label="Language">
+        <button type="button" lang="en" title="English">EN</button>
+        <button type="button" lang="ru" title="&#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081;">RU</button>
+      </div>
+    </div>
+  </header>
+  <main class="main" id="followup-agent">
+    <div class="heading">
+      <div>
+        <div class="row wrap"><h1>Follow-up Agent</h1><span id="mode"></span></div>
+        <p id="snapshot"></p>
+      </div>
+      <button id="reload" class="button"></button>
+    </div>
+    <div id="error" role="alert"></div>
+    <div id="feedback" role="status"></div>
+    <div id="dashboard" hidden>
+      <section class="stats" id="summary"></section>
+      <div id="agent-info"></div>
+      <div class="between wrap">
+        <div class="tabs" id="views"></div>
+        <button id="replay" class="link"></button>
+      </div>
+      <div id="simulation" role="status"></div>
+      <section class="panel" aria-labelledby="queue-heading">
+        <div class="filters">
+          <label class="grow" id="search-field"><input class="query" id="query" type="search" autocomplete="off"></label>
+          <select id="initiator"></select>
+          <select id="status"></select>
+          <button id="reset" class="link"></button>
+        </div>
+        <div id="columns">
+          <div class="queue">
+            <div class="between"><h2 id="queue-heading"></h2><span class="count" id="count" role="status"></span></div>
+            <div id="items"></div>
+          </div>
+          <article id="detail" tabindex="-1" aria-labelledby="detail-title" hidden></article>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="decision" class="sheet reviewDialog" aria-labelledby="decision-title"></dialog>
+</body>
+</html>

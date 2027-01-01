@@ -30,7 +30,7 @@ function smartsheetErrorStatus(error) {
   return ["http_401", "http_403", "http_404", "http_429"].includes(error.code) ? Number(error.code.slice(5)) : 502;
 }
 
-export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor, control, learning, proactive }) {
+export function createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, telegram, archive, approvalMonitor, control, learning, proactive, followupAgent }) {
   const chat = jarvis && store?.chat && config.jarvisChatEnabled !== false
     ? createChat({config,store,monitor,jarvis,approvalMonitor,approvals,followups,sap,archive,learning}) : null;
   const chatAvailable=()=>chat && control?.value("chat")!=="disabled";
@@ -122,7 +122,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
       files.set("/orchestrator.js",["orchestrator.js","text/javascript; charset=utf-8"]);
       files.set("/orchestrator.css",["orchestrator.css","text/css; charset=utf-8"]);
     }
-    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation],["implementation-monitor",implementationMonitor],["conversations",conversations]]) {
+    for (const [name,service] of [["control",control],["learning",learning],["rules",rules],["shadow",approvals?.shadow],["proactive",proactive],["implementation",implementation],["implementation-monitor",implementationMonitor],["conversations",conversations],["followup-agent",followupAgent]]) {
       if (!service) continue;
       files.set("/jarvis/"+name,[name+".html","text/html; charset=utf-8"]);
       files.set("/"+name+".js",[name+".js","text/javascript; charset=utf-8"]);
@@ -202,6 +202,23 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
 
   async function serve(req,res,url,origin) {
       res.setHeader("Content-Language",language());
+      if (followupAgent && url.pathname==="/api/followup-agent") {
+        if (req.method==="GET") return sendJson(res,200,followupAgent.overview(url.searchParams.get("summary")==="1"));
+        if (req.method!=="POST") return sendJson(res,405,{error:"Method not allowed"});
+        if (req.headers.origin!==origin || req.headers["x-ecn-ui"]!=="1") return sendJson(res,403,{error:"Используй локальную панель."});
+        if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res,415,{error:"Ожидается JSON."});
+        const chunks=[];
+        let size=0;
+        for await (const chunk of req) {
+          size+=chunk.length;
+          if (size>4096) return sendJson(res,413,{error:"Слишком большой запрос."});
+          chunks.push(chunk);
+        }
+        let input;
+        try { input=JSON.parse(Buffer.concat(chunks).toString()); }
+        catch { return sendJson(res,400,{error:"Некорректный JSON."}); }
+        return sendJson(res,200,await followupAgent.act(input));
+      }
       if (proactive && req.method==="POST" && url.pathname.startsWith("/api/"))
         res.once("finish",()=>{cachedPreview=undefined;});
       if (url.pathname==="/api/language" && req.method==="POST") {
@@ -270,6 +287,7 @@ export function createPanelServer({ config, store, monitor, reader, comments, re
           shadowEnabled: Boolean(approvals?.shadow),
           approvalsEnabled: Boolean(approvals),
           followupsEnabled: Boolean(followups),
+          followupAgentMode:followupAgent ? config.followupAgent.mode : "disabled",
           jarvisEnabled: Boolean(jarvis),
           workflowEnabled: Boolean(jarvis?.workflow && policyMode("workflow.preview",config)!=="DISABLED"),
           chatEnabled: Boolean(chatAvailable()),

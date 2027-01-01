@@ -1,4 +1,5 @@
 import { createFollowups } from "./followups.js";
+import { createFollowupAgent } from "./followup-agent/service.js";
 import { createFollowupCell } from "./communication/followup-cell.js";
 import { createApprovals } from "./approvals.js";
 import { createApprovalMonitor } from "./approval-monitor/service.js";
@@ -47,6 +48,7 @@ let comments;
 let reviews;
 let sap;
 let followups;
+let followupAgent;
 let approvals;
 let jarvis;
 let control;
@@ -89,6 +91,7 @@ try {
     operations,
     approvalMonitorEnabled:policyMode("approval.monitor",config)==="AUTO",
     jarvisEnabled: config.jarvisEnabled,
+    ownReminders:(row,ids)=>config.followupAgent.mode==="auto" && comments?.ownReminders(row,ids,config.followupEmail),
     numberedAnalysisEnabled: () => config.jarvisNumberedAnalysis,
     projectIntake: (row,result) => projectIntake(config,row,result),
     jarvisContextVersion: () => analysisContextVersion(config),
@@ -114,7 +117,7 @@ try {
       // The preparation lease may have become available after closing time.
       if (!config.automationAllowed()) return;
       followups?.start(false);
-      await Promise.allSettled([approvals?.start(),sap?.start(),followups?.idle()]);
+      await Promise.allSettled([followupAgent?.tick(),approvals?.start(),sap?.start(),followups?.idle()]);
     }
     if (!preparation) preparation = (operations ? operations.withLease("preparation",prepare) : prepare())
       .catch(() => {}).finally(() => { preparation = null; });
@@ -134,8 +137,8 @@ try {
     refresh: () => monitor.refreshAfterWrite(), runExclusive });
   reviews = createReviewService({ config, store, reader });
   if (config.jarvisSapPlanEnabled) sap=createSapService({config,store,reader});
-  followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite(),
-    cell:createFollowupCell({config,reader,runExclusive}),
+  const cell=createFollowupCell({config,reader,runExclusive});
+  followups = createFollowups({ config, store, comments, reader, refresh:() => monitor.refreshAfterWrite(),cell,
     canAutoSend:item=>Boolean(jarvis?.actions?.canAutoFollowup(item)),
     onDecision:rowId=>{jarvis?.actions?.refreshFollowups(rowId);telegram?.snapshotSaved?.();} });
   let learning;
@@ -155,8 +158,10 @@ try {
   learning=jarvis ? createLearning({config,store,approvals,sap}) : null;
   const proactive=jarvis ? createProactive({config,store,monitor,approvalMonitor,followups,jarvis}) : null;
   if (jarvis) control=createControl({config,store,monitor,jarvis,learning,telegram:channel});
+  if (jarvis) followupAgent=createFollowupAgent({config,store,comments,reader,cell,monitor,
+    canAutoSend:item=>Boolean(jarvis.actions.canAutoFollowup(item))});
   server = createPanelServer({ config, store, monitor, reader, comments, reviews, sap, followups, approvals, jarvis, archive, approvalMonitor,
-    telegram:channel,control,learning,proactive });
+    telegram:channel,control,learning,proactive,followupAgent });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "127.0.0.1", resolve);
@@ -181,6 +186,7 @@ try {
 } catch (error) {
   const initialLanguage=language();
   setLanguageSource(()=>initialLanguage);
+  await followupAgent?.close();
   await control?.close();
   await archive?.close();
   await telegram?.close();
@@ -208,6 +214,7 @@ if (server?.listening) {
     closing = true;
     console.log(messageText("Завершаю текущую проверку и закрываю журнал…",language()));
     server.close();
+    await followupAgent?.close();
     await control?.close();
     await telegram.close();
     await archive?.close();

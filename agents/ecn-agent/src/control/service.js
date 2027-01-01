@@ -29,7 +29,8 @@ function catalog(base) {
   const chat=base.jarvisChatEnabled!==false;
   const chatAi=hasAi && base.jarvisChatAiEnabled!==false;
   const followup=Boolean(base.jarvisCommunicationEnabled && base.jarvisActionsEnabled && base.followupEmail);
-  const weeklyFollowups=Boolean(base.weeklyFollowups===true && base.token && base.followupEmail);
+  const agent=["shadow","auto"].includes(base.followupAgent?.mode);
+  const weeklyFollowups=Boolean(!agent && base.weeklyFollowups===true && base.token && base.followupEmail);
   const dispatch=base.jarvisFollowupSendMode || "confirm";
   const reminder=Boolean(base.jarvisApprovalMonitorEnabled && base.jarvisApprovalRemindersEnabled);
   return {
@@ -148,7 +149,9 @@ function catalog(base) {
     },
     followup:{
       group:"actions",risk:true,label:text("Отправка Follow-up","Follow-up delivery"),
-      description:text("Для Communication Agent. Требуются включённые действия из задач. Автоотправка доступна только с локальным разрешением.","Communication Agent requires task actions. Automatic delivery requires local permission."),
+      description:agent ? text("Follow-up Agent отправляет сообщения только при разрешении «Авто» и серверном режиме auto. В режиме наблюдения отправок нет.",
+        "Follow-up Agent requires Auto permission and auto mode on the server. Shadow mode never sends.") :
+        text("Для Communication Agent. Требуются включённые действия из задач. Автоотправка доступна только с локальным разрешением.","Communication Agent requires task actions. Automatic delivery requires local permission."),
       options:!followup || dispatch==="disabled" ? disabled : dispatch==="auto" ? [...permissions,"auto"] : permissions,
       initial:followup ? dispatch : "disabled",
       locked:(!followup || dispatch==="disabled") && installed("JARVIS_COMMUNICATION_ENABLED + JARVIS_ACTIONS_ENABLED + ECN_FOLLOWUP_EMAIL + JARVIS_FOLLOWUP_SEND_MODE"),
@@ -158,7 +161,8 @@ function catalog(base) {
       description:text("По понедельникам с 09:00 по Нью-Йорку автоматически напоминать об открытых запросах координатора, включая уже существующие. Если с запроса или последнего напоминания прошло минимум 7 дней и в Comment/Updates найдена точная или подтверждённая вручную запись, отправить ответ в обсуждение и добавить дату к записи.",
         "On Mondays from 09:00 New York time, automatically follow up on open coordinator requests, including existing ones. Post a reply and add the date only if at least 7 days have passed since the request or last reminder and the entry in Comment/Updates is an exact or manually confirmed match."),
       options:weeklyFollowups ? ["disabled","auto"] : disabled,initial:weeklyFollowups ? "auto" : "disabled",
-      locked:!weeklyFollowups && installed("ECN_WEEKLY_FOLLOWUPS=true + SMARTSHEET_API_TOKEN + ECN_FOLLOWUP_EMAIL"),
+      locked:agent ? text("Расписанием управляет Follow-up Agent.","Follow-up Agent owns scheduling.") :
+        !weeklyFollowups && installed("ECN_WEEKLY_FOLLOWUPS=true + SMARTSHEET_API_TOKEN + ECN_FOLLOWUP_EMAIL"),
     },
     dailyLimit:{
       group:"limits",label:text("Лимит на день","Daily limit"),description:text("Фоновые запросы JARVIS и разбор из карточки ECN с 00:00 UTC.","JARVIS background requests and ECN card analyses since 00:00 UTC."),

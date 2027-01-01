@@ -183,10 +183,33 @@ export function createCommentService({ filename, operations, sheetId, store, wri
     get,
     verify,
     followupIds,
+    ownReminders(row,ids,email) {
+      const own=rowFollowups.all(sheetId,row.id).map(operationFrom).filter(op=>op.notification?.agent);
+      return ids.every(id=>own.some(op=>{
+        const thread=row.discussions.find(d=>d.id===op.followup.threadId);
+        const c=thread?.comments.find(msg=>msg.id===id);
+        if (c?.author?.email?.trim().toLowerCase()!==email || !c || !op.followup.startedAt) return false;
+        const match=op.commentId ? op.commentId===id : !op.followup.previousMatches.includes(id) &&
+          Math.abs(Date.parse(c.createdAt)-op.followup.startedAt)<=300000;
+        return match && commentVerification({text:c.text}).textHash===op.expected.textHash;
+      }));
+    },
     approvalReminders,
     notificationHistory,
+    // Internal delivery ledger. Include earlier weekly and one-shot operations
+    // so a mode change or restart never resets limits or loses an uncertain POST.
+    followupReceipts() {
+      return reminders.all(sheetId,null,null).map(record => {
+        const op=operationFrom(record);
+        return {id:record.id,rowId:record.rowId,discussionId:op.followup?.threadId ?? op.discussionId,
+          sourceId:op.notification?.sourceId,commentId:op.commentId,status:op.status,
+          day:op.weeklyDay,at:op.deliveredAt || op.createdAt,recipientList:op.notification?.recipients || [],
+          dateLogged:op.notification?.dateLogged,attempted:!!op.followup?.startedAt,
+          agent:op.notification?.agent===true,sourceHash:op.notification?.sourceHash};
+      });
+    },
     recordWeeklyDate,
-    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay,sourceId,linked,templates,confirmedRecipients} = {}) {
+    async submit(value, beforeReply, {followup = false, automatic = false, approvalReminder,weeklyDay,sourceId,linked,templates,confirmedRecipients,agent=false} = {}) {
       const input = validateComment(value);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         rowId: input.rowId, discussionId: input.discussionId, text: input.text,
@@ -209,6 +232,7 @@ export function createCommentService({ filename, operations, sheetId, store, wri
         expected: commentVerification(input) };
       if (approvalReminder) pending.approvalReminder=approvalReminder;
       if (approvalReminder || followup) pending.notification=notificationMetadata(row,input,{sourceId,linked,weeklyDay,templates,confirmedRecipients});
+      if (agent && followup) pending.notification.agent=true;
       if (followup) {
         const thread = row.discussions.find(t=>t.id===input.discussionId);
         pending.followup = {threadId:thread.id, automatic, previousMatches:thread.comments.filter(c=>c.text===input.text).map(c=>c.id)};

@@ -80,7 +80,8 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
   const settings=()=>config.jarvisCommunicationEnabled && config.jarvisCommunicationModel ? {...config,openaiModel:config.jarvisCommunicationModel} : config;
   const history = row => row && buildHistory(row,settings(),now(),comments.followupIds(row,config.followupEmail));
   const style=()=>config.jarvisCommunicationEnabled && config.followupEmail ? store.communication.style(config.followupEmail) : defaultStyle;
-  const sendMode=()=>policyMode("followup.send",config);
+  const legacy=()=>!["auto","shadow"].includes(config.followupAgent?.mode);
+  const sendMode=()=>legacy() ? policyMode("followup.send",config) : "DISABLED";
   const intelligence=()=>policyMode("conversation.analyze",config)==="AUTO";
   const weekly=createWeeklyFollowups({config,store,comments,cell,now,operationKey,changed,canAutoSend,stopped:()=>stopped});
 
@@ -209,6 +210,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     if (!manual && (!automationAllowed() || store.getMeta("paused"))) return;
     const shouldAnalyze=config.openaiKey && (manual || (config.followupAiAuto && now()>=cooldown &&
       (!config.jarvisCommunicationEnabled || policyMode("communication.review",config)==="AUTO")));
+    // A single sender must own reminders even if its policy is temporarily paused.
     const shouldSend=!manual && sendMode()==="AUTO" && config.token && reader;
     const shouldSchedule=!manual && reader && weekly.active();
     if (!shouldAnalyze && !shouldSend && !shouldSchedule) return;
@@ -328,6 +330,8 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
     if (!["confirm","automatic"].includes(action)) throw changed();
     if (item.blocked) return comments.verify(row.id,item.operationId);
     function checkPolicy() {
+      if (!legacy())
+        throw new CommentRequestError(409,tr("Отправкой управляет Follow-up Agent. Открой его очередь.","Use the Follow-up Agent queue for delivery."));
       if (action==="automatic" && (!automationAllowed() || config.weeklyFollowups || sendMode()!=="AUTO" || !canAutoSend(item))) throw changed();
       if (config.jarvisCommunicationEnabled && (sendMode()==="DISABLED" || stopped || store.getMeta("paused")))
         throw new CommentRequestError(403,tr("Отправка напоминаний отключена или приостановлена.","Reminders are disabled or paused."));

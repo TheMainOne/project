@@ -27,7 +27,8 @@ function logWarning(status) {
 
 export function createWeeklyFollowups({config,store,comments,cell,now,operationKey,changed,canAutoSend,stopped}) {
   const automationAllowed = () => config.automationAllowed?.() !== false;
-  const active = () => Boolean(config.weeklyFollowups && config.jarvisEnabled && config.token &&
+  const replaced = () => ["auto","shadow"].includes(config.followupAgent?.mode);
+  const active = () => Boolean(!replaced() && config.weeklyFollowups && config.jarvisEnabled && config.token &&
     config.followupEmail && cell && !stopped() && !store.getMeta("paused") && store.getMeta("commentsInitialized"));
   const identity = sourceId => hash([config.sheetId,config.followupEmail,sourceId]);
   const preflights = new Map();
@@ -55,7 +56,7 @@ export function createWeeklyFollowups({config,store,comments,cell,now,operationK
   }
 
   function candidates(row,ctx,topics,draftFor,ownPending,{reviewed=topics,completed=new Set(),assignedOwners}={}) {
-    if (!config.weeklyFollowups || !config.jarvisEnabled) return [];
+    if (replaced() || !config.weeklyFollowups || !config.jarvisEnabled) return [];
     const preferences=store.shared.get(key(row.id));
     const fields=logFields(row), today=localDay(now());
     const entries=[];
@@ -125,6 +126,8 @@ export function createWeeklyFollowups({config,store,comments,cell,now,operationK
   }
 
   function report(entries) {
+    if (replaced()) return {mode:"off",paused:true,entries:[],
+      summary:t("Напоминаниями управляет Follow-up Agent.","Follow-up Agent manages reminders.")};
     if (!config.weeklyFollowups) return {mode:"off",paused:false,entries:[],
       summary:t("Расписание выключено. Проверь раздел действий в панели управления JARVIS.",
         "Scheduling is off. Check Actions in the JARVIS Control Panel.")};

@@ -15,6 +15,10 @@ export function checkSettings(config) {
     errors.push("ECN_KNOWLEDGE_STORAGE=mongo, ECN_OPERATIONS_STORAGE=mongo, ECN_KNOWLEDGE_MONGO_URI / DATABASE_URL");
   if (!config.openaiKey) warnings.push("OPENAI_API_KEY");
   if (!config.followupEmail) warnings.push("ECN_FOLLOWUP_EMAIL");
+  const agent=config.followupAgent;
+  if (agent && agent.mode!=="disabled" && !agent.susanEmails.length) warnings.push("ECN_FOLLOWUP_SUSAN_EMAILS / ECN_FOLLOWUP_SUSAN_UNTIL");
+  if (agent?.mode==="auto" && !(config.jarvisActionsEnabled && config.jarvisCommunicationEnabled &&
+      config.jarvisFollowupSendMode==="auto")) warnings.push("JARVIS_ACTIONS_ENABLED=true + JARVIS_COMMUNICATION_ENABLED=true + JARVIS_FOLLOWUP_SEND_MODE=auto");
   return { errors, warnings };
 }
 
@@ -57,7 +61,9 @@ async function main() {
   console.log("ECN_AUTO_NUMBER=" + flag(config.autoNumber) +
     " JARVIS_NUMBERED_ANALYSIS=" + flag(config.jarvisNumberedAnalysis) +
     " ECN_FOLLOWUP_AI_AUTO=" + flag(config.followupAiAuto) +
-    " ECN_WEEKLY_FOLLOWUPS=" + flag(config.weeklyFollowups));
+    " ECN_WEEKLY_FOLLOWUPS=" + flag(config.weeklyFollowups && config.followupAgent.mode==="disabled") +
+    " JARVIS_FOLLOWUP_AGENT_MODE=" + config.followupAgent.mode +
+    " SUSAN_HISTORY=" + flag(config.followupAgent.susanEmails.length));
   if (process.argv.includes("--mongo")) {
     try {
       const { connectKnowledge } = await import("../src/knowledge/mongo-store.js");

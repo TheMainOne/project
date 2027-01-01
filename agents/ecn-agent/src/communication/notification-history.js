@@ -99,7 +99,7 @@ export function notificationEntries(sheetId,operations,store) {
   const entries=[];
   for (const op of operations) {
     const meta=op.notification;
-    const kind=op.approvalReminder ? "approval" : op.weeklyDay || meta?.weekly ? "weekly" : "followup";
+    const kind=op.approvalReminder ? "approval" : meta?.agent ? "followup" : op.weeklyDay || meta?.weekly ? "weekly" : "followup";
     if (!rows.has(op.rowId)) rows.set(op.rowId,store.row(op.rowId));
     const current=rows.get(op.rowId);
     const row=current?.id===op.rowId && (!meta?.ecn || meta.ecn===current.ecnNumber) ? current : null;

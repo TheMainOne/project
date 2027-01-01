@@ -36,6 +36,7 @@ const empty=()=>`<div class="pad center sub">${t('Здесь пока нет з�
 const header=(s,desc='',right='')=>`<div class="heading"><div><h1>${s}</h1>${desc?`<p>${desc}</p>`:''}</div>${right}</div>`
 const switcher=(items,current,cls='switch')=>`<div class="${cls}">${items.map(([k,label,action])=>btn(action,label,k===current?'selected':'',`aria-pressed="${k===current}"`)).join('')}</div>`
 
+const hasFollowupAgent=state=>["auto","shadow"].includes(state.followupAgentMode);
 function rail({page,state,feed,recent}) {
  const navs=Object.entries(title()).map(([s,label],i)=>{
   if (s==="notifications" && !state.followupsEnabled) return "";
@@ -44,6 +45,7 @@ function rail({page,state,feed,recent}) {
  }).join("");
  const pins=new Set([...recent.map(id=>feed.byId.get(id)?.row),...feed.attention.map(i=>i.row),...state.rows].filter(r=>r?.ecnNumber));
  return `<div class="brand">${logo}<div class="logo">JARVIS</div><span class="version">7.0</span></div>${navs}
+ ${hasFollowupAgent(state)?`<a class="navitem" href="/jarvis/followup-agent">${icon("send",19)}Follow-up Agent</a>`:""}
  ${pins.size?`<hr><div class="caps">${t("Быстрый доступ","Quick access")}</div>`:""}
  ${[...pins].slice(0,3).map(r=>btn(jump(r),esc(r.ecnNumber),`pin ${tone(r.status)}`)).join("")}
  <div class="spacer"></div>
@@ -87,7 +89,19 @@ function line(item,k,items) {
  ${quickLink(item,"button "+(primary?"primary":""),primary?icon("arrowRight",15):"")}</div>`;
 }
 const select=(id,choices,selected,label)=>`<select id="${id}" aria-label="${label}">${choices.map(([s,name])=>`<option value="${esc(s)}" ${s===selected?"selected":""}>${esc(name)}</option>`).join("")}</select>`;
-function home({state,feed,filter,showAll}) {
+function followupSummary(state,agent) {
+ if (!hasFollowupAgent(state)) return "";
+ const data=agent?.summary;
+ const warning=agent?.warning || (agent===null ? t("Сводка недоступна","Summary unavailable") : "");
+ const counters=[[t("Нужно решение","Needs a decision"),data?.review],[t("Ждём ответа","Waiting"),data?.waiting],
+   [t("Отправлено сегодня","Sent today"),data?.sentToday]];
+ return `<a class="panel agent-summary" href="/jarvis/followup-agent">
+  <div class="between"><h2 class="inline">${icon("send",17)}Follow-up Agent</h2>${icon("arrowRight",16)}</div>
+  <div class="sub small">${state.followupAgentMode==="auto"?t("Автоматический режим","Automatic"):t("Наблюдение без отправки","Shadow mode · no sending")}</div>
+  ${warning?`<p class="mt8">${esc(warning)}</p>`:data?counters.map(([label,n])=>`<div class="between mt8"><span>${label}</span><b class="count">${esc(n??"—")}</b></div>`).join(""):`<p aria-busy="true">${t("Загрузка…","Loading…")}</p>`}
+ </a>`;
+}
+function home({state,feed,filter,showAll,followupAgent}) {
  const cards=[["approvals","blue","new",t("Новые ECN","New ECNs"),"queue:new"],["clock","orange","waiting",t("Ждём решения","Awaiting approval"),"queue:waiting"],["tasks","purple","tasks",t("К исполнению","Ready for work"),"queue:tasks"],["alert","red","late",t("Срок наступил","Due now"),"queue:late"]];
  const choices=[["attention",t("Все","All")],["new",t("Новые","New")],["late",t("Срок наступил","Due now")],["replies",t("Ответы","Replies")]];
  const items=feed[filter];
@@ -106,7 +120,7 @@ function home({state,feed,filter,showAll}) {
  <div class="inline gap4">${icon("filter",15)}${select("homeFilter",choices,filter,t("Фильтр","Filter"))}</div></div>
  ${items.slice(0,showAll?items.length:6).map(line).join("")||empty()}
  ${items.length>6?`<div class="cardfoot">${btn("showAll",showAll?t("Свернуть","Show less"):t("Показать все","Show all")+` (${items.length})`+icon("arrowRight",15),"link")}</div>`:""}</div>
- <div class="stack gap16">${insight}${events(state)}</div></div>`;
+ <div class="stack gap16">${followupSummary(state,followupAgent)}${insight}${events(state)}</div></div>`;
 }
 
 function searchResults(state,q) {
@@ -150,6 +164,7 @@ function monitors(s) {
  return [[s.approvalMonitorEnabled,"/jarvis/approval-monitor",t("Контроль согласований","Approval monitor")],
   [s.implementationMonitorEnabled,"/jarvis/implementation-monitor",t("Контроль исполнения","Implementation monitor")],
   [s.followupsEnabled,"/followups","Follow-up"],
+  [hasFollowupAgent(s),"/jarvis/followup-agent","Follow-up Agent"],
   [s.proactive,"/jarvis/proactive",t("Помощник","Assistant")],
   [s.conversationIntelligenceEnabled,"/jarvis/conversations",t("Разбор диалогов","Conversations")]];
 }
@@ -181,7 +196,7 @@ function queues({page,state,feed,filter}) {
  const controls=choices.map(([key,label])=>[key,`${label} · ${feed[key].length}`,"queue:"+key]);
  const hint=filter==="hold" ? t("Сопровождение приостановлено. Открой план, чтобы проверить условия возобновления.","Tracking is paused. Open a plan to check how to resume.") :
    t("Для каждой ECN показан следующий шаг. Открой план, чтобы проверить детали.","Each ECN shows its next step. Open the plan to review details.");
- const weekly=!approval && state.followupsEnabled?`<a class="button" href="/?view=notifications">${icon("bell",16)}${t("Еженедельные напоминания","Weekly follow-ups")}</a>`:"";
+ const weekly=!approval && state.followupsEnabled && !hasFollowupAgent(state)?`<a class="button" href="/?view=notifications">${icon("bell",16)}${t("Еженедельные напоминания","Weekly follow-ups")}</a>`:"";
  const tools=monitors(state).filter(([,href])=>href!=="/followups");
  return header(title()[page],approval?t("Проверь получателей или посмотри, кто ещё не ответил.","Review the recipients or see who has yet to respond."):hint,weekly)+
  `<div class="panel"><div class="panelHead wrap">${switcher(controls,filter)}</div>${feed[filter].map(line).join("")||empty()}</div>

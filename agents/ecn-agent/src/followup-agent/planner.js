@@ -1,0 +1,132 @@
+import { analyzeRow } from "./analysis.js";
+import { reviewCandidate } from "./reviewer.js";
+import { dailyUsage, evidence, logFields, logPlan, nextReceipt, sourceKey, stateKey } from "./ledger.js";
+import { localDay } from "../approval-monitor/clock.js";
+import { hash } from "../ai/followup-analysis.js";
+import { t } from "../i18n.js";
+
+const hold=(item,reason)=>({...item,status:"held",reason,canSend:false});
+const omit=(item,reason)=>({...item,status:"skipped",reason,canSend:false});
+
+export function createPlanner({store,config,comments,canAutoSend,now}) {
+  const settings=config.followupAgent;
+  function context(excludeId) {
+    const at=now();
+    const receipts=comments.followupReceipts().filter(op=>op.id!==excludeId);
+    const byRow=new Map();
+    for (const receipt of receipts) {
+      if (!byRow.has(receipt.rowId)) byRow.set(receipt.rowId,[]);
+      byRow.get(receipt.rowId).push(receipt);
+    }
+    const state=store.shared.get(stateKey) || {};
+    const options={...settings,now:at,email:config.followupEmail,days:config.followupDays || 7};
+    return {options,state,receipts,byRow,usage:dailyUsage(receipts,at)};
+  }
+
+  function forRow(row,ctx) {
+    const {state,usage}=ctx;
+    const options={...ctx.options,reminderIds:comments.followupIds(row,config.followupEmail)};
+    const {email,now:at}=options;
+    const today=localDay(at);
+    const candidates=analyzeRow(row,options);
+    if (!candidates.length) return [];
+    const basis=evidence(row);
+    const operations=ctx.byRow.get(row.id) || [];
+    const weekly=store.shared.get("jarvisWeekly/v1/"+row.id);
+    const checklist=store.getMeta("jarvisChecklist/v1/"+row.id);
+    const decisions=store.communication.decisions(row.id,email);
+    const entries=candidates.map(candidate=>{
+      const {sourceId,recipient,discussionId}=candidate;
+      const id=sourceKey(config.sheetId,email,row.id,sourceId);
+      const scope=hash([candidate.sourceAt,candidate.original,candidate.initiator,discussionId,row.ecnNumber]);
+      const origin=hash([scope,row.site,row.itemNumber,row.itemDescription,row.description]);
+      const action=candidate.topic==="drawingSignoff" ? "drawings" : candidate.topic;
+      const record=checklist?.number===row.ecnNumber ? checklist : null;
+      const cutoff=record?.cutoffs?.[action], assignment=record?.assignments?.[action];
+      const pref=state.decisions?.[id];
+      const legacy=weekly?.sources?.[hash([config.sheetId,email,sourceId])];
+      const item={...candidate,id,scope,origin,basis,rowId:row.id,ecn:row.ecnNumber,linked:legacy?.linked || null,
+        canSend:false,customized:false};
+      const receipts=operations.filter(o=>o.discussionId===discussionId);
+      const next=nextReceipt(item,operations,config.sheetId,email);
+      item.operationId=next.id;
+      const messages=row.discussions.find(d=>d.id===discussionId).comments;
+      if (item.replyId) item.reply=messages.find(m=>m.id===item.replyId)?.text;
+      item.version=hash([basis,id,next.id,pref,legacy,options.days,options.susanUntil,options.susanEmails,today,
+        item.status,item.draft,item.due,cutoff,assignment,decisions.map(d=>d.version)]);
+      if (["resolved","skipped"].includes(item.status)) return item;
+      if (store.followupHidden(sourceId,email) || legacy?.enabled===false || Date.parse(cutoff)>=Date.parse(item.sourceAt) ||
+          decisions.some(d=>d.sourceId===sourceId && d.active)) {
+        return omit(item,t("Учтена прежняя ручная отметка.","A previous manual decision applies."));
+      }
+      if (pref?.scope===scope && (pref.skip || pref.until>at)) {
+        item.customized=true;
+        return pref.skip ? omit(item,t("Исключено координатором.","Dismissed by the coordinator.")) :
+          {...item,status:"waiting",due:new Date(pref.until).toISOString(),reason:t("Отложено координатором.","Snoozed by the coordinator.")};
+      }
+      if (next.blocked || receipts.some(o=>["uncertain","pending"].includes(o.status))) {
+        return hold(item,t("Сначала нужно сверить предыдущую отправку.","A prior delivery needs verification."));
+      }
+      const sent=receipts.filter(o=>o.status==="sent" && o.sourceId===sourceId);
+      if (sent.some(op=>!op.commentId || (op.sourceHash && op.sourceHash!==hash([item.sourceAt,item.original])) ||
+          !messages.some(m=>m.id===op.commentId) ||
+          (op.day && !op.dateLogged && logPlan(item,logFields(row)[0]?.value,op.day).status!=="already")))
+        return hold(item,t("Сверяем квитанцию и Comment/Updates. Повтор исключён.",
+          "Reconciling the receipt and Comment/Updates. No duplicate will be sent."));
+      if (item.status==="waiting") return item;
+      if (!recipient) return item; // requires a person to identify the addressee in the source
+      if (assignment?.owner && assignment.owner.trim().toLowerCase()!==recipient)
+        return hold(item,t("В чек-листе указан другой исполнитель.","The checklist names a different assignee."));
+      if (assignment?.dueDate && assignment.dueDate>=today)
+        return {...item,status:"waiting",due:null,reason:t("Ещё не прошёл срок из чек-листа.","The checklist deadline has not passed.")};
+      if (recipient.split("@")[1]!==email.split("@")[1])
+        return hold(item,t("Внешний адрес. Доступна только ручная проверка в ECN.","External address. Review only in the ECN."));
+      if (!row.modifiedAt || !Number.isFinite(Date.parse(row.modifiedAt)) || legacy?.audience)
+        return hold(item,t("Проверь связанные действия или ручной выбор адресатов.",
+            "Review related actions or manually selected recipients."));
+      if (operations.some(op=>op.status!=="rejected" && op.recipientList.includes(recipient) && localDay(op.at)===today))
+        return hold(item,t("По этой ECN уже было сообщение этому адресату сегодня.",
+          "This recipient already received a reminder on this ECN today."));
+      if (usage.used>=settings.total || (usage.counts.get(recipient)||0)>=settings.perRecipient)
+        return hold(item,t("Дневной лимит. Повторная проверка в следующий рабочий день.",
+          "Daily limit reached. Recheck next working day."));
+      if (next.failures>=3 || receipts.some(op=>op.status==="rejected" && Date.parse(op.at)>at-600000))
+        return hold(item,t("Приостановлено после отказа при сверке.","On hold after a failed preflight."));
+      const fields=logFields(row);
+      const plan=fields.length===1 && logPlan(item,fields[0].value,today);
+      if (plan?.status!=="append" || (plan.latestDate>localDay(item.sourceAt) &&
+          Date.parse(today)<Date.parse(plan.latestDate)+options.days*86400000))
+        return hold(item,t("Нужна сверка даты или исходной записи Comment/Updates.","Verify the date or source in Comment/Updates."));
+      if (state.origins?.[id] && state.origins[id]!==origin) {
+        item.status="review";
+        item.reason=t("С первого наблюдения изменилось поручение или описание ECN.","The request or ECN scope changed since first seen.");
+      } else if (sent.length>=2) {
+        item.status="review";
+        item.reason=t("Уже есть два напоминания.","Two reminders already sent.");
+      }
+      let check=reviewCandidate(row,item,options);
+      for(let attempt=0;attempt<2 && check.decision==="revise" && check.draft;attempt++) {
+        item.draft=check.draft;
+        check=reviewCandidate(row,item,options);
+      }
+      if (check.decision==="skip") return hold(item,check.reason);
+      if (!canAutoSend(item)) return hold(item,t("Есть связанное ручное действие.","A related manual decision exists."));
+      if (check.decision!=="approve" && item.status!=="review") {
+        item.status="review";
+        item.reason=check.reason;
+      }
+      item.canSend=item.status==="ready" ? check.decision==="approve" :
+        reviewCandidate(row,item,{...options,manual:true}).decision==="approve";
+      return item;
+    });
+    // Never independently prompt twice when a handover has left overlapping requests.
+    return entries.map(item=>{
+      if (!item.canSend) return item;
+      const overlap=entries.some(x=>x.id!==item.id && x.recipient===item.recipient &&
+        !["resolved","skipped"].includes(x.status) && (x.discussionId===item.discussionId || x.topic===item.topic));
+      return overlap ? {...item,status:"review",reason:t("Есть похожее поручение. Выбери одну ветку.",
+        "Similar requests exist. Choose one thread.")} : item;
+    });
+  }
+  return {context,forRow};
+}
