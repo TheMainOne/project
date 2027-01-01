@@ -19,7 +19,7 @@ export const requestTime = comment => Math.max(Date.parse(comment.createdAt),Dat
 export const isRequestSource = c => c.own && !c.reminder && Boolean(c.text.trim());
 
 // Keep dated updates separate so an old approval cannot resolve a request reopened on a later day.
-function updateEntries(field) {
+export function updateEntries(field) {
   const entries = [];
   for (const line of field.value.split(/\r?\n/)) {
     const d = /^\s*(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b)/.exec(line);

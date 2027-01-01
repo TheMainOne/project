@@ -16,7 +16,7 @@ const actionable = new Set(["preparation","initial","approvals","implementation"
 
 // Work with calendar days in New York. A scheduled instant is always during
 // office hours, so the offset at 12:00 UTC also applies on DST weekends.
-function dueAt(since,days,latestDate,promiseDay,holidays) {
+export function dueAt(since,days,latestDate,promiseDay,holidays) {
   const time=Number(ny.format(since))*hour+since%hour;
   let date=promiseDay ? Date.parse(promiseDay)+day : Date.parse(localDay(since))+days*day;
   let at=promiseDay ? 8*hour : Math.max(8*hour,time);
@@ -188,7 +188,8 @@ function inspect(row,source,history,facts,owners,options) {
 
 // Read-only projection. Every interval is computed from source events, never
 // from first observation. A handover cannot reset a reminder's cooldown.
-export function analyzeRow(row,{email:mine,susanEmails=[],susanUntil="",now=Date.now(),days=7,holidays=[],reminderIds}={}) {
+export function analyzeRow(row,{email:mine,susanEmails=[],susanUntil="",now=Date.now(),days=7,holidays=[],reminderIds,
+    semantic=false,assignees}={}) {
   if (!row?.id || row.active===false || !String(row.ecnNumber || "").trim() || !email(mine) || !Number.isFinite(now) ||
       !localDay(now) || !Number.isSafeInteger(days) || days<1 || days>365 ||
       (susanUntil && (!localDay(susanUntil) || susanUntil.length!==10))) return [];
@@ -208,10 +209,15 @@ export function analyzeRow(row,{email:mine,susanEmails=[],susanUntil="",now=Date
       }
       continue;
     }
-    if (!msg.initiator || !msg.asks || reminderIds?.has(msg.id)) continue;
+    if (!msg.initiator || reminderIds?.has(msg.id)) continue;
+    // Let the investigator see the handover wording as well as independent requests
+    // in other discussions. Only an evidence-checked decision can bind an addressee.
+    if (semantic && !msg.asks && msg.addresses.length &&
+        /\b(?:sent to|assigned to|routed to|forwarded to|please|kindly)\b|\?/iu.test(msg.line)) msg.asks=true;
+    if (!msg.asks) continue;
     const prior=sources.find(s=>!s.withdrawn && msg.target && s.target===msg.target &&
       (sameRequest(s,msg) || intersects(s.topics,msg.topics)));
-    if (prior) {
+    if (prior && (!semantic || msg.reminder || sameRequest(prior,msg))) {
       // Only the original request owns the timer and ledger. Conflicting versions
       // get a single review, never separate sends in two discussions.
       if (prior.discussionId!==msg.discussionId || (!msg.reminder && !sameRequest(prior,msg))) prior.overlap=true;
@@ -221,6 +227,9 @@ export function analyzeRow(row,{email:mine,susanEmails=[],susanUntil="",now=Date
     sources.push(msg);
   }
   if (!sources.length) return [];
+  for (const source of sources) {
+    if (semantic && assignees?.has(source.id)) source.target=assignees.get(source.id);
+  }
   const facts=extractActions({...row,description:"",discussions:[]});
   return sources.map(source=>inspect(row,source,history,facts,owners,options));
 }

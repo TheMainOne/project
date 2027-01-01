@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { allowed, detail, editedDraft, filterItems } from "../public/followup-agent.js";
+import { aiProgress, allowed, detail, editedDraft, filterItems } from "../public/followup-agent.js";
 import { buildFeed } from "../public/work-feed.js";
 import { rail, renderList, settings } from "../public/work-layout.js";
 import { localizePage } from "../src/locales/presentation.js";
@@ -61,7 +61,7 @@ test("Follow-up Agent is discoverable in the workspace and reports summary failu
   const link=/href="\/jarvis\/followup-agent"/;
   assert.match(rail(ui),link);
   assert.match(settings(state),link);
-  const summary={review:18,sentToday:11,waiting:24};
+  const summary={review:18,sentToday:11,waiting:24,analyzing:32};
   const page=renderList({...ui,followupAgent:{summary}});
   assert.match(page,link);
   for (const value of Object.values(summary)) assert.ok(page.includes('class="count">'+value+'</b>'));
@@ -72,5 +72,68 @@ test("Follow-up Agent is discoverable in the workspace and reports summary failu
   assert.match(template,/id="language-switch"/);
   assert.match(localizePage(template,"en"),/<html lang="en">/);
   assert.doesNotMatch(localizePage(template,"en"),/[а-яё]/i);
+});
+
+test("AI queue shows the request count separately from ECN coverage and the shared model budget",()=>{
+  const summary={analyzing:68,review:3};
+  const ai={enabled:true,total:57,processed:22,pending:34,pendingRequests:68,failed:1,used:8,limit:8,running:false};
+  const progress=aiProgress({summary,ai},"analyzing");
+  assert.match(progress,/data-filter="analyzing" aria-pressed="true"/);
+  assert.match(progress,/Поручения на разборе · 68/);
+  assert.match(progress,/ECN в очереди · 34/);
+  assert.match(progress,/ECN с ошибкой · 1/);
+  assert.match(progress,/<progress value="22" max="57"/);
+  assert.match(progress,/8 \/ 8/);
+  assert.match(progress,/обновления дневного лимита/);
+  const monthly=aiProgress({summary,ai:{...ai,monthly:140,monthlyLimit:140,used:2}});
+  assert.match(monthly,/за месяц 140 \/ 140/);
+  assert.match(monthly,/обновления месячного лимита/);
+  assert.equal(aiProgress({summary:{}}),"");
+  const fallback=aiProgress({summary,ai:{enabled:false,message:"<img src=/hostile>"}});
+  assert.match(fallback,/Разбор с ИИ выключен/);
+  assert.doesNotMatch(fallback,/<img|undefined|<progress/);
+});
+
+test("only failed AI checks expose retry and the shared limit remains visible",()=>{
+  const summary={analyzing:3};
+  const ai={enabled:true,failed:1,used:30,limit:30};
+  const markup=aiProgress({ai,summary});
+  assert.match(markup,/id="retry-ai"/);
+  assert.match(markup,/Повторить разбор/);
+  assert.match(markup,/общий лимит запросов/);
+  assert.match(aiProgress({ai,summary},"",true),/id="retry-ai"[^>]+disabled/);
+  assert.match(aiProgress({ai,summary,warning:"paused"}),/id="retry-ai"[^>]+disabled/);
+  assert.doesNotMatch(aiProgress({ai:{...ai,failed:0},summary}),/id="retry-ai"/);
+  assert.doesNotMatch(aiProgress({ai:{...ai,enabled:false},summary}),/id="retry-ai"/);
+});
+
+test("AI work in progress stays out of the decision list and never reveals a draft or send action",()=>{
+  const pending={...request,id:"ai",status:"analyzing",ai:{stage:"investigated",roles:[{email:"team@example.org",role:"cc"}]}};
+  const rows=[pending,request],filters={initiator:"all",status:"review",query:""};
+  assert.deepEqual(filterItems(rows,filters),[request]);
+  assert.deepEqual(filterItems(rows,{...filters,status:"analyzing",query:"team@example.org"}),[pending]);
+  assert.deepEqual(allowed(auto,pending),[]);
+  const card=detail(auto,pending);
+  assert.doesNotMatch(card,/data-action|Proposed reminder|Черновик напоминания|Could you share/);
+  assert.match(card,/Ожидает независимой проверки/);
+  assert.match(card,/В копии/);
+});
+
+test("verified model output is evidence only and cannot grant a send or inject markup",()=>{
+  const unsafe='<img src="example" onerror="alert(1)">';
+  const ai={stage:"verified",reason:"Reason "+unsafe,grouped:1,
+    evidence:[{author:unsafe,at:request.sourceAt,text:"Excerpt "+unsafe},{author:"Recipient",at:null,text:"Checked"}],
+    roles:[{email:unsafe,role:"assignee"},{email:"team@example.org",role:"answered"},{email:"unknown",role:unsafe}]};
+  const item={...request,ai,canSend:false};
+  const card=detail(auto,item);
+  assert.match(card,/Проверка завершена/);
+  assert.match(card,/Найдено повторов · 1/);
+  assert.match(card,/На чём основан вывод · 2/);
+  assert.match(card,/Ответ получен/);
+  assert.match(card,/Роль неясна/);
+  assert.match(card,/Excerpt &#60;img/);
+  assert.doesNotMatch(card,/<img|data-action="send"/);
+  assert.doesNotMatch(detail({mode:"shadow"},{...item,canSend:true}),/data-action="send"/);
+  assert.doesNotMatch(detail(auto,item,{history:true}),/Excerpt|На чём основан вывод/);
 });
 

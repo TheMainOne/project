@@ -33,17 +33,18 @@ function fixture(t,options={}) {
   raw.columns.push({id:211,title:"Comment/Updates",type:"TEXT_NUMBER"});
   row.cells.push(log);
   const thread={id:21,parentId:1000,parentType:"ROW",comments:[
-    {id:31,createdAt:row.modifiedAt,createdBy:{email:options.author || susan},text:original},
+    {id:31,createdAt:row.modifiedAt,createdBy:{email:options.author || susan},text:options.source || original},
   ]};
   const config={token:"fixture",sheetId:SHEET_ID,jarvisEnabled:true,pollSeconds:120,
     followupEmail:owner,followupDays:7,followupAiAuto:true,jarvisFollowupSendMode:"auto",
     publicDirectory:join(import.meta.dirname,"../public"),jarvisCommunicationEnabled:true,
     jarvisActionsEnabled:true,weeklyFollowups:true,followupAgent:followupAgentSettings({
-      ...settings,JARVIS_FOLLOWUP_AGENT_MODE:options.mode || "auto"})};
+      ...settings,JARVIS_FOLLOWUP_AGENT_AI:String(!!options.invoke),JARVIS_FOLLOWUP_AGENT_MODE:options.mode || "auto"})};
+  if (options.invoke) Object.assign(config,{openaiModel:"fake-model",openaiKey:"fake",jarvisDailyLimit:25,jarvisMonthlyLimit:50});
   const store=openStore(filename,SHEET_ID,{jarvisEnabled:true,ownReminders:(r,ids)=>comments.ownReminders(r,ids,owner)});
   function sync(complete=true) {
     const sheet=normalizeSheet(raw);
-    sheet.rows[0].discussions=normalizeDiscussions([thread]);
+    sheet.rows[0].discussions=normalizeDiscussions([thread,...(options.moreThreads || [])]);
     sheet.rows[0].attachments=[];
     sheet.commentsLoaded=true;
     sheet.attachmentsLoaded=complete;
@@ -85,7 +86,10 @@ function fixture(t,options={}) {
         name:"Revised drawing.pdf",createdAt:new Date().toISOString()}] : [];
       return Response.json({pageNumber:1,totalPages:1,totalCount:data.length,data});
     }
-    if (path==="/rows/1000/discussions") return Response.json({pageNumber:1,totalPages:1,totalCount:1,data:[thread]});
+    if (path==="/rows/1000/discussions") {
+      const data=[thread,...(options.moreThreads || [])];
+      return Response.json({pageNumber:1,totalPages:1,totalCount:data.length,data});
+    }
     if (path==="/discussions/21") {
       if (options.lateReply && thread.comments.length===1) reply();
       return Response.json(thread);
@@ -101,7 +105,7 @@ function fixture(t,options={}) {
   const writer=createSmartsheetWriter({...config,fetchImpl});
   const comments=createCommentService({filename,sheetId:SHEET_ID,store,writer,runExclusive,refresh(){}});
   const monitor={status:()=>({state:"watching"})};
-  const deps={config,store,comments,reader,cell,monitor,canAutoSend:()=>true};
+  const deps={config,store,comments,reader,cell,monitor,canAutoSend:()=>true,invoke:options.invoke};
   const service=createFollowupAgent(deps);
   sync();
   t.after(async()=>{await service.close();await comments.close();store.close();rmSync(dir,{recursive:true,force:true});});
@@ -390,6 +394,327 @@ test("a newly uploaded file blocks delivery even if the row timestamp did not ch
   await f.service.tick();
   assert.ok(f.reads.includes("/attachments"));
   assert.deepEqual(f.writes,[]);
+});
+
+test("disabling the permission mid-analysis prevents any cache update or further model calls",async t=>{
+  const calls=[];
+  let f;
+  f=fixture(t,{invoke:syntheticAI(calls,()=>{f.config.followupAiAuto=false;})});
+  await f.service.tick();
+  assert.equal(f.view().ai.enabled,false);
+  assert.equal(calls.length,1);
+  assert.equal(f.store.getMeta("jarvisFollowupAI/v1/1000"),null);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("the model cannot route around an explicit assignment by changing the topic",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls,d=>{
+    d.topic="other";
+    if (d.draft) d.draft="@john@example.org Could you please share an update on the request above?";
+  })});
+  const real=f.store.getMeta;
+  f.store.getMeta=key=>key==="jarvisChecklist/v1/1000" ?
+    {number:"20261117-01",assignments:{drawings:{owner:"someone@example.org"}}} : real(key);
+  await f.service.tick();
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,0);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("a paraphrased log entry requires independent evidence and a unique same-day task match",async t=>{
+  const calls=[];
+  const text="@john@example.org Please update the drawings.";
+  const log="12/28/26 - "+text;
+  const f=fixture(t,{log,invoke:syntheticAI(calls,(d,_role,packet)=>{
+    const record=packet.records.find(r=>r.kind==="field" && r.label==="Comment/Updates");
+    d.evidence.push({id:record.id,quote:text});
+  })});
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,1,JSON.stringify(f.view()));
+  await f.service.tick();
+  assert.deepEqual(f.writes,["POST","PUT"]);
+  assert.equal(f.log.value,"12/28/26 & 01/11/27 - "+text);
+});
+
+test("a new reply before dispatch invalidates both stages and recomputes the verdict from fresh evidence",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls,(d,role,packet)=>{
+    const reply=packet.records.find(r=>r.id==="888");
+    if (reply) {
+      noMessage(d,"resolved");
+      d.evidence.push({id:"888",quote:reply.text});
+    }
+  })});
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,1);
+  f.reply();
+  f.sync();
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,0);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("reviewer disagreement triggers a fourth independent check and leaves unresolved decisions to the coordinator",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls,(d,role)=>{
+    if (["review","arbitrate"].includes(role)) {
+      noMessage(d,"uncertain");
+      d.reason="Two contacts claim different ownership.";
+    }
+  })});
+  await f.service.tick();
+  assert.deepEqual(calls.map(c=>c.role),["investigate","draft","review","arbitrate"]);
+  assert.equal(f.view().summary.review,1);
+  assert.equal(f.view().items[0].ai.stage,"disputed");
+  await f.service.tick();
+  assert.deepEqual(f.writes,[]);
+  assert.equal(calls.length,4);
+  const item=f.view().items[0];
+  assert.equal(item.canSend,true);
+  assert.equal((await f.service.act({...choice(item,"send"),draft:item.draft})).status,"sent");
+  assert.equal(f.posts.length,1);
+});
+
+test("a fourth verification may reconcile a wording difference without asking the coordinator",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls,(d,role)=>{
+    if (role==="review") d.draft="@john@example.org Could you please confirm the status of the drawing?";
+  })});
+  await f.service.tick();
+  assert.deepEqual(calls.map(c=>c.role),["investigate","draft","review","arbitrate"]);
+  assert.equal(f.view().summary.ready,1);
+  await f.service.tick();
+  assert.deepEqual(f.posts,[draft]);
+});
+
+test("the cached AI approval is discarded if the conversation changes during review",async t=>{
+  const calls=[];
+  let f;
+  f=fixture(t,{invoke:syntheticAI(calls,(_,role)=>{
+    if (role==="review") {f.reply(); f.sync();}
+  })});
+  await f.service.tick();
+  assert.equal(calls.length,3);
+  assert.equal(f.view().summary.ready,0);
+  assert.deepEqual(f.writes,[]);
+  assert.ok(!f.store.getMeta("jarvisFollowupAI/v1/1000").results.review);
+});
+
+test("a cached AI approval cannot bypass a later response, a change to the model, or a stale card",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls),lateReply:true});
+  await f.service.tick();
+  const item=f.view().items[0];
+  f.config.followupAgent.reviewerModel="replacement";
+  assert.equal(f.view().summary.analyzing,1);
+  await assert.rejects(f.service.act({...choice(item,"send"),draft:item.draft}),{status:409});
+  await f.service.tick();
+  assert.equal(calls.length,6);
+  await f.service.tick();
+  assert.ok(f.reads.includes("/discussions/21"));
+  assert.deepEqual(f.writes,[]);
+});
+
+test("all coordinator requests on one ECN use one packet per role, with repeats attached to the newer request",async t=>{
+  const calls=[];
+  const later="2026-12-30T16:00:00Z";
+  const extra={id:22,parentId:1000,parentType:"ROW",comments:[{id:34,createdAt:later,
+    createdBy:{email:owner},text:original}]};
+  const f=fixture(t,{source:assigned,moreThreads:[extra],invoke:syntheticAI(calls,d=>{
+    if (d.sourceId==="31") {
+      noMessage(d,"duplicate");
+      d.primaryId="34";
+      d.evidence.push({id:"34",quote:original});
+    }
+  })});
+  await f.service.tick();
+  assert.equal(calls.length,3,JSON.stringify(f.view()));
+  for (const call of calls) assert.deepEqual(call.packet.requests.map(r=>r.sourceId),["31","34"]);
+  assert.equal(f.view().summary.skipped,1);
+  assert.equal(f.view().summary.ready,1,JSON.stringify(f.view()));
+  assert.equal(f.view().items.find(i=>i.sourceId==="34").ai.grouped,1);
+});
+
+test("an unsupported citation fails closed, holds budgeted retries, and can be requeued without immediate spend",async t=>{
+  const calls=[];
+  let broken=true;
+  const f=fixture(t,{invoke:syntheticAI(calls,(d,role)=>{
+    if (broken && role==="review") d.evidence[0].quote="Fabricated text not in the source";
+  })});
+  await f.service.tick();
+  assert.equal(f.view().ai.failed,1);
+  assert.equal(f.view().summary.held,1);
+  await f.service.tick();
+  assert.equal(calls.length,3);
+  await assert.rejects(f.service.act({action:"retry-ai",draft:"arbitrary override"}),{status:400});
+  broken=false;
+  await f.service.act({action:"retry-ai"});
+  assert.equal(calls.length,3);
+  t.mock.timers.tick(241000);
+  f.sync();
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,1);
+  assert.deepEqual(calls.map(c=>c.role),["investigate","draft","review","review"]);
+  assert.deepEqual(f.writes,[]);
+});
+
+test("stored citations and generated recipients are revalidated on every load",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls)});
+  await f.service.tick();
+  f.store.shared.update("jarvisFollowupAI/v1/1000",state=>{
+    state.results.review.decisions[0].recipient="not-in-the-thread@example.org";
+    return state;
+  });
+  await f.service.tick();
+  assert.equal(f.view().ai.failed,1);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(calls.length,3);
+});
+
+test("prior manual exclusions never spend AI quota or become a suggestion",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls)});
+  f.store.hideFollowup("31",owner);
+  await f.service.tick();
+  assert.equal(f.view().ai.total,0);
+  assert.equal(f.view().summary.skipped,1);
+  assert.equal(calls.length,0);
+});
+
+test("neither a later coordinator withdrawal in another thread nor an inconsistent topic can be outvoted",async t=>{
+  const calls=[];
+  const other={id:22,parentId:1000,parentType:"ROW",comments:[{id:34,createdAt:"2026-12-29T16:00:00Z",
+    createdBy:{email:owner},text:"Please disregard my previous request."}]};
+  const f=fixture(t,{moreThreads:[other],invoke:syntheticAI(calls)});
+  await f.service.tick();
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,0);
+  assert.deepEqual(f.writes,[]);
+});
+
+const assigned="Sent to @john@example.org to have the drawings created.";
+const draft="@john@example.org Could you please share an update on the drawings?";
+function syntheticAI(calls,change=()=>{}) {
+  return async({role,packet,model})=>{
+    calls.push({role,packet,model});
+    const decisions=packet.requests.map(r=>{
+      const source=packet.records.find(c=>c.id===r.sourceId);
+      const answer={sourceId:r.sourceId,outcome:"open",primaryId:"",recipient,roles:r.recipients.map(email=>({
+        email,role:email===recipient ? "assignee" : "cc"})),topic:"drawings",reason:"Waiting for drawings.",
+        evidence:[{id:r.sourceId,quote:source.text}],promiseDay:"",draft:role==="investigate" ? "" : draft};
+      change(answer,role,packet);
+      return answer;
+    });
+    return {decisions};
+  };
+}
+const noMessage=(answer,outcome)=>Object.assign(answer,{outcome,draft:"",recipient:"",promiseDay:""});
+
+test("AI reviews a handover in shadow once and reuses evidence across restart, polling and mode changes",async t=>{
+  const calls=[];
+  const f=fixture(t,{mode:"shadow",source:assigned,invoke:syntheticAI(calls)});
+  f.config.followupAgent.reviewerModel="second-model";
+  assert.equal(f.view().summary.analyzing,1);
+  assert.equal(f.view().summary.review,0);
+  assert.deepEqual(calls,[]);
+  await f.service.tick();
+  assert.deepEqual(calls.map(c=>c.role),["investigate","draft","review"],JSON.stringify(f.view()));
+  assert.equal(calls.at(-1).model,"second-model");
+  const report=f.view();
+  assert.equal(report.summary.ready,1,JSON.stringify(report));
+  assert.equal(report.ai.processed,1);
+  assert.equal(report.ai.used,3);
+  assert.equal(report.items[0].canSend,false);
+  assert.equal(report.items[0].recipient,recipient);
+  assert.equal(report.items[0].ai.evidence[0].text,assigned);
+  assert.equal(report.items[0].proof,undefined);
+  assert.ok(!JSON.stringify(f.store.getMeta("jarvisFollowupAI/v1/1000")).includes(assigned));
+  assert.deepEqual([...f.writes,...f.reads],[]);
+  f.sync();
+  await f.service.tick();
+  assert.equal(calls.length,3);
+  await f.service.close();
+  f.config.followupAgent.mode="auto";
+  const restarted=createFollowupAgent(f);
+  await restarted.tick();
+  assert.equal(calls.length,3);
+  assert.deepEqual(f.posts,[draft],JSON.stringify(restarted.overview()));
+  assert.equal(f.log.value,"12/28/26 & 01/11/27 - "+assigned);
+  await restarted.close();
+});
+
+test("only the verified assignee receives the POST even if Susan was copied, multiline log is preserved",async t=>{
+  const calls=[];
+  const source=original+"\nCC: @"+susan;
+  const f=fixture(t,{author:owner,source,invoke:syntheticAI(calls),log:"12/01/26 - Unrelated note."});
+  await f.service.tick();
+  assert.equal(f.view().summary.ready,1,JSON.stringify(f.view()));
+  assert.deepEqual(f.writes,[]);
+  f.sync();
+  await f.service.tick();
+  assert.deepEqual(f.posts,[draft],JSON.stringify(f.view()));
+  assert.equal(f.log.value,"12/01/26 - Unrelated note.\n12/28/26 & 01/11/27 - "+source.replace("\n"," "));
+  assert.deepEqual(f.comments.followupReceipts()[0].recipientList,[recipient]);
+});
+
+test("a later answer in another thread resolves a handover without drafting or writing",async t=>{
+  const calls=[],answer="The drawings have been updated.";
+  const extra={id:22,parentId:1000,parentType:"ROW",comments:[{id:34,createdAt:"2026-12-29T16:00:00Z",
+    createdBy:{email:recipient},text:answer}]};
+  const f=fixture(t,{source:assigned,moreThreads:[extra],invoke:syntheticAI(calls,d=>{
+    noMessage(d,"resolved");
+    d.roles=[{email:recipient,role:"answered"}];
+    d.evidence.push({id:"34",quote:answer});
+    d.reason="The designer confirmed the update.";
+  })});
+  await f.service.tick();
+  assert.deepEqual(calls.map(c=>c.role),["investigate","review"]);
+  assert.equal(f.view().summary.resolved,1,JSON.stringify(f.view()));
+  await f.service.tick();
+  assert.equal(f.view().items[0].ai.evidence[1].text,answer);
+  assert.deepEqual([...f.reads,...f.writes],[]);
+});
+
+test("shared allowance pauses after a stage and resumes exactly where the review stopped",async t=>{
+  const calls=[];
+  const f=fixture(t,{mode:"shadow",invoke:syntheticAI(calls)});
+  f.config.jarvisDailyLimit=1;
+  await f.service.tick();
+  assert.deepEqual(calls.map(c=>c.role),["investigate"]);
+  assert.equal(f.view().summary.analyzing,1);
+  assert.ok(f.view().ai.message);
+  assert.equal(f.view().items[0].draft,"");
+  await f.service.tick();
+  assert.equal(calls.length,1);
+  f.config.jarvisDailyLimit=10;
+  f.config.jarvisMonthlyLimit=2;
+  const restarted=createFollowupAgent(f);
+  await restarted.tick();
+  assert.equal(calls.length,2);
+  f.config.jarvisMonthlyLimit=5;
+  await restarted.tick();
+  assert.deepEqual(calls.map(c=>c.role),["investigate","draft","review"]);
+  assert.equal(restarted.overview().ai.processed,1);
+  await restarted.close();
+});
+
+test("no fallback send when the communication policy, key or shared allowance is unavailable",async t=>{
+  const calls=[];
+  const f=fixture(t,{invoke:syntheticAI(calls)});
+  f.config.followupAiAuto=false;
+  await f.service.tick();
+  assert.equal(f.view().ai.enabled,false);
+  assert.equal(f.view().summary.held,1);
+  f.config.followupAiAuto=true;
+  f.config.openaiKey="";
+  await f.service.tick();
+  f.config.openaiKey="fake";
+  f.config.jarvisMonthlyLimit=0;
+  await f.service.tick();
+  assert.equal(f.view().ai.used,0);
+  assert.deepEqual([...calls,...f.writes],[]);
 });
 
 test("requests become due without a row edit, across office hours and a holiday",async t=>{

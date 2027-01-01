@@ -7,6 +7,7 @@ import { promiseFromReply } from "../communication/promise.js";
 import { workflowFor } from "../guidance/workflow.js";
 import { extractActions } from "../implementation/extract.js";
 import { t } from "../i18n.js";
+import { safeAiDraft } from "./ai-safety.js";
 
 const dayMs = 86_400_000;
 const clock = new Intl.DateTimeFormat("en-US", {
@@ -64,7 +65,7 @@ function safeQuestion(draft, recipient, original) {
 }
 
 function evidence(row, candidate, options, source, recipient) {
-  const { now, manual, days = 7 } = options;
+  const { now, manual, days = 7, verified=false } = options;
   const since = timestamp(source.modifiedAt || source.createdAt);
   const owner = email(options.email);
   const historical = (options.susanEmails || []).map(email);
@@ -79,12 +80,17 @@ function evidence(row, candidate, options, source, recipient) {
   const requestedBy = deadline.exec(body) || (dated.test(body) && /\bon (.+)$/.exec(body));
   if (requestedBy) {
     const due = promiseFromReply({...source, text:"I will check by " + requestedBy[1].replace(/[?]$/, "")});
+    if (!due?.day && verified && !manual) return ambiguous();
     if (!due?.day) uncertain = true;
     else if (localDay(now) <= due.day) return early();
-  } else if (dated.test(body) || deferred.test(body)) uncertain = true;
+  } else if (dated.test(body) || deferred.test(body)) {
+    if (verified && !manual) return ambiguous();
+    uncertain = true;
+  }
   for (const file of row.attachments || []) {
     const at = timestamp(file.createdAt);
     if (at > now) return stale();
+    if (!Number.isFinite(at) && verified && !manual) return ambiguous();
     if (!Number.isFinite(at) || at >= start) uncertain = true;
   }
 
@@ -165,11 +171,13 @@ function evidence(row, candidate, options, source, recipient) {
   }
   if (!manual && (reminders >= 2 || candidate.reminders >= 2))
     return escalate("Два напоминания уже отправлены. Проверь следующий шаг.", "Two reminders have already been sent. Review the next step.");
-  if (!manual && (ambiguousReply || uncertain || outstanding.length !== 1 || !knownTopics.has(outstanding[0]))) return ambiguous();
+  if (!manual && !verified && (ambiguousReply || uncertain || outstanding.length !== 1 || !knownTopics.has(outstanding[0]))) return ambiguous();
   if (!manual && extractActions({...row, discussions:[], description:""}).some(f =>
     requested.includes(f.action) && ["completed","notRequired"].includes(f.state))) return ambiguous();
-  if (!manual && outstanding[0] !== candidate.topic) return ambiguous();
-  if (!manual && (candidate.status === "review" || since !== start ||
+  if (!manual && !verified && outstanding[0] !== candidate.topic) return ambiguous();
+  if (!manual && verified && (since!==start || candidate.status==="review" ||
+      (requested.length && !outstanding.includes(candidate.topic) && candidate.topic!=="other"))) return ambiguous();
+  if (!manual && !verified && (candidate.status === "review" || since !== start ||
       risky.test(source.text.replace(address, "")) || !request.test(source.text.replace(address, "")))) return ambiguous();
   return null;
 }
@@ -209,19 +217,29 @@ export function reviewCandidate(row, candidate, options) {
         localDay(changed) > susanUntil))))) return stale();
   const recipient = email(candidate.recipient);
   const addresses = recipientOf(source.text);
+  const proof=options.proof;
+  const verified=options.semantic && proof?.outcome==="open" && proof.sourceId===source.id &&
+    proof.recipient===recipient && proof.topic===candidate.topic &&
+    proof.roles.filter(r=>r.role==="assignee").length===1 &&
+    proof.roles.some(r=>r.email===recipient && r.role==="assignee");
+  if (options.semantic && !manual && !verified) return ambiguous();
   if (!recipient || !/^[\w.%+-]+@[\w.-]+\.[a-z]{2,}$/.test(recipient) || recipient.split("@")[1] !== email(owner).split("@")[1] ||
-      recipient === email(owner) || historical.includes(recipient) ||
-      addresses.length !== 1 || addresses[0] !== recipient || source.text.split("@").length !== 3 ||
-      !/^(?:hi|hello|hey|dear|привет|здравствуйте|добрый день)?[\s,:!-]*@[\w.%+-]+@[\w.-]+\.[a-z]{2,}(?:[\s,:;!]|$)/iu.test(source.text.trim())) return ambiguous();
+      recipient === email(owner) || historical.includes(recipient)) return ambiguous();
+  if (!verified && (addresses.length !== 1 || addresses[0] !== recipient || source.text.split("@").length !== 3 ||
+      !/^(?:hi|hello|hey|dear|привет|здравствуйте|добрый день)?[\s,:!-]*@[\w.%+-]+@[\w.-]+\.[a-z]{2,}(?:[\s,:;!]|$)/iu.test(source.text.trim()))) return ambiguous();
   if (candidate.due != null && !(timestamp(candidate.due) <= now)) return early();
   if (!inAutomationHours(now) || new Set(options.holidays).has(localDay(now))) return early();
   if (withdrawn.test(source.text.replace(address, ""))) return stale();
   if (candidate.promiseDay && (localDay(candidate.promiseDay) !== candidate.promiseDay || candidate.promiseDay >= localDay(now))) return early();
 
-  const verdict = evidence(row, candidate, options, source, recipient);
+  const verdict = evidence(row, candidate, {...options,verified}, source, recipient);
   if (verdict) return verdict;
   if (!manual && (workflow.declinedSignature || row.approvals?.some(a => /^(?:declined|rejected)$/i.test(a.status?.trim()))))
     return escalate("Проверь отказ в согласовании перед напоминанием.", "Check the declined approval before following up.");
+  if (verified) {
+    if ((!manual && candidate.draft!==proof.draft) || !safeAiDraft(candidate.draft,recipient,source.text)) return ambiguous();
+    return {decision:"approve",reason:proof.reason};
+  }
   const canonical = question(recipient, candidate.topic);
   if (!manual && candidate.draft !== canonical) {
     return {decision:"revise", draft:canonical, reason:t("Подставлен проверенный текст для этого адресата и вопроса.", "Use the verified template for this topic and recipient.")};

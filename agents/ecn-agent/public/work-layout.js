@@ -93,7 +93,9 @@ function followupSummary(state,agent) {
  if (!hasFollowupAgent(state)) return "";
  const data=agent?.summary;
  const warning=agent?.warning || (agent===null ? t("Сводка недоступна","Summary unavailable") : "");
- const counters=[[t("Нужно решение","Needs a decision"),data?.review],[t("Ждём ответа","Waiting"),data?.waiting],
+ const counters=[[t("Нужно решение","Needs a decision"),data?.review],
+   ...(data?.analyzing ? [[t("На разборе у ИИ","In AI review"),data.analyzing]] : []),
+   [t("Ждём ответа","Waiting"),data?.waiting],
    [t("Отправлено сегодня","Sent today"),data?.sentToday]];
  return `<a class="panel agent-summary" href="/jarvis/followup-agent">
   <div class="between"><h2 class="inline">${icon("send",17)}Follow-up Agent</h2>${icon("arrowRight",16)}</div>

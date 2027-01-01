@@ -106,7 +106,9 @@ function catalog(base) {
     },
     communication:{
       label:text("Разбор переписки","Conversation review"),
-      description:text("Проверять, получены ли ответы на просьбы в комментариях.","Check whether requests in comments have received a reply."),
+      description:agent && base.followupAgent.ai ? text("Follow-up Agent сверяет все ветки ECN через OpenAI. Ручной режим останавливает автоматическую сверку и отправку.",
+        "Follow-up Agent reviews all ECN discussions using OpenAI. Manual mode pauses AI review and delivery.") :
+        text("Проверять, получены ли ответы на просьбы в комментариях.","Check whether requests in comments have received a reply."),
       options:base.followupEmail ? autoModes : disabled,initial:!base.followupEmail ? "disabled" : base.followupAiAuto ? "auto" : "manual",
       locked:!base.followupEmail && installed("ECN_FOLLOWUP_EMAIL"),note:!hasAi && missingAi,
     },

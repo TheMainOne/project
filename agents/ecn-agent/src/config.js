@@ -35,6 +35,8 @@ export function followupAgentSettings(env) {
   if ((susanUntil || susanEmails.length) && (susanUntil.length !== 10 || !localDay(susanUntil)))
     throw new Error("Set ECN_FOLLOWUP_SUSAN_UNTIL to the inclusive last day in YYYY-MM-DD format");
   return {mode, susanEmails, susanUntil, holidays:monitorSettings(env).holidays,
+    ai:flag(env.JARVIS_FOLLOWUP_AGENT_AI ?? "true","JARVIS_FOLLOWUP_AGENT_AI"),
+    reviewerModel:(env.JARVIS_FOLLOWUP_REVIEW_MODEL || "").trim(),
     total:integerSetting(env.JARVIS_FOLLOWUP_DAILY_LIMIT, 12, 1, 100, "JARVIS_FOLLOWUP_DAILY_LIMIT"),
     perRecipient:integerSetting(env.JARVIS_FOLLOWUP_RECIPIENT_LIMIT, 3, 1, 10, "JARVIS_FOLLOWUP_RECIPIENT_LIMIT")};
 }

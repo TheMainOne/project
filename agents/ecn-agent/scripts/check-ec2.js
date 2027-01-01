@@ -17,6 +17,8 @@ export function checkSettings(config) {
   if (!config.followupEmail) warnings.push("ECN_FOLLOWUP_EMAIL");
   const agent=config.followupAgent;
   if (agent && agent.mode!=="disabled" && !agent.susanEmails.length) warnings.push("ECN_FOLLOWUP_SUSAN_EMAILS / ECN_FOLLOWUP_SUSAN_UNTIL");
+  if (agent?.ai && agent.mode!=="disabled" && !(config.jarvisCommunicationEnabled && config.followupAiAuto))
+    warnings.push("JARVIS_COMMUNICATION_ENABLED=true + ECN_FOLLOWUP_AI_AUTO=true");
   if (agent?.mode==="auto" && !(config.jarvisActionsEnabled && config.jarvisCommunicationEnabled &&
       config.jarvisFollowupSendMode==="auto")) warnings.push("JARVIS_ACTIONS_ENABLED=true + JARVIS_COMMUNICATION_ENABLED=true + JARVIS_FOLLOWUP_SEND_MODE=auto");
   return { errors, warnings };
@@ -63,6 +65,7 @@ async function main() {
     " ECN_FOLLOWUP_AI_AUTO=" + flag(config.followupAiAuto) +
     " ECN_WEEKLY_FOLLOWUPS=" + flag(config.weeklyFollowups && config.followupAgent.mode==="disabled") +
     " JARVIS_FOLLOWUP_AGENT_MODE=" + config.followupAgent.mode +
+    " JARVIS_FOLLOWUP_AGENT_AI=" + flag(config.followupAgent.ai && config.followupAgent.mode!=="disabled") +
     " SUSAN_HISTORY=" + flag(config.followupAgent.susanEmails.length));
   if (process.argv.includes("--mongo")) {
     try {

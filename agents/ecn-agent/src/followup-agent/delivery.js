@@ -48,7 +48,7 @@ export function createDelivery({config,store,reader,comments,cell,now,planner,al
       if (!current?.canSend || current.version!==item.version || current.operationId!==operationId ||
           current.status!==item.status || current.draft!==item.draft || !canAutoSend({...current,draft:text})) throw changed();
       const verdict=reviewCandidate(row,{...current,draft:text},{
-        ...ctx.options,manual,reminderIds:comments.followupIds(row,config.followupEmail)
+        ...ctx.options,manual,proof:current.proof,reminderIds:comments.followupIds(row,config.followupEmail)
       });
       if (verdict.decision!=="approve") throw new CommentRequestError(409,verdict.reason);
     }
@@ -70,7 +70,8 @@ export function createDelivery({config,store,reader,comments,cell,now,planner,al
       check(live,true);
       await config.operations?.assertOwner();
       check(store.row(rowId),true);
-    },{followup:true,automatic:true,weeklyDay:day,agent:true,sourceId,linked:item.linked,templates:[item.topic]});
+    },{followup:true,automatic:true,weeklyDay:day,agent:true,sourceId,linked:item.linked,templates:[item.topic],
+      confirmedRecipients:item.proof?.outcome==="open" ? [item.recipient] : undefined});
     let message;
     if (result.status==="sent") {
       let saved=false;

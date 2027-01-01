@@ -1,7 +1,7 @@
 import { localDay } from "../approval-monitor/clock.js";
-import { hash } from "../ai/followup-analysis.js";
+import { hash, mentions } from "../ai/followup-analysis.js";
 import { operationKey } from "../communication/notification-history.js";
-import { planFollowupDate } from "../communication/followup-dates.js";
+import { planFollowupDate, followupChoices } from "../communication/followup-dates.js";
 
 export const stateKey = "jarvisFollowupAgent/v1";
 export const sourceKey = (sheet, email, row, source) => hash([sheet, email, row, source]);
@@ -20,10 +20,25 @@ export function evidence(row) {
 // unambiguous text and an exact, single addressed request in the discussion.
 export function logPlan(item,value,date) {
   if (typeof value !== "string") return {status:"unsafe"};
-  const input = {...item, value, recipients:[item.recipient], date};
+  // The log describes the original assignment, including copied colleagues.
+  // It never supplies the recipients of a new message.
+  const routed=item.proof?.outcome==="open" && item.proof.recipient===item.recipient;
+  const recipients=routed ? [...new Set(mentions(item.original))] : [item.recipient];
+  const input = {...item, value, recipients, date,confirmedRecipients:routed ? [item.recipient] : undefined};
   const plan = planFollowupDate(input);
+  if (routed && !item.linked && ["missing","ambiguous"].includes(plan.status)) {
+    // Link paraphrased entries only when a verified exact excerpt corroborates
+    // one same-day suggestion with an explicit email. Never link by name alone.
+    const citations=item.proof.evidence.filter(e=>/^U\d+\.\d+$/.test(e.id) && e.quote.length>=24);
+    const choices=followupChoices(input).filter(c=>c.recommended &&
+      c.label.toLowerCase().includes(item.recipient) && citations.some(e=>c.label.includes(e.quote)));
+    if (choices.length===1) {
+      const linked=choices[0].id;
+      return {...planFollowupDate({...input,linked}),linked};
+    }
+  }
   if (plan.status !== "missing" || item.linked) return plan;
-  const original = item.original.trim();
+  const original = routed ? item.original.trim().replace(/\s+/gu," ") : item.original.trim();
   const day = localDay(item.sourceAt);
   if (!day || day >= date || /[\r\n]/.test(original) || original.length > 850 ||
       !original.toLowerCase().includes("@"+item.recipient.toLowerCase()) ||

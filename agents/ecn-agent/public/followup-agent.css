@@ -6,6 +6,20 @@
 #summary{margin-bottom:15px}
 #summary .stat.selected{border-color:#90b4ff;background:#f0f5ff;box-shadow:inset 0 0 0 1px #90b4ff}
 #summary .stat .type{width:41px;height:41px}
+#ai-progress{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 22px;padding:14px 18px;margin-bottom:14px;font-size:13px;color:var(--sub)}
+#ai-progress .ai-counts{display:flex;align-items:center;flex-wrap:wrap;gap:5px 17px}
+#ai-progress b{color:var(--ink);font-variant-numeric:tabular-nums}
+#ai-progress strong,#detail .ai-detail h3{color:#4354bf;gap:7px}
+#ai-progress progress{grid-column:1;width:100%;height:6px;appearance:none;border:none;background:#e8edfb;border-radius:5px;overflow:hidden}
+#ai-progress progress::-webkit-progress-bar{background:#e8edfb}
+#ai-progress progress::-webkit-progress-value{background:#6275dc;border-radius:5px}
+#ai-progress progress::-moz-progress-bar{background:#6275dc;border-radius:5px}
+#ai-progress .ai-actions{grid-column:2;grid-row:1 / span 2;display:flex;gap:8px}
+#ai-progress .button{color:#3548ae;white-space:normal}
+#retry-note{font-size:12px}
+#ai-progress .button[aria-pressed=true]{border-color:#90a6ff;background:#eff2ff}
+#ai-progress p{grid-column:1/-1;overflow-wrap:anywhere}
+#ai-progress .warn{color:#935017}
 #agent-info{font-size:13px;color:var(--sub);display:flex;flex-wrap:wrap;gap:6px 22px}
 #agent-info .inline{gap:6px}
 #agent-info .warn{color:#935017}
@@ -42,6 +56,18 @@
 #detail details{border-block:1px solid var(--line);padding-block:13px}
 #detail summary{cursor:pointer;color:var(--link);font-weight:600}
 #detail details p{max-height:200px;overflow:auto;margin-top:10px}
+#detail .ai-detail{border:1px solid #dce2ff;background:#f7f9ff;padding:14px 17px;border-radius:10px;margin-bottom:16px}
+#detail .ai-detail h3{margin:0}
+#detail .ai-detail ul{list-style:none;padding:0;margin:10px 0 0}
+#detail .roles li{display:flex;gap:4px 14px;flex-wrap:wrap;align-items:baseline;font-size:13px}
+#detail .roles li span{min-width:110px}
+#detail .roles li+li{margin-top:4px}
+#detail .ai-detail details{margin-top:11px;padding:9px 0 0;border-bottom:0;font-size:13px}
+#detail .evidence{max-height:260px;overflow:auto}
+#detail .evidence li{border-left:2px solid #bac8ff;padding-left:10px}
+#detail .evidence li+li{margin-top:12px}
+#detail .evidence li span{font-size:12px;color:var(--sub)}
+#detail .evidence li p{margin-top:3px;color:var(--ink);max-height:none}
 #detail .draft,#decision .draft{padding:12px 15px;border:1px solid #e1e9f6;border-radius:10px;background:#f5f8fd;color:#263f61}
 #decision .draft,#detail .draft,#detail details p{white-space:pre-wrap;overflow-wrap:anywhere}
 #decision .draft{max-height:34vh;overflow:auto}
@@ -53,6 +79,7 @@
 .actions{margin-top:17px;gap:9px}
 #feedback .link,#simulation .link{margin-left:12px}
 @media(max-width:900px){
+  #ai-progress .ai-actions{flex-direction:column}
   #detail{padding:16px}
   #items button,.queue>.between{padding:12px 15px}
   #detail dl{grid-template-columns:1fr}
@@ -60,6 +87,12 @@
   #summary{gap:10px}
 }
 @media(max-width:760px){
+  #ai-progress{grid-template-columns:1fr;font-size:12px;padding:12px 14px}
+  #ai-progress .ai-actions{grid-column:1;grid-row:auto;flex-direction:row;flex-wrap:wrap}
+  #ai-progress .button{flex:1 0 auto}
+  #ai-progress .ai-counts{gap:4px 12px}
+  #ai-progress strong{width:100%}
+  #detail .ai-detail{padding:12px}
   #columns{display:block}
   #detail{border-left:0;border-top:1px solid var(--line)}
   #items{max-height:255px}
@@ -73,6 +106,8 @@
   #agent-info{font-size:12px}
 }
 @media(max-width:550px){
+  #detail .roles li{display:block}
+  #detail .roles li span{display:block;font-size:12px}
   #home{display:none}
   #brand{margin-right:0;font-size:18px}
   #summary .stat .type{display:none}
@@ -82,5 +117,6 @@
   .filters{padding:12px;gap:8px}
   .filters select{padding-left:5px}
   #detail dl{column-gap:13px}
+  #detail dl>div:nth-child(2){grid-column:1/-1;grid-row:2}
   #detail h2{font-size:18px}
 }

@@ -1,5 +1,6 @@
 import { analyzeRow } from "./analysis.js";
 import { reviewCandidate } from "./reviewer.js";
+import { aiCandidates } from "./ai-decisions.js";
 import { dailyUsage, evidence, logFields, logPlan, nextReceipt, sourceKey, stateKey } from "./ledger.js";
 import { localDay } from "../approval-monitor/clock.js";
 import { hash } from "../ai/followup-analysis.js";
@@ -7,6 +8,8 @@ import { t } from "../i18n.js";
 
 const hold=(item,reason)=>({...item,status:"held",reason,canSend:false});
 const omit=(item,reason)=>({...item,status:"skipped",reason,canSend:false});
+const scopeOf=(c,row)=>hash([c.sourceAt,c.original,c.initiator,c.discussionId,row.ecnNumber]);
+const actions=c=>[...new Set([c.topic,...(c.openTopics || [])].map(k=>k==="drawingSignoff" ? "drawings" : k))];
 
 export function createPlanner({store,config,comments,canAutoSend,now}) {
   const settings=config.followupAgent;
@@ -19,8 +22,8 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
       byRow.get(receipt.rowId).push(receipt);
     }
     const state=store.shared.get(stateKey) || {};
-    const options={...settings,now:at,email:config.followupEmail,days:config.followupDays || 7};
-    return {options,state,receipts,byRow,usage:dailyUsage(receipts,at)};
+    const options={...settings,semantic:settings?.ai===true,now:at,email:config.followupEmail,days:config.followupDays || 7};
+    return {options,state,receipts,byRow,jobs:new Map(),usage:dailyUsage(receipts,at)};
   }
 
   function forRow(row,ctx) {
@@ -28,21 +31,32 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
     const options={...ctx.options,reminderIds:comments.followupIds(row,config.followupEmail)};
     const {email,now:at}=options;
     const today=localDay(at);
-    const candidates=analyzeRow(row,options);
+    let candidates=analyzeRow(row,options);
     if (!candidates.length) return [];
     const basis=evidence(row);
     const operations=ctx.byRow.get(row.id) || [];
     const weekly=store.shared.get("jarvisWeekly/v1/"+row.id);
     const checklist=store.getMeta("jarvisChecklist/v1/"+row.id);
+    const record=checklist?.number===row.ecnNumber ? checklist : null;
     const decisions=store.communication.decisions(row.id,email);
+    function excluded(c) {
+      const key=hash([config.sheetId,email,c.sourceId]);
+      return store.followupHidden(c.sourceId,email) || weekly?.sources?.[key]?.enabled===false ||
+        decisions.some(d=>d.sourceId===c.sourceId && d.active);
+    }
+    if (options.semantic) candidates=aiCandidates({row,options,config,store,candidates,ctx,eligible:c=>{
+      const pref=state.decisions?.[sourceKey(config.sheetId,email,row.id,c.sourceId)];
+      return !excluded(c) && !(pref?.scope===scopeOf(c,row) && (pref.skip || pref.until>at)) &&
+        !actions(c).some(key=>Date.parse(record?.cutoffs?.[key])>=Date.parse(c.sourceAt));
+    }});
     const entries=candidates.map(candidate=>{
       const {sourceId,recipient,discussionId}=candidate;
       const id=sourceKey(config.sheetId,email,row.id,sourceId);
-      const scope=hash([candidate.sourceAt,candidate.original,candidate.initiator,discussionId,row.ecnNumber]);
+      const scope=scopeOf(candidate,row);
       const origin=hash([scope,row.site,row.itemNumber,row.itemDescription,row.description]);
-      const action=candidate.topic==="drawingSignoff" ? "drawings" : candidate.topic;
-      const record=checklist?.number===row.ecnNumber ? checklist : null;
-      const cutoff=record?.cutoffs?.[action], assignment=record?.assignments?.[action];
+      const keys=actions(candidate);
+      const cutoffs=keys.map(k=>record?.cutoffs?.[k]);
+      const assignments=keys.map(k=>record?.assignments?.[k]).filter(Boolean);
       const pref=state.decisions?.[id];
       const legacy=weekly?.sources?.[hash([config.sheetId,email,sourceId])];
       const item={...candidate,id,scope,origin,basis,rowId:row.id,ecn:row.ecnNumber,linked:legacy?.linked || null,
@@ -53,10 +67,9 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
       const messages=row.discussions.find(d=>d.id===discussionId).comments;
       if (item.replyId) item.reply=messages.find(m=>m.id===item.replyId)?.text;
       item.version=hash([basis,id,next.id,pref,legacy,options.days,options.susanUntil,options.susanEmails,today,
-        item.status,item.draft,item.due,cutoff,assignment,decisions.map(d=>d.version)]);
+        item.status,item.draft,item.due,item.proof,cutoffs,assignments,decisions.map(d=>d.version)]);
       if (["resolved","skipped"].includes(item.status)) return item;
-      if (store.followupHidden(sourceId,email) || legacy?.enabled===false || Date.parse(cutoff)>=Date.parse(item.sourceAt) ||
-          decisions.some(d=>d.sourceId===sourceId && d.active)) {
+      if (excluded(candidate) || cutoffs.some(c=>Date.parse(c)>=Date.parse(item.sourceAt))) {
         return omit(item,t("Учтена прежняя ручная отметка.","A previous manual decision applies."));
       }
       if (pref?.scope===scope && (pref.skip || pref.until>at)) {
@@ -73,11 +86,12 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
           (op.day && !op.dateLogged && logPlan(item,logFields(row)[0]?.value,op.day).status!=="already")))
         return hold(item,t("Сверяем квитанцию и Comment/Updates. Повтор исключён.",
           "Reconciling the receipt and Comment/Updates. No duplicate will be sent."));
-      if (item.status==="waiting") return item;
+      if (["waiting","analyzing","held"].includes(item.status)) return item;
+      if (options.semantic && !item.proof) return hold(item,t("Нет проверенного решения.","No verified decision."));
       if (!recipient) return item; // requires a person to identify the addressee in the source
-      if (assignment?.owner && assignment.owner.trim().toLowerCase()!==recipient)
+      if (assignments.some(a=>a.owner && a.owner.trim().toLowerCase()!==recipient))
         return hold(item,t("В чек-листе указан другой исполнитель.","The checklist names a different assignee."));
-      if (assignment?.dueDate && assignment.dueDate>=today)
+      if (assignments.some(a=>a.dueDate && a.dueDate>=today))
         return {...item,status:"waiting",due:null,reason:t("Ещё не прошёл срок из чек-листа.","The checklist deadline has not passed.")};
       if (recipient.split("@")[1]!==email.split("@")[1])
         return hold(item,t("Внешний адрес. Доступна только ручная проверка в ECN.","External address. Review only in the ECN."));
@@ -94,6 +108,7 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
         return hold(item,t("Приостановлено после отказа при сверке.","On hold after a failed preflight."));
       const fields=logFields(row);
       const plan=fields.length===1 && logPlan(item,fields[0].value,today);
+      if (plan?.linked) item.linked=plan.linked;
       if (plan?.status!=="append" || (plan.latestDate>localDay(item.sourceAt) &&
           Date.parse(today)<Date.parse(plan.latestDate)+options.days*86400000))
         return hold(item,t("Нужна сверка даты или исходной записи Comment/Updates.","Verify the date or source in Comment/Updates."));
@@ -104,10 +119,11 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
         item.status="review";
         item.reason=t("Уже есть два напоминания.","Two reminders already sent.");
       }
-      let check=reviewCandidate(row,item,options);
+      const reviewOptions={...options,proof:item.proof};
+      let check=reviewCandidate(row,item,reviewOptions);
       for(let attempt=0;attempt<2 && check.decision==="revise" && check.draft;attempt++) {
         item.draft=check.draft;
-        check=reviewCandidate(row,item,options);
+        check=reviewCandidate(row,item,reviewOptions);
       }
       if (check.decision==="skip") return hold(item,check.reason);
       if (!canAutoSend(item)) return hold(item,t("Есть связанное ручное действие.","A related manual decision exists."));
@@ -116,7 +132,7 @@ export function createPlanner({store,config,comments,canAutoSend,now}) {
         item.reason=check.reason;
       }
       item.canSend=item.status==="ready" ? check.decision==="approve" :
-        reviewCandidate(row,item,{...options,manual:true}).decision==="approve";
+        reviewCandidate(row,item,{...reviewOptions,manual:true}).decision==="approve";
       return item;
     });
     // Never independently prompt twice when a handover has left overlapping requests.

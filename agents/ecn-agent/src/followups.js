@@ -208,7 +208,7 @@ export function createFollowups({store,comments,config,reader,cell,refresh,canAu
       return;
     }
     if (!manual && (!automationAllowed() || store.getMeta("paused"))) return;
-    const shouldAnalyze=config.openaiKey && (manual || (config.followupAiAuto && now()>=cooldown &&
+    const shouldAnalyze=config.openaiKey && (manual || ((legacy() || !config.followupAgent?.ai) && config.followupAiAuto && now()>=cooldown &&
       (!config.jarvisCommunicationEnabled || policyMode("communication.review",config)==="AUTO")));
     // A single sender must own reminders even if its policy is temporarily paused.
     const shouldSend=!manual && sendMode()==="AUTO" && config.token && reader;
