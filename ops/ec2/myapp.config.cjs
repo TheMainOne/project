@@ -3,10 +3,20 @@ const home = "/home/ec2-user";
 const saved = require(home + "/myapp-recovery.config.cjs").apps.filter(app => app.name === "myapp");
 if (saved.length !== 1) throw new Error("Expected one myapp in the recovery config");
 const { exec_interpreter, interpreter_args, interpreterArgs, ...old } = saved[0];
-const args = old.node_args ?? interpreter_args ?? interpreterArgs ?? [];
-if (!Array.isArray(args) && typeof args !== "string") throw new Error("Review node_args");
-if (typeof args === "string" && /['"\\]/.test(args)) throw new Error("Use an array for quoted node_args");
-const nodeArgs = Array.isArray(args) ? args : args.trim().split(/\s+/).filter(Boolean);
+function tokens(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "string" || /['"\\]/.test(value)) throw new Error("Review recovery arguments");
+  return value.trim().split(/\s+/).filter(Boolean);
+}
+// When PM2 ran the Node binary directly, args included the runtime flag and entry point.
+if (/(^|\/)node$/.test(old.script)) {
+  const launch = tokens(old.args);
+  const entry = /^--max[-_]old[-_]space[-_]size=\d+$/.test(launch[0]) ? 1 : 0;
+  if (!["app.js", "./app.js", home + "/project/app.js"].includes(launch[entry]))
+    throw new Error("Review recovery Node command");
+  old.args = launch.slice(entry + 1);
+}
+const nodeArgs = tokens(old.node_args ?? interpreter_args ?? interpreterArgs ?? []);
 const keep = nodeArgs.filter((arg, i) => !/^--max[-_]old[-_]space[-_]size(?:=|$)/.test(arg)
   && !/^--max[-_]old[-_]space[-_]size$/.test(nodeArgs[i - 1]));
 module.exports = {

@@ -46,6 +46,31 @@ test("PM2 migration keeps private environment and custom arguments, pins runtime
   assert.throws(() => config([old, old]));
 });
 
+test("direct Node recovery launches migrate without duplicating the entry point or heap flag", () => {
+  const node = "/home/ec2-user/.nvm/versions/node/v22.20.0/bin/node";
+  const heap = "--max-old-space-size=512";
+  const recovery = {
+    name: "myapp", script: node, interpreter: "none", autorestart: false,
+    env: { TOKEN: "private" }, cwd: "/home/ec2-user/project",
+  };
+  for (const args of [
+    Object.freeze([heap, "app.js"]), heap + " ./app.js", [heap, recovery.cwd + "/app.js"],
+  ]) {
+    const app = config([{ ...recovery, args }]);
+    assert.equal(app.script, "app.js");
+    assert.equal(app.interpreter, node);
+    assert.deepEqual([...app.args], []);
+    assert.deepEqual([...app.node_args], [heap]);
+    assert.deepEqual({ ...app.env }, { TOKEN: "private", PORT: "3000" });
+    assert.equal(app.autorestart, true);
+  }
+  const extra = config([{ ...recovery, args: [heap, "app.js", "--extra", "two words"] }]);
+  assert.deepEqual([...extra.args], ["--extra", "two words"]);
+  for (const args of [undefined, [heap, "other.js"], ["--require", "init.js", "app.js"], 'app.js "two words"']) {
+    assert.throws(() => config([{ ...recovery, args }]), /Review recovery/);
+  }
+});
+
 test("hook and CLI share flock and Node 22, with no automatic pm2 save", () => {
   const [app] = hook.apps;
   assert.equal(app.name, "deploy-hook");
