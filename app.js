@@ -5,6 +5,7 @@ import cors from "cors";
 import mongoose from "mongoose";
 import errorHandler from "./middlewares/errorHandler.js";
 import authRouter from "./api/auth.js";
+import { createReadinessHandler } from "./api/ready.js";
 import clientRouter from "./api/clientRoutes.js";
 import adminUsersRouter from "./api/adminUsers.js";
 import aiwStatsRouter from "./api/aiwStats.js";
@@ -86,6 +87,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.set('trust proxy', true);
+app.get("/api/ready", createReadinessHandler(mongoose.connection));
 // Private site, with its own session, request parser and origin checks.
 app.use("/api/jarvis", createJarvisRouter({ getClient: () => mongoose.connection.getClient() }));
 app.use(morgan("tiny", {

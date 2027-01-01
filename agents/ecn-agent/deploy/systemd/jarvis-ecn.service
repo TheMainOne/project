@@ -14,6 +14,8 @@ Environment=NODE_ENV=production
 Environment=JARVIS_WORK_HOURS_ONLY=true
 UMask=0077
 NoNewPrivileges=true
+# Also guard automatic retries and delayed restarts across 18:00 New York.
+ExecCondition=:/usr/bin/bash -ec 'case "$(TZ=America/New_York /usr/bin/date +%%u%%H)" in [1-5]0[89]|[1-5]1[0-7]) exit 0 ;; *) exit 1 ;; esac'
 # Use the agent's own .env parser and the existing project/.env database fallback.
 ExecStartPre=/home/ec2-user/.nvm/versions/node/v24.24.0/bin/node --use-system-ca scripts/check-ec2.js
 ExecStart=/home/ec2-user/.nvm/versions/node/v24.24.0/bin/node --use-system-ca src/server.js
@@ -22,6 +24,3 @@ RestartSec=30s
 TimeoutStopSec=300s
 StandardOutput=journal
 StandardError=journal
-
-[Install]
-WantedBy=multi-user.target

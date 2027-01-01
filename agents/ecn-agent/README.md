@@ -2,9 +2,9 @@
 
 [Руководство на русском](README_RU.md) · [Local dashboard](http://127.0.0.1:4310)
 
-[Amazon Linux 2023 deployment guide (RU)](deploy/EC2_RU.md) · The EC2 workspace stays available 24/7. The systemd service sets `JARVIS_WORK_HOURS_ONLY=true` to restrict automatic work to weekdays from 08:00 to 18:00 New York time. Local starts keep their existing behavior by default. Use `npm run ec2:check` for an offline check or `npm run ec2:check -- --mongo` to read shared database metadata before deployment.
+[Amazon Linux 2023 deployment guide (RU)](deploy/EC2_RU.md) · On EC2, `jarvis-hours.timer` runs the agent on weekdays from 08:00 to 18:00 New York time. The unit also sets `JARVIS_WORK_HOURS_ONLY=true`. Local starts keep their existing behavior. Use `npm run ec2:check` for an offline check or `npm run ec2:check -- --mongo` to read shared database metadata before deployment.
 
-[Cloud Compliance sign-in](https://cloudcompliance.duckdns.org/api/jarvis/) opens the full workspace. After hours you can refresh Smartsheet, post comments, send for approval and request AI analysis with the usual permissions, confirmation steps and limits. [Read-only monitoring](https://cloudcompliance.duckdns.org/api/jarvis/?monitor=1) also works when the service is down.
+[Cloud Compliance sign-in](https://cloudcompliance.duckdns.org/api/jarvis/) and [read-only monitoring](https://cloudcompliance.duckdns.org/api/jarvis/?monitor=1) are available around the clock. The full workspace, chat and actions such as sending for approval require a running agent.
 
 ## AI review after numbering
 

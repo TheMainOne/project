@@ -1,0 +1,27 @@
+[Unit]
+Description=Cloud Compliance staged npm ci (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ec2-user
+WorkingDirectory=/home/ec2-user/.local/state/cloud-deploy/build
+ExecStart=/usr/bin/bash /home/ec2-user/deploy-webhook/ec2/install-deps.sh %i
+TimeoutStartSec=15min
+TimeoutStopSec=15s
+KillMode=control-group
+OOMPolicy=kill
+MemoryAccounting=yes
+MemoryHigh=192M
+MemoryMax=288M
+MemorySwapMax=512M
+CPUQuota=50%
+Nice=15
+TasksMax=64
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/ec2-user/.local/state/cloud-deploy/build
+PrivateTmp=true
+StandardOutput=null
+StandardError=null

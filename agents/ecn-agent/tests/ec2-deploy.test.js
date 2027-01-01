@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { inAutomationHours } from "../src/automation-hours.js";
 import { checkSettings, checkMongo } from "../scripts/check-ec2.js";
 
@@ -45,7 +45,7 @@ test("optional EC2 probe reads only existing metadata for this ECF and closes bo
   assert.deepEqual(calls, ["close-kb", "close-ops", "close-kb", "close-ops", "close-kb"]);
 });
 
-test("EC2 starts the workspace on boot and limits only automatic work", () => {
+test("EC2 lets only the hours timer schedule the agent, including after boot", () => {
   const agent = unit("jarvis-ecn.service");
   const node = "/home/ec2-user/.nvm/versions/node/v24.24.0/bin/node --use-system-ca ";
   assert.ok(agent.includes("ExecStartPre=" + node + "scripts/check-ec2.js"));
@@ -53,9 +53,30 @@ test("EC2 starts the workspace on boot and limits only automatic work", () => {
   assert.match(agent, /^User=ec2-user$/m);
   assert.match(agent, /^WorkingDirectory=\/home\/ec2-user\/project\/agents\/ecn-agent$/m);
   assert.match(agent, /^Environment=JARVIS_WORK_HOURS_ONLY=true$/m);
-  assert.match(agent, /^WantedBy=multi-user.target$/m);
-  assert.doesNotMatch(agent, /EnvironmentFile=|Restart=always/);
-  assert.equal(existsSync(new URL("../deploy/systemd/jarvis-hours.timer", import.meta.url)),false);
+  assert.doesNotMatch(agent, /EnvironmentFile=|Restart=always|\[Install\]|WantedBy=/);
+  assert.match(agent, /^ExecCondition=:[^\n]+TZ=America\/New_York \/usr\/bin\/date \+%%u%%H/m);
+  assert.ok(agent.includes("[1-5]0[89]|[1-5]1[0-7]) exit 0 ;; *) exit 1 ;;"));
+  const timer = unit("jarvis-hours.timer");
+  assert.deepEqual(timer.split(/\r?\n/).filter(line => line.startsWith("OnCalendar=")), [
+    "OnCalendar=Mon..Fri *-*-* 08:00:00 America/New_York",
+    "OnCalendar=Mon..Fri *-*-* 18:00:00 America/New_York"
+  ]);
+  for (const entry of ["OnBootSec=30s", "Persistent=true", "Unit=jarvis-hours.service", "WantedBy=timers.target"])
+    assert.ok(timer.split(/\r?\n/).includes(entry), entry);
+  const hours = unit("jarvis-hours.service");
+  assert.match(hours, /^Environment=TZ=America\/New_York$/m);
+  assert.ok(hours.includes("/usr/bin/date +%%u%%H"));
+  assert.ok(hours.includes("[1-5]0[89]|[1-5]1[0-7]) action=start ;;"));
+  assert.ok(hours.includes("*) action=stop ;;"));
+  assert.ok(hours.includes('systemctl --no-block "$action" jarvis-ecn.service'));
+});
+
+test("the legacy installer is a read-only preflight", () => {
+  const check = unit("install.sh");
+  assert.match(check, /systemd-analyze verify/);
+  assert.match(check, /systemctl is-active jarvis-hours.timer/);
+  assert.match(check, /systemctl is-enabled jarvis-hours.timer/);
+  assert.doesNotMatch(check, /sudo|systemctl\s+(?!(?:show|is-active|is-enabled)\b)|src\/server\.js|--mongo/);
 });
 
 test("automation follows New York weekdays across spring and fall DST changes", () => {

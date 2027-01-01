@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply the JARVIS weekday schedule
+
+[Service]
+Type=oneshot
+Environment=TZ=America/New_York
+# Re-evaluate the current time, even when catching up after a missed timer.
+# Only system binaries run here. The agent runs as ec2-user in its own unit.
+ExecStart=:/usr/bin/bash -ec 'case "$(/usr/bin/date +%%u%%H)" in \
+    [1-5]0[89]|[1-5]1[0-7]) action=start ;; \
+    *) action=stop ;; \
+    esac; exec /usr/bin/systemctl --no-block "$action" jarvis-ecn.service'

@@ -156,7 +156,23 @@ export function dashboardData(tables, now) {
   return { snapshot, details, paused: meta.paused };
 }
 
-export function createDashboardReader({ getClient, database = "jarvis_ecn", deviceName = hostname(), now = Date.now }) {
+const dashboardDatabase = "jarvis_ecn";
+
+async function readDashboardHead(db, options, includeDevices = false) {
+  const projection = { dataset: 1, format: 1, "revisions.main": 1 };
+  if (includeDevices) projection.devices = 1;
+  const head = await db.collection("ecn_control").findOne({ _id: ECF_SHEET_ID }, { ...options, projection });
+  if (!head?.dataset || head.format !== 1 || !Number.isSafeInteger(head.revisions?.main))
+    throw new Error("Missing active ECN dataset");
+  return head;
+}
+
+// A stopped worker is expected overnight. Check only the published metadata.
+export async function checkDashboardReady(client, timeoutMS) {
+  await readDashboardHead(client.db(dashboardDatabase), { timeoutMS });
+}
+
+export function createDashboardReader({ getClient, database = dashboardDatabase, deviceName = hostname(), now = Date.now }) {
   let saved, pending;
   async function read() {
     const client = getClient();
@@ -164,10 +180,7 @@ export function createDashboardReader({ getClient, database = "jarvis_ecn", devi
     const session = client.startSession({ snapshot: true });
     try {
       const options = { session, maxTimeMS: 8000 };
-      const head = await db.collection("ecn_control").findOne({ _id: ECF_SHEET_ID },
-        { ...options, projection: { dataset: 1, format: 1, devices: 1, "revisions.main": 1 } });
-      if (!head?.dataset || head.format !== 1 || !Number.isSafeInteger(head.revisions?.main))
-        throw new Error("Missing active ECN dataset");
+      const head = await readDashboardHead(db, options, true);
       const time = now();
       // Heartbeats don't change revisions. Keep the projected data, never a cached "online" verdict.
       const revision = [head.dataset, head.revisions.main, day.format(time)].join(":");
