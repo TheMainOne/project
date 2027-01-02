@@ -38,8 +38,12 @@
     }
     const login = state === "login";
     const link = document.createElement("a");
-    link.href = login ? root + "?next=" + encodeURIComponent(location.pathname + location.search) : monitor;
-    link.textContent = login ? t("Войти снова", "Sign in again") : t("Мониторинг", "Monitoring");
+    const query = new URLSearchParams(location.search);
+    const row = query.get("row");
+    const saved = monitor + "&offline=1" + (/^\d{1,20}$/.test(row)
+      ? "&row=" + row + (query.get("tab") === "comments" ? "&tab=comments" : "") : "");
+    link.href = login ? root + "?next=" + encodeURIComponent(location.pathname + location.search) : saved;
+    link.textContent = login ? t("Войти снова", "Sign in again") : t("Открыть сохранённые ECN", "View saved ECNs");
     if (uncertain) bar.dataset.uncertain = "1";
     const message = login ? t("Сессия завершена.", "Session expired.") :
       t("Рабочий стол недоступен.", "Workspace unavailable.");

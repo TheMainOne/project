@@ -52,12 +52,26 @@ function summarize(row) {
   };
 }
 
+// Keep undated comments in source order before the dated ones, as in the sheet.
+const commentTime = c => c.at ? Date.parse(c.at) : -Infinity;
+const threadTime = t => commentTime(t.comments.at(-1));
+
 function describe(row) {
-  const comments = (row.discussions || []).flatMap(t => t.comments || [])
-    .map(c => ({ at: c.createdAt, by: clean(c.author?.name || c.author?.email), text: clean(c.text, 4000) }))
-    .filter(c => validDate(c.at)).sort(newest).slice(0, 5).reverse();
+  const threads = (row.discussions || []).filter(t => t.comments?.length).map(t => ({
+    title: clean(t.title),
+    comments: t.comments.map(c => ({
+      at: validDate(c.createdAt) ? c.createdAt : null,
+      by: clean(c.author?.name || c.author?.email),
+      text: typeof c.text === "string" ? c.text : "",
+    })).sort((a, b) => commentTime(a) - commentTime(b)),
+  })).sort((a, b) => threadTime(b) - threadTime(a));
+
+  // Only these candidates can reach the legacy preview. Avoid flattening the whole history.
+  const recent = threads.slice(0, 5).flatMap(t => t.comments.slice(-5)).filter(c => c.at)
+    .sort((a, b) => commentTime(a) - commentTime(b)).slice(-5)
+    .map(c => ({ ...c, text: clean(c.text, 4000) }));
   return {
-    ...summarize(row), created: row.createdAt, description: clean(row.description, 8000), recent: comments,
+    ...summarize(row), created: row.createdAt, description: clean(row.description, 8000), recent, threads,
     attachments: (row.attachments || []).map(f => ({ name: clean(f.name, 300), at: f.createdAt })),
   };
 }

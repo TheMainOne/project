@@ -221,6 +221,11 @@ test("JARVIS workspace gateway with a private loopback agent", async t => {
     const page = await get("");
     assert.equal(page.status, 302);
     assert.equal(page.headers.get("location"), "/api/jarvis/?monitor=1&offline=1");
+    const fallback = page.headers.get("location");
+    assert.equal((await get("?view=workspace&row=9007199254740993&tab=comments&token=private"))
+      .headers.get("location"), fallback + "&row=9007199254740993&tab=comments");
+    assert.equal((await get("approvals?row=42&tab=plan")).headers.get("location"), fallback + "&row=42");
+    assert.equal((await get("?row=42%26next%3Devil&tab=comments")).headers.get("location"), fallback);
     assert.equal((await get("api/state")).status, 503);
     assert.equal((await post("api/sync", ui)).status, 503);
     assert.equal((await send("logout", { method: "POST", headers: { ...json, cookie }, body: "{}" })).status, 200);

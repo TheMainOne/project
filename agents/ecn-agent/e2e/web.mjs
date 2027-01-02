@@ -19,7 +19,7 @@ import { jarvisSettings } from "../src/config.js";
 import { createOrchestrator } from "../src/core/orchestrator.js";
 import { createLearning } from "../src/learning/service.js";
 import { rawSheet, SHEET_ID } from "../tests/fixtures.js";
-import { normalizeSheet } from "../src/smartsheet.js";
+import { normalizeDiscussions, normalizeSheet } from "../src/smartsheet.js";
 
 function stop(server) {
   if (!server.listening) return;
@@ -27,7 +27,7 @@ function stop(server) {
   server.closeAllConnections();
 }
 
-test("Cloud Compliance keeps the full manual workspace after hours and falls back only on outage", async t => {
+test("Cloud Compliance serves the live workspace or saved ECN conversations when the worker stops", async t => {
   const dir = await mkdtemp(join(tmpdir(), "jarvis-browser-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "dashboard.json");
@@ -83,6 +83,7 @@ test("Cloud Compliance keeps the full manual workspace after hours and falls bac
     const data = dashboardData({ rows: sheet.rows.map(r => ({ id: r.id, snapshot: JSON.stringify(r) })),
       meta: [], comment_operations: [], runs: [], events: [] }, Date.now());
     Object.assign(data.snapshot, { state: !worker.listening ? "offline" : businessHours ? "watching" : "off_hours", now: new Date().toISOString() });
+    if (!worker.listening) Object.assign(data.snapshot, { scheduled: false, commentsAt: "2026-11-17T15:00:00Z" });
     return data;
   };
   const app = express();
@@ -199,8 +200,62 @@ test("Cloud Compliance keeps the full manual workspace after hours and falls bac
   assert.equal(await page.locator('[data-do="control:pause"]').count(), 0);
   assert.equal(opened, beforeDay);
   stop(worker);
+
+  // An overnight snapshot can contain more than the five most recent replies.
+  const row = sheet.rows[0];
+  row.discussions = normalizeDiscussions([1, 2].map(id => ({
+    id, parentType: "ROW", parentId: row.id, title: "Thread " + id,
+    comments: Array.from({ length: 4 }, (_, i) => ({
+      id: id * 10 + i, createdAt: `2026-11-17T14:0${i * 2 + id}:00Z`,
+      createdBy: { name: "Author " + id },
+      text: `Thread ${id} reply ${i} <b>R&D</b> "чертёж"`,
+    })),
+  })));
+  const expected = row.discussions.flatMap(thread => thread.comments.map(c => c.text));
+  const posts = [], navigations = [];
+  page.on("request", request => {
+    if (request.method() === "POST") posts.push(request.url());
+    if (request.isNavigationRequest()) navigations.push(request.url());
+  });
+  async function checkSavedComments() {
+    const visible = page.locator("dialog[open] .comment:visible");
+    await visible.nth(expected.length - 1).waitFor();
+    const texts = await visible.allTextContents();
+    assert.equal(texts.length, expected.length);
+    for (const text of expected) assert.ok(texts.some(body => body.includes(text)), text);
+  }
+
   await page.goto(base + "app/");
-  await page.waitForSelector("#mode");
+  const savedRow = page.locator(`#rows [data-row="${row.id}"]`);
+  await savedRow.waitFor();
   assert.equal(page.url(), base + "?monitor=1&offline=1");
+  await page.click('[data-page="overview"]');
+  await page.waitForSelector(".health h2");
+  navigations.length = 0;
+  await page.click('#heading [data-action="workspace"]');
+  await savedRow.click();
+  await page.click('dialog[open] [data-action="overview"]');
+  await page.click('dialog[open] [data-action="comments"]');
+  await checkSavedComments();
+  await page.fill("#commentQuery", "aUtHoR 2");
+  assert.equal(await page.locator(".thread:visible").count(), 1);
+  assert.equal(await page.locator(".comment:visible").count(), 4);
+  await page.fill("#commentQuery", "Thread 1 reply 0");
+  assert.equal(await page.locator(".comment:visible").count(), 1);
+  const reloaded = page.waitForResponse(r => r.url() === base + "rows/" + row.id && r.ok());
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await reloaded;
+  assert.equal(await page.inputValue("#commentQuery"), "Thread 1 reply 0");
+  await page.fill("#commentQuery", "");
+  await checkSavedComments();
+  assert.deepEqual(navigations, []);
+
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.goto(base + `app/?view=workspace&row=${row.id}&tab=comments`);
+  await checkSavedComments();
+  assert.equal(await page.locator(".modalbody").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await page.locator("dialog a[href*='/app/']").count(), 0);
+  assert.match(await page.textContent("#mode"), /Read-only/);
+  assert.deepEqual(posts, []);
   assert.deepEqual(errors, []);
 });

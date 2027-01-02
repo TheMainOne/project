@@ -15,6 +15,8 @@ const signouts = typeof BroadcastChannel === "function" ? new BroadcastChannel("
 signouts?.addEventListener("message", () => showLogin());
 let language = localStorage.getItem("jarvis-web-lang") === "en" ? "en" : "ru";
 let data, timer, loading = false, epoch = 0, activeRow;
+let detailVersion, detailTab, failedOpen = false;
+const savedMode = () => failedOpen || data.state === "offline";
 let page = "overview", feed = "all", limit = 8, status = "", query = "";
 const dateTime = (value, options) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString(t("ru-RU", "en-US"), { timeZone: zone, hourCycle: "h23", ...options }) : "—";
@@ -54,7 +56,7 @@ function message(code) {
 }
 
 function closeDetail() {
-  activeRow = null;
+  activeRow = detailVersion = null;
   $("dialog").close();
   $("dialog").replaceChildren();
 }
@@ -115,13 +117,17 @@ async function refresh() {
     }
     const next = await request("snapshot");
     if (ticket !== epoch) return;
+    failedOpen = !data && params.get("offline") === "1";
+    if (failedOpen) page = "list";
     data = next;
     $("#warning").hidden = true;
     $("#entry").hidden = true;
     $("#entry").replaceChildren();
     $("#panel").hidden = false;
     render();
-    if (activeRow) await openRow(activeRow, true);
+    if (failedOpen && /^\d{1,20}$/.test(params.get("row")))
+      await openRow(params.get("row"), false, params.get("tab"));
+    else if (activeRow) await openRow(activeRow, true);
     else if ($("dialog").open) checkHistory();
   } catch (e) {
     if (ticket !== epoch) return;
@@ -144,6 +150,33 @@ async function refresh() {
   }
 }
 
+function workspaceAction() {
+  const label = t("Рабочий стол", "Workspace") + " " + icon("arrowRight", 16);
+  if (!savedMode()) return `<a class="primary" href="./app/">${label}</a>`;
+  return page === "list" ? "" : `<button class="primary" data-action="workspace">${label}</button>`;
+}
+
+function modeNotice() {
+  const mode = $("#mode");
+  mode.classList.toggle("saved", savedMode());
+  if (!savedMode()) {
+    mode.textContent = t("Мониторинг доступен только для просмотра. Для работы с заявками открой рабочий стол.",
+      "Monitoring is read-only. Open the workspace to work on ECNs.");
+    return;
+  }
+  const outsideHours = data.scheduled === false && data.state === "offline";
+  const reason = outsideHours
+    ? t("Вне рабочего времени", "Outside working hours")
+    : t("Нет связи с агентом", "Agent unavailable");
+  const times = data.commentsAt && data.lastSyncAt === data.commentsAt
+    ? t("Данные и комментарии на ", "ECNs and comments as of ") + full(data.commentsAt)
+    : `${t("Данные ECN", "ECN data")} · ${full(data.lastSyncAt)} &nbsp; ${t("Комментарии", "Comments")} · ${full(data.commentsAt)}`;
+  mode.innerHTML = `<div>${icon("clock", 18)}<div><strong>${reason} · ${t("Только просмотр", "Read-only")}</strong>
+    <p>${times}</p></div></div>
+    ${outsideHours ? t("Пн–Пт, 08:00–18:00 по Нью-Йорку", "Mon–Fri, 08:00–18:00 New York time")
+      : `<a class="link" href="./app/">${t("Проверить подключение", "Retry connection")} ${icon("rotate", 15)}</a>`}`;
+}
+
 function render() {
   const focused = document.activeElement?.id;
   const cursor = $("#query")?.selectionStart;
@@ -154,16 +187,14 @@ function render() {
     <nav>${Object.entries(title()).map(([key, name]) =>
       `<button data-page="${key}" ${key === page ? 'aria-current="page"' : ""}>${icon(navIcons[key], 17)} ${name}</button>`).join("")}</nav>
     <div class="account">${toggle()}<button data-action="logout">${exitIcon} ${t("Выйти", "Sign out")}</button></div></div>`;
-  $("#heading").innerHTML = `<div><h1>${page === "overview" ? t("Работа агента", "Agent activity") : title()[page]}</h1>
+  const heading = page === "list" && savedMode() ? t("Рабочий стол ECN", "ECN workspace")
+    : page === "overview" ? t("Работа агента", "Agent activity") : title()[page];
+  $("#heading").innerHTML = `<div><h1>${heading}</h1>
     <p>${dateTime(data.now, { weekday: "long", month: "long", day: "numeric" })} · ${t("Нью-Йорк", "New York")}</p></div>
-    <div class="actions"><span>${t("Обновлено в", "Updated at")} ${time(data.now)}</span>
-    <a class="primary" href="./app/">${t("Рабочий стол","Workspace")} ${icon("arrowRight",16)}</a>
+    <div class="actions"><span>${t("Проверено в", "Checked at")} ${time(data.now)}</span>
+    ${workspaceAction()}
     <button class="secondary" data-action="refresh" id="refresh" aria-label="${t("Обновить", "Refresh")}" title="${t("Получить последние данные с сервера", "Get the latest saved data")}">${icon("rotate", 16)} <span>${t("Обновить", "Refresh")}</span></button></div>`;
-  $("#mode").textContent = params.get("offline") === "1"
-    ? t("При открытии рабочий стол был недоступен. Показан последний снимок. Для повторной попытки нажми «Рабочий стол».",
-        "The workspace was unavailable when opened. Showing the latest snapshot. Select Workspace to try again.")
-    : t("Мониторинг доступен только для просмотра. Для работы с заявками открой рабочий стол.",
-        "Monitoring is read-only. Open the workspace to work on ECNs.");
+  modeNotice();
   $("#view").innerHTML = page === "overview" ? overview() : page === "list" ? list() : reminders();
   if (page === "list") {
     showRows();
@@ -180,7 +211,8 @@ function health() {
     paused: [t("Агент на паузе", "Agent paused"), "amber"],
     error: [t("Ошибка проверки", "Check failed"), "red"],
     stale: [t("Данные устарели", "Stale snapshot"), "amber"],
-    offline: [t("Нет связи с агентом", "Agent offline"), "red"],
+    offline: data.scheduled === false ? [t("Вне рабочего времени", "Outside working hours"), "gray"]
+      : [t("Нет связи с агентом", "Agent offline"), "red"],
     off_hours: [t("Ручной режим", "Manual mode"), "blue"],
     unknown: [t("Статус неизвестен", "Status unknown"), "gray"],
   };
@@ -311,7 +343,8 @@ function showRows() {
     [r.number, r.title, r.item, r.customer, r.by, r.site].some(v => v.toLowerCase().includes(needle)));
   $("#found").textContent = rows.length + t(" из ", " of ") + data.rows.length;
   $("#rows").innerHTML = rows.map(r => `<button class="tr" data-row="${escape(r.id)}">
-    <span class="number">${escape(rowName(r))}</span>
+    <span class="row-number"><span class="number">${escape(rowName(r))}</span>
+      <small>${icon("comment", 14)} ${r.comments}</small></span>
     <span class="subject"><strong class="truncate">${escape(r.title || r.item || "—")}</strong>
       <small class="truncate">${escape([r.item, r.customer].filter(Boolean).join(" · "))}</small></span>
     <span>${rowBadge(r)}</span><time>${stamp(r.updated)}</time>${icon("chevronRight", 16)}</button>`).join("") ||
@@ -354,29 +387,86 @@ function checkHistory() {
   ).join(""));
 }
 
-async function openRow(id, silent = false) {
+function discussions(row) {
+  const threads = row.threads || [];
+  if (!threads.length) return empty(t("Нет сохранённых комментариев", "No saved comments"));
+  const placeholder = t("Поиск по автору или тексту", "Search by author or text");
+  return `<div class="comment-search"><input type="search" id="commentQuery" placeholder="${placeholder}"
+      aria-label="${placeholder}"><small role="status" id="matched"></small></div>
+    ${threads.map((thread, i) => `<section class="thread">
+      <h3>${escape(thread.title || t("Обсуждение ", "Discussion ") + (i + 1))}</h3>
+      ${thread.comments.map(c => `<article class="comment"><div class="between">
+        <strong>${escape(c.by || t("Автор неизвестен", "Unknown author"))}</strong><time>${full(c.at)}</time></div>
+        <p class="bodytext">${escape(c.text) || t("Без текста", "No text")}</p></article>`).join("")}
+    </section>`).join("")}`;
+}
+
+function filterComments() {
+  const needle = $("#commentQuery").value.trim().toLowerCase();
+  let count = 0;
+  for (const thread of document.querySelectorAll("dialog .thread")) {
+    const before = count;
+    for (const comment of thread.querySelectorAll(".comment")) {
+      comment.hidden = !comment.textContent.toLowerCase().includes(needle);
+      if (!comment.hidden) count++;
+    }
+    thread.hidden = before === count;
+  }
+  $("#matched").textContent = needle ? t("Найдено · ", "Matches · ") + count : "";
+}
+
+function selectDetailTab(tab) {
+  detailTab = tab === "comments" ? "comments" : "overview";
+  for (const button of document.querySelectorAll(".detail-tabs button")) {
+    const active = button.dataset.action === detailTab;
+    button.setAttribute("aria-pressed", String(active));
+    $("#detail-" + button.dataset.action).hidden = !active;
+  }
+}
+
+async function openRow(id, silent = false, tab = "overview") {
   const ticket = epoch;
   activeRow = id;
   const title = r => r.number ? "ECN " + r.number : rowName(r);
-  if (!silent) modal("ECN", empty(t("Загрузка…", "Loading…")));
+  if (!silent) {
+    detailVersion = null;
+    detailTab = tab;
+    modal("ECN", empty(t("Загрузка…", "Loading…")));
+  }
   try {
     const row = await request("rows/" + encodeURIComponent(id));
     if (ticket !== epoch || activeRow !== id) return;
+    // A heartbeat refresh should not interrupt reading, text selection or search.
+    const revision = JSON.stringify([row, data.commentsAt, savedMode()]);
+    if (silent && detailVersion === revision) return;
+    const search = $("#commentQuery")?.value || "";
     const info = [[t("Материал", "Material"), row.item], [t("Клиент", "Customer"), row.customer],
       [t("Автор", "Requested by"), row.by], [t("Площадка", "Site"), row.site], [t("Приоритет", "Priority"), row.priority],
       [t("Обновлено", "Updated"), full(row.updated)]];
-    modal(title(row), `<section class="rowinfo">${rowBadge(row)}<h3>${escape(row.title)}</h3>
+    modal(title(row), `<div class="detail-tabs">
+      <button data-action="overview">${t("Обзор", "Overview")}</button>
+      <button data-action="comments">${icon("comment", 16)} ${t("Комментарии", "Comments")} · ${row.comments}</button>
+      </div><section class="rowinfo" id="detail-overview">${rowBadge(row)}<h3>${escape(row.title)}</h3>
       <p class="bodytext">${escape(row.description)}</p>
       <dl>${info.filter(([, v]) => v).map(([key, value]) => `<dt>${key}</dt><dd>${escape(value)}</dd>`).join("")}</dl>
       <h3>${t("Вложения", "Attachments")} · ${row.files}</h3>
       ${row.attachments.map(a => `<p class="filename">${icon("paperclip", 15)} ${escape(a.name)}</p>`).join("")}
-      <h3>${t("Последние комментарии", "Latest comments")} · ${row.recent.length} ${t("из", "of")} ${row.comments}</h3>
-      ${row.recent.map(c => `<div class="comment"><div class="between"><strong>${escape(c.by)}</strong><time>${stamp(c.at)}</time></div>
-        <p class="bodytext">${escape(c.text)}</p></div>`).join("")}
-      <a class="primary" href="./app/?view=workspace&amp;row=${encodeURIComponent(id)}&amp;tab=overview">${t("Открыть в JARVIS","Open in JARVIS")} ${icon("arrowRight",16)}</a>
-      ${sheetLink()}</section>`);
+      ${savedMode() ? "" : `<a class="primary" href="./app/?view=workspace&amp;row=${encodeURIComponent(id)}&amp;tab=overview">${t("Открыть в JARVIS","Open in JARVIS")} ${icon("arrowRight",16)}</a>`}
+      ${sheetLink()}</section>
+      <section class="rowinfo" id="detail-comments" hidden>
+        <small>${t("Последняя синхронизация", "Last sync")} · ${full(data.commentsAt)} · ${t("Нью-Йорк", "New York")}</small>
+        ${discussions(row)}
+      </section>`);
+    selectDetailTab(detailTab);
+    if ($("#commentQuery")) {
+      $("#commentQuery").value = search;
+      $("#commentQuery").oninput = filterComments;
+      if (search) filterComments();
+    }
+    detailVersion = revision;
   } catch (e) {
     if (ticket !== epoch || activeRow !== id) return;
+    detailVersion = null;
     if (e.message === "unauthorized" || e.message === "not_configured") return showLogin("expired");
     modal("ECN", empty(message(e.message)));
   }
@@ -399,6 +489,11 @@ document.addEventListener("click", async event => {
   if (row) return openRow(row);
   if (to) return navigate(to);
   switch (action) {
+    case "overview":
+    case "comments":
+      selectDetailTab(action);
+      $(".modalbody").scrollTop = 0;
+      return;
     case "language":
       language = t("en", "ru");
       document.documentElement.lang = language;
@@ -424,6 +519,7 @@ document.addEventListener("click", async event => {
       return;
     case "more": limit += 12; return render();
     case "reminders": return navigate("reminders");
+    case "workspace":
     case "list": return navigate("list");
     case "initial": return navigate("list", data.rows.find(initial)?.status || "Initial Review");
     case "numbers": feed = "numbers"; limit = 8; render(); return $(".feed").scrollIntoView({ block: "nearest" });

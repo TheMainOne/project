@@ -50,6 +50,10 @@ nav button[aria-current]:after {
 #heading p::first-letter {text-transform:uppercase}
 .actions {gap:18px}
 #mode {color:var(--muted);font-size:13px;margin:-9px 0 18px}
+#mode.saved {display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;
+  background:#edf3ff;color:#244486;border:1px solid #d9e6ff;border-radius:12px;padding:12px 18px}
+#mode.saved>div,.row-number small {display:flex;align-items:center;gap:10px}
+#mode.saved p {color:#4c6385;margin-top:2px}
 @media(max-width:740px){
   #heading {flex-wrap:wrap}
   .actions {gap:10px}
@@ -116,6 +120,7 @@ button.entry:hover,button.tr:hover {background:#f7faff}
 .filters select {max-width:35%}
 .tr {width:100%;display:grid;align-items:center;grid-template-columns:125px 1.35fr 1fr 135px 18px;gap:18px;padding:14px 24px;border-top:1px solid #e9eef5}
 .subject {min-width:0}
+.row-number small {gap:5px;margin-top:3px}
 .labels {color:var(--muted);background:var(--light);font-weight:600;font-size:13px}
 .badge {font-weight:600;border-radius:7px;font-size:12px;padding:4px 9px;line-height:1.4}
 .reminder {padding:20px 24px;align-items:flex-start;gap:15px}
@@ -124,6 +129,7 @@ button.entry:hover,button.tr:hover {background:#f7faff}
 .bodytext {white-space:pre-wrap;color:#42546d;overflow-wrap:anywhere}
 dialog {border:none;border-radius:16px;width:min(590px,95%);padding:0;box-shadow:0 16px 66px #15264c36;color:var(--ink);max-height:88dvh;overflow:hidden}
 dialog::backdrop {background:#12284f58;backdrop-filter:blur(2px)}
+dialog:has(.detail-tabs) {width:min(760px,95%)}
 body:has(dialog[open]) {overflow:hidden}
 .modalhead {height:66px;padding:0 24px;border-bottom:1px solid var(--line)}
 .modalhead button {width:32px;height:32px;border-radius:7px;background:var(--light)}
@@ -132,6 +138,15 @@ body:has(dialog[open]) {overflow:hidden}
 .check .between {margin-bottom:3px}
 .rowinfo {padding:18px 0;overflow-wrap:anywhere}
 .rowinfo h3 {margin:16px 0 8px}
+.detail-tabs {display:flex;position:sticky;top:0;background:white;gap:24px;border-bottom:1px solid var(--line)}
+.detail-tabs button {padding:14px 0;color:var(--muted);font-weight:600;border-bottom:3px solid transparent}
+.detail-tabs button[aria-pressed=true] {color:var(--brand);border-color:var(--brand)}
+.comment-search {display:flex;gap:12px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.comment-search input {flex:1;min-width:0;background:var(--light)}
+.thread {margin:16px 0 0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.thread h3 {margin:0;padding:12px 16px;background:var(--light);font-size:14px}
+.thread .comment {padding:14px 16px;border-top:1px solid var(--line)}
+.thread .comment+.comment {margin-left:18px;border-left:3px solid #e2ebfe}
 dl {display:grid;grid-template-columns:1fr 2fr;gap:7px 16px;padding:16px;border-radius:10px;background:var(--light);margin:16px 0}
 dt {color:var(--muted)}
 .comment {padding:11px 0}
@@ -244,6 +259,12 @@ dt {color:var(--muted)}
   .entry .grow {grid-column:2}
   .line time {font-size:12px}
   .modalbody {padding:0 16px}
+  #heading {gap:12px}
+  #mode.saved {margin-top:0;padding:12px}
+  .detail-tabs {gap:14px;font-size:13px}
+  .thread .comment {padding:12px}
+  .thread .comment+.comment {margin-left:10px}
+  .comment-search input {flex-basis:100%}
   .comment .between {flex-wrap:wrap;gap:5px}
 }
 @media(max-width:380px){

@@ -44,6 +44,16 @@ function redirectTarget(path, location) {
   return null;
 }
 
+// Preserve the selected ECN when its live page goes away at the end of a shift.
+// Do not carry unrelated parameters (including action tokens) into the reader.
+function savedWorkspace(url) {
+  const target = root + "?monitor=1&offline=1";
+  const query = new URLSearchParams(url.slice(url.indexOf("?") + 1));
+  const row = query.get("row");
+  if (!/^\d{1,20}$/.test(row)) return target;
+  return target + "&row=" + row + (query.get("tab") === "comments" ? "&tab=comments" : "");
+}
+
 export function createJarvisWorkspace({ access, agentPort }) {
   const router = express.Router();
   const host = "127.0.0.1:" + agentPort;
@@ -73,7 +83,7 @@ export function createJarvisWorkspace({ access, agentPort }) {
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) return res.destroy();
       res.set("X-Jarvis-State", "offline");
-      if (document) return res.redirect(302, root + "?monitor=1&offline=1");
+      if (document) return res.redirect(302, savedWorkspace(req.url));
       res.status(503).json({ error: "agent_unavailable" });
     };
 

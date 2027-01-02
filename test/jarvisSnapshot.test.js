@@ -59,6 +59,52 @@ test("dashboard counts checks by local date and discloses only selected ECN fiel
   assert.doesNotMatch(JSON.stringify([...details]), /PRIVATE/);
 });
 
+test("ECN details keep all comment threads, dates and full text out of the summary", () => {
+  const long = "Line 1\n" + "я".repeat(4500) + "\nLine 3";
+  const early = "2026-07-06T09:30:00-04:00";
+  const late = "2026-07-06T10:05:00-04:00";
+  const { snapshot, details } = dashboardData(tables({ rows: [row("1", { discussions: [
+    { title: " Earlier ", comments: [{ createdAt: at, text: "Earlier reply" }] },
+    { title: "Undated", comments: [{ text: "Missing date" }, { createdAt: "PRIVATE", text: "Bad date" }] },
+    { id: "PRIVATE", title: "Drawings", url: "PRIVATE", comments: [
+      { id: "PRIVATE", createdAt: late, text: long, author: { name: " Susan ", email: "PRIVATE" },
+        attachments: [{ name: "PRIVATE", url: "PRIVATE" }] },
+      { createdAt: early, text: "Please check", author: { email: "a@example.test" } },
+    ] },
+    { title: "Empty", comments: [] },
+  ] }), row("2")] }), now);
+  assert.equal(snapshot.rows[0].comments, 5);
+  assert.doesNotMatch(JSON.stringify(snapshot), /threads|recent|Earlier reply|Drawings|Please check|Line 1|PRIVATE/);
+  const detail = details.get("1");
+  assert.deepEqual(detail.threads, [
+    { title: "Drawings", comments: [
+      { at: early, by: "a@example.test", text: "Please check" },
+      { at: late, by: "Susan", text: long },
+    ] },
+    { title: "Earlier", comments: [{ at, by: "", text: "Earlier reply" }] },
+    { title: "Undated", comments: [
+      { at: null, by: "", text: "Missing date" }, { at: null, by: "", text: "Bad date" },
+    ] },
+  ]);
+  assert.deepEqual(detail.recent.map(c => c.at), [early, at, late]);
+  assert.equal(detail.recent.at(-1).text, long.slice(0, 4000));
+  assert.doesNotMatch(JSON.stringify(detail), /PRIVATE/);
+  assert.deepEqual(details.get("2").threads, []);
+});
+
+test("only the legacy preview is limited to five comments across threads", () => {
+  const comment = n => ({ createdAt: new Date(now + n * 1000).toISOString(), text: String(n) });
+  const discussions = [
+    ...[2, 4, 6, 8, 10, 12].map(n => ({ comments: [comment(n)] })),
+    { comments: [11, 9, 7, 5, 3, 1].map(comment) },
+  ];
+  const { details } = dashboardData(tables({ rows: [row("1", { discussions })] }), now);
+  const { threads, recent } = details.get("1");
+  assert.equal(threads.length, 7);
+  assert.deepEqual(threads[1].comments.map(c => c.text), ["1", "3", "5", "7", "9", "11"]);
+  assert.deepEqual(recent.map(c => c.text), ["8", "9", "10", "11", "12"]);
+});
+
 test("only confirmed reminder receipts count, and only matching verified text is shown", () => {
   const text = "@demo@example.test please review";
   const operation = (id, more = {}, sheet = ECF_SHEET_ID) => ({
