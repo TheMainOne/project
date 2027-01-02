@@ -152,7 +152,7 @@ async function refresh() {
 
 function workspaceAction() {
   const label = t("Рабочий стол", "Workspace") + " " + icon("arrowRight", 16);
-  if (!savedMode()) return `<a class="primary" href="./app/">${label}</a>`;
+  if (!savedMode() || data.savedWorkspace) return `<a class="primary" href="./app/">${label}</a>`;
   return page === "list" ? "" : `<button class="primary" data-action="workspace">${label}</button>`;
 }
 
@@ -451,7 +451,7 @@ async function openRow(id, silent = false, tab = "overview") {
       <dl>${info.filter(([, v]) => v).map(([key, value]) => `<dt>${key}</dt><dd>${escape(value)}</dd>`).join("")}</dl>
       <h3>${t("Вложения", "Attachments")} · ${row.files}</h3>
       ${row.attachments.map(a => `<p class="filename">${icon("paperclip", 15)} ${escape(a.name)}</p>`).join("")}
-      ${savedMode() ? "" : `<a class="primary" href="./app/?view=workspace&amp;row=${encodeURIComponent(id)}&amp;tab=overview">${t("Открыть в JARVIS","Open in JARVIS")} ${icon("arrowRight",16)}</a>`}
+      ${savedMode() && !data.savedWorkspace ? "" : `<a class="primary" href="./app/?view=workspace&amp;row=${encodeURIComponent(id)}&amp;tab=overview">${t("Открыть в JARVIS","Open in JARVIS")} ${icon("arrowRight",16)}</a>`}
       ${sheetLink()}</section>
       <section class="rowinfo" id="detail-comments" hidden>
         <small>${t("Последняя синхронизация", "Last sync")} · ${full(data.commentsAt)} · ${t("Нью-Йорк", "New York")}</small>

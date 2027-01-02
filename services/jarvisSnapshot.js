@@ -100,7 +100,7 @@ function receipt(record, rows) {
 
 // Large row snapshots are stored as immutable, content-addressed assets. Read
 // just the referenced value, under the same snapshot as the control record.
-async function decode(doc, db, options) {
+export async function decode(doc, db, options) {
   if (doc.row) return doc.row;
   if (!/^[a-f0-9]{64}$/.test(doc.blob)) throw new Error("Invalid dashboard record");
   const asset = await db.collection("op_assets").findOne({ _id: doc.blob }, options);
@@ -172,7 +172,7 @@ export function dashboardData(tables, now) {
 
 const dashboardDatabase = "jarvis_ecn";
 
-async function readDashboardHead(db, options, includeDevices = false) {
+export async function readDashboardHead(db, options, includeDevices = false) {
   const projection = { dataset: 1, format: 1, "revisions.main": 1 };
   if (includeDevices) projection.devices = 1;
   const head = await db.collection("ecn_control").findOne({ _id: ECF_SHEET_ID }, { ...options, projection });

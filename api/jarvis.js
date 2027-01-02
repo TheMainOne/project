@@ -6,7 +6,7 @@ import { createJarvisWorkspace } from "../services/jarvisWorkspace.js";
 const pathFor = name => fileURLToPath(new URL("../agents/ecn-agent/" + name, import.meta.url));
 
 export function createJarvisRouter({
-  getClient, access = createJarvisAccess(), origin = "https://cloudcompliance.duckdns.org", reader, agentPort = 4310,
+  getClient, access = createJarvisAccess(), origin = "https://cloudcompliance.duckdns.org", reader, savedReader, agentPort = 4310,
 }) {
   const router = express.Router();
   router.use((req, res, next) => {
@@ -23,7 +23,31 @@ export function createJarvisRouter({
     }
     next();
   });
-  router.use("/app", createJarvisWorkspace({ access, agentPort }));
+  const saved = Boolean(getClient || savedReader);
+  router.use("/app", createJarvisWorkspace({ access, agentPort, saved }));
+  // A tab opened overnight stays read-only even if the worker comes back.
+  // No requests under this prefix are ever proxied to a running service.
+  if (saved) router.use("/saved", access.required, async (req, res) => {
+    if (req.method !== "GET" || (req.get("Sec-Fetch-Site") && req.get("Sec-Fetch-Site") !== "same-origin"))
+      return res.status(403).json({ error: "forbidden" });
+    if (!/^\/api\/(?:state|notifications|followup-agent|guidance-queue|jarvis\/(?:approval-monitor|proactive)|approvals|(?:rows|approvals|guidance)\/[1-9]\d{0,19})$/.test(req.path))
+      return res.status(404).json({ error: "not_found" });
+    try {
+      if (!savedReader) {
+        const { createSavedReader } = await import("../services/jarvisSavedReader.js");
+        savedReader ??= createSavedReader({ getClient });
+      }
+      const language = req.get("Accept-Language") === "en" ? "en" : "ru";
+      const result = await savedReader(req.path, req.query, language);
+      if (!result) return res.status(404).json({ error: "missing" });
+      res.set({ "Content-Language": language, "X-Jarvis-State": "saved" });
+      if (Number.isFinite(Date.parse(result.lastSyncAt)))
+        res.set("X-Jarvis-Last-Sync", new Date(result.lastSyncAt).toISOString());
+      return res.json(result);
+    } catch {
+      return res.status(503).json({ error: "snapshot_unavailable" });
+    }
+  });
   router.use((req, res, next) => {
     if (req.method === "POST" && !req.is("application/json")) return res.status(403).json({ error: "forbidden" });
     next();
@@ -49,7 +73,7 @@ export function createJarvisRouter({
         reader ??= createDashboardReader({ getClient });
       }
       const data = await reader();
-      if (!req.params.id) return res.json(data.snapshot);
+      if (!req.params.id) return res.json(saved ? { ...data.snapshot, savedWorkspace: true } : data.snapshot);
       const detail = data.details.get(req.params.id);
       return detail ? res.json(detail) : res.status(404).json({ error: "missing" });
     } catch {

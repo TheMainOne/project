@@ -19,7 +19,11 @@ test("private web panel serves only its shell without login and never exposes wo
     if (offline) throw new Error("database details");
     return { snapshot: { rows: [{ id: "71" }] }, details: new Map([["71", { number: "TEST" }]]) };
   };
-  app.use("/api/jarvis", createJarvisRouter({ reader, access: createJarvisAccess({ file }) }));
+  app.use("/api/jarvis", createJarvisRouter({ reader, access: createJarvisAccess({ file }),
+    savedReader: async (path, query, language) => {
+      if (offline) throw new Error("private saved view failure");
+      return { path, language, lastSyncAt: "2027-01-01T22:59:00Z" };
+    } }));
   const server = app.listen(0, "127.0.0.1");
   t.after(async () => {
     server.close();
@@ -43,6 +47,7 @@ test("private web panel serves only its shell without login and never exposes wo
   const body = JSON.stringify({ password });
   assert.equal((await get("snapshot")).status, 401);
   assert.equal((await get("rows/71")).status, 401);
+  assert.equal((await get("saved/api/followup-agent")).status, 401);
   assert.equal((await post("login", body, { Origin: "https://untrusted.example" })).status, 403);
   const invalid = await post("login", '{"password":"not closed');
   assert.equal(invalid.status, 400);
@@ -55,12 +60,21 @@ test("private web panel serves only its shell without login and never exposes wo
   assert.equal(calls, 0);
   const overview = await get("snapshot", { cookie });
   assert.match(overview.headers.get("cache-control"), /no-store/);
-  assert.deepEqual(await overview.json(), { rows: [{ id: "71" }] });
+  assert.deepEqual(await overview.json(), { rows: [{ id: "71" }], savedWorkspace: true });
+  const report = await get("saved/api/followup-agent", { cookie, "Accept-Language": "en" });
+  assert.equal(report.headers.get("x-jarvis-state"), "saved");
+  assert.equal(report.headers.get("x-jarvis-last-sync"), "2027-01-01T22:59:00.000Z");
+  assert.equal((await report.json()).language, "en");
+  assert.equal((await get("saved/api/state", { cookie, "Sec-Fetch-Site": "same-site" })).status, 403);
+  assert.equal((await post("saved/api/followup-agent", "{}", { cookie })).status, 403);
+  assert.equal((await get("saved/api/sync", { cookie })).status, 404);
+  assert.equal((await get("saved/api/rows/71/comments", { cookie })).status, 404);
   assert.deepEqual(await (await get("rows/71", { cookie })).json(), { number: "TEST" });
   assert.equal((await get("rows/72", { cookie })).status, 404);
   assert.equal((await post("snapshot", "{}", { cookie })).status, 404);
   assert.equal((await post("sync", "{}", { cookie })).status, 404);
   offline = true;
+  assert.deepEqual(await (await get("saved/api/state", { cookie })).json(), { error: "snapshot_unavailable" });
   const failure = await get("snapshot", { cookie });
   assert.equal(failure.status, 503);
   assert.deepEqual(await failure.json(), { error: "snapshot_unavailable" });

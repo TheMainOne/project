@@ -28,3 +28,34 @@
   font:500 14px/1.5 "Segoe UI",system-ui,sans-serif; box-shadow:0 4px 16px #203c5d18;
 }
 #jarvis-connection a {margin-left:12px; color:#264fdc; font-weight:600; text-decoration:underline}
+#jarvis-saved, #jarvis-saved > div {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 18px;
+}
+#jarvis-saved {
+  justify-content:space-between; background:#edf3ff; color:#415e89;
+  border-bottom:1px solid #d9e6ff; padding:10px var(--pad, 26px);
+  font:400 13px/1.5 "Segoe UI",system-ui,sans-serif;
+}
+#jarvis-saved strong {color:#274b8e}
+#jarvis-saved a {font-weight:600; color:#2057ce}
+#jarvis-saved a:hover {text-decoration:underline}
+#jarvis-saved-sync:empty {display:none}
+@media(min-width:721px) {
+  .app #jarvis-saved strong {display:none}
+}
+[data-ecn-saved] #health:disabled {opacity:1}
+[data-ecn-saved] a[aria-disabled=true] {color:#68768b; cursor:default; text-decoration:none}
+[data-ecn-saved] .app-header a[aria-disabled=true] {display:none}
+[data-ecn-saved] .wa-fold > p {white-space:pre-wrap}
+/* Saved views use the live pages for browsing, never their editors. */
+[data-ecn-saved] :is(
+  form, .wd-reply, .wd-file > svg:last-child, .wd-inline-file > svg:last-child,
+  [data-do="health"]:not(#health), [data-do="submit"], [data-do="intake"],
+  .wa-content button, .bar:has([data-do="submit"]) .muted,
+  .notify-bind:has(select), .notify-people, [data-nc="toggle"], [data-nc="unlink"],
+  #replay, #retry-ai, #retry-note, #followup-agent [data-action]
+) {display:none!important}
+@media(max-width:640px) {
+  #jarvis-saved {padding:10px 14px; font-size:12px}
+  #jarvis-saved > div {gap:3px 12px}
+}

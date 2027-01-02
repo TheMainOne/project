@@ -1,5 +1,6 @@
 import express from "express";
 import { request } from "node:http";
+import { readFile } from "node:fs/promises";
 
 const root = "/api/jarvis/";
 const mount = root + "app";
@@ -12,6 +13,14 @@ const attachment = /^\/api\/rows\/\d+\/attachments\/\d+\/open$/;
 const raw = limit => express.raw({ type: () => true, inflate: false, limit });
 const readJsonBytes = raw(65536);
 const readUpload = raw(30_000_000 + 65536);
+const savedPages = new Map([["/", "work.html"], ["/approvals", "work.html"],
+  ["/jarvis/followup-agent", "followup-agent.html"], ["/jarvis/approval-monitor", "approval-monitor.html"]]);
+const savedAssets = new Set([
+  "sheet-icon.svg", "approval-routing.css", "work-icons.js", "work-layout.js", "work-feed.js", "work-card.js",
+  "work-review.js", "approval-form.js", "approval-routing.js", "approval-memory.js", "learning-links.js", "jarvis.css",
+  ...["work", "i18n", "guidance", "work-discussion", "work-approvals", "work-chat", "work-notifications",
+    "followup-agent", "approval-monitor"].flatMap(name => [name + ".js", name + ".css"]),
+]);
 
 // Keep the worker's own validation, including multipart boundaries, operation IDs
 // and confirmation tokens. No middleware on the main site parses these bodies.
@@ -30,6 +39,22 @@ function localHtml(html, isReport) {
   if (isReport) return scoped;
   return scoped.replace(/<head>/i, '<head><link rel="stylesheet" href="' + root +
     'workspace.css"><script src="' + root + 'workspace.js"></script>');
+}
+
+async function serveSavedPage(req, res) {
+  const file = savedPages.get(req.path);
+  const assetName = req.path.slice(1);
+  if (!file && !savedAssets.has(assetName)) return false;
+  const source = new URL("../agents/ecn-agent/public/" + (file || assetName), import.meta.url);
+  const content = await readFile(source);
+  if (res.destroyed || res.writableEnded) return true;
+  res.set("X-Jarvis-State", "saved");
+  if (file) {
+    const { localizePage } = await import("../agents/ecn-agent/src/locales/presentation.js");
+    const html = localizePage(content.toString("utf8"), req.query.savedLang === "en" ? "en" : "ru");
+    res.type("html").send(localHtml(html.replace("<html ", "<html data-ecn-saved "), false));
+  } else res.type(assetName).send(content);
+  return true;
 }
 
 function redirectTarget(path, location) {
@@ -54,7 +79,7 @@ function savedWorkspace(url) {
   return target + "&row=" + row + (query.get("tab") === "comments" ? "&tab=comments" : "");
 }
 
-export function createJarvisWorkspace({ access, agentPort }) {
+export function createJarvisWorkspace({ access, agentPort, saved = false }) {
   const router = express.Router();
   const host = "127.0.0.1:" + agentPort;
   router.use((req, res, next) => {
@@ -79,9 +104,16 @@ export function createJarvisWorkspace({ access, agentPort }) {
       headers["content-length"] = req.body?.length ?? 0;
       if (req.get("Content-Type")) headers["content-type"] = req.get("Content-Type");
     }
-    const offline = () => {
-      if (res.destroyed || res.writableEnded) return;
+    let failed = false;
+    const offline = async () => {
+      if (failed || res.destroyed || res.writableEnded) return;
+      failed = true;
       if (res.headersSent) return res.destroy();
+      if (saved && req.method === "GET" && (document || asset.test(path))) {
+        try {
+          if (await serveSavedPage(req, res)) return;
+        } catch { /* The simpler monitoring page remains independently available. */ }
+      }
       res.set("X-Jarvis-State", "offline");
       if (document) return res.redirect(302, savedWorkspace(req.url));
       res.status(503).json({ error: "agent_unavailable" });
@@ -112,7 +144,7 @@ export function createJarvisWorkspace({ access, agentPort }) {
       response.setEncoding("utf8");
       response.on("data", chunk => { html += chunk; });
       response.on("end", () => {
-        if (!res.writableEnded && !res.destroyed) res.end(localHtml(html, report.test(path)));
+        if (!failed && !res.writableEnded && !res.destroyed) res.end(localHtml(html, report.test(path)));
       });
     });
     upstream.setTimeout(300000, () => upstream.destroy());
